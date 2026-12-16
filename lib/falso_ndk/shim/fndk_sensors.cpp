@@ -31,20 +31,23 @@ int fndk_sensors_poll(SceSize args, void * argp) {
         ASensor* sensors[ASENSOR_COUNT_MAX];
         ASensorEventQueue_getEnabledSensors(sensorEventQueue, sensors);
 
-        SceMotionSensorState sensor;
-        sceMotionGetSensorState(&sensor, 1);
+        SceMotionSensorState sensor = {};
+        if (sceMotionGetSensorState(&sensor, 1) <= 0) {
+            sceKernelDelayThread(15000);
+            continue;
+        }
 
         for (auto * s : sensors) {
             if (!s) break;
 
             switch (ASensor_getType(s)) {
             case ASENSOR_TYPE_ACCELEROMETER: {
-                ASensorVector v;
+                ASensorVector v = {};
                 v.y = sensor.accelerometer.x * ASENSOR_STANDARD_GRAVITY * -1;
                 v.z = sensor.accelerometer.y * ASENSOR_STANDARD_GRAVITY * -1;
                 v.x = sensor.accelerometer.z * ASENSOR_STANDARD_GRAVITY * -1;
 
-                ASensorEvent e;
+                ASensorEvent e = {};
                 e.version = sizeof(ASensorEvent);
                 e.type = ASENSOR_TYPE_ACCELEROMETER;
                 e.sensor = ASensor_getHandle(s);
