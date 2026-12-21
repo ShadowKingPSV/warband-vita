@@ -532,6 +532,49 @@ void glBindFramebuffer_mt(GLenum target, GLuint fb) {
     MT_END();
 }
 
+/* ---- viewport clipping on the display ---------------------------------------------
+ * On a GL driver nothing drawn outside the viewport reaches the screen. GXM only discards
+ * pixels outside the region clip, which vitaGL sets from the scissor alone, so a smaller
+ * viewport does not clip: scrolled lists (Notes, Game Log, Locations) drew over the panel
+ * edges and the tab bar. The engine never uses the scissor (set_scissor_rect has no
+ * caller), so on the display a smaller viewport now also sets the scissor to it. glClear
+ * ignores the viewport on GL, so it clears with the scissor off. Off: noviewclip. */
+static int vp_clip, vp_clip_off = -1;
+void glEnable_mt(GLenum cap);
+void glDisable_mt(GLenum cap);
+void glViewport_mt(GLint x, GLint y, GLsizei w, GLsizei h);
+void glScissor_mt(GLint x, GLint y, GLsizei w, GLsizei h);
+void glClear_mt(GLbitfield mask);
+void glBindFramebuffer_clip(GLenum target, GLuint fb) {
+    if (vp_clip && target == GL_FRAMEBUFFER && fb) {
+        glDisable_mt(GL_SCISSOR_TEST);
+        vp_clip = 0;
+    }
+    glBindFramebuffer_mt(target, fb);
+}
+void glViewport_clip(GLint x, GLint y, GLsizei w, GLsizei h) {
+    glViewport_mt(x, y, w, h);
+    if (vp_clip_off < 0) {
+        int port_flag(const char *name); /* bootcuts.c */
+        vp_clip_off = port_flag("noviewclip");
+    }
+    int want = !vp_clip_off && !cur.fbo && (x > 0 || y > 0 || w < 960 || h < 544);
+    if (want) {
+        glScissor_mt(x, y, w, h);
+        if (!vp_clip)
+            glEnable_mt(GL_SCISSOR_TEST);
+    } else if (vp_clip)
+        glDisable_mt(GL_SCISSOR_TEST);
+    vp_clip = want;
+}
+void glClear_clip(GLbitfield mask) {
+    if (vp_clip)
+        glDisable_mt(GL_SCISSOR_TEST);
+    glClear_mt(mask);
+    if (vp_clip)
+        glEnable_mt(GL_SCISSOR_TEST);
+}
+
 void glBindRenderbuffer_mt(GLenum target, GLuint rb) {
     MT_BEGIN();
     GLT_CALL(GLT_MISC, GLT_MASK_MISC, glBindRenderbuffer(target, rb));

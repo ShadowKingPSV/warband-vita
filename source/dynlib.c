@@ -220,6 +220,9 @@ void glUniformMatrix4fv_mt();
 void glUseProgram_mt();
 void glVertexAttribPointer_mt();
 void glViewport_mt();
+void glViewport_clip();
+void glClear_clip();
+void glBindFramebuffer_clip();
 void eglSwapBuffers_mt();
 
 extern void *_Unwind_Complete;
@@ -720,7 +723,7 @@ so_default_dynlib default_dynlib[] = {
         { "glAttachShader", (uintptr_t)&glAttachShader_mt },
         { "glBindAttribLocation", (uintptr_t)&glBindAttribLocation },
         { "glBindBuffer", (uintptr_t)&glBindBuffer_mt },
-        { "glBindFramebuffer", (uintptr_t)&glBindFramebuffer_mt },
+        { "glBindFramebuffer", (uintptr_t)&glBindFramebuffer_clip },
         { "glBindFramebufferOES", (uintptr_t)&glBindFramebuffer },
         { "glBindRenderbuffer", (uintptr_t)&glBindRenderbuffer_mt },
         { "glBindRenderbufferOES", (uintptr_t)&glBindRenderbuffer },
@@ -737,7 +740,7 @@ so_default_dynlib default_dynlib[] = {
         { "glBufferSubData", (uintptr_t)&glBufferSubData },
         { "glCheckFramebufferStatus", (uintptr_t)&glCheckFramebufferStatus },
         { "glCheckFramebufferStatusOES", (uintptr_t)&glCheckFramebufferStatus },
-        { "glClear", (uintptr_t)&glClear_mt },
+        { "glClear", (uintptr_t)&glClear_clip },
         { "glClearColor", (uintptr_t)&glClearColor_mt },
         { "glClearColorx", (uintptr_t)&glClearColorx },
         { "glClearDepthf", (uintptr_t)&glClearDepthf },
@@ -967,7 +970,7 @@ so_default_dynlib default_dynlib[] = {
         { "glVertexAttrib4fv", (uintptr_t)&glVertexAttrib4fv },
         { "glVertexAttribPointer", (uintptr_t)&glVertexAttribPointer_mt },
         { "glVertexPointer", (uintptr_t)&glVertexPointer },
-        { "glViewport", (uintptr_t)&glViewport_mt },
+        { "glViewport", (uintptr_t)&glViewport_clip },
         { "glWeightPointerOES", (uintptr_t)&ret0 },
 
 

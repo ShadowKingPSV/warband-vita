@@ -6,6 +6,9 @@ Install the new `warband.vpk` over v1.0.1 with VitaShell. Your game data and sav
 
 - Fixed a crash after long sessions (many battles, towns and sieges in a row): when video memory runs low, the port now frees unused meshes and textures before it gives up. Thanks to [Ater-Solis](https://github.com/Ater-Solis) for the report and logs (#5).
 - Engine fixes from [MNBTool](https://github.com/remixer-dec/MNBTool) by [remixer-dec](https://github.com/remixer-dec): the random video memory refresh when returning to battle is removed, render targets no longer leak their depth buffer, and out-of-range bone indexes (items without a holster frame) no longer corrupt memory.
+- Fixed a possible freeze of up to 10 seconds after a scene loads: the render thread could miss a wakeup and sleep with work queued (fix from MNBTool).
+- Notes window: rebuilding a tab no longer leaves the gamepad controller pointing at freed widgets, and an extra window close on an empty window stack is ignored (fixes from MNBTool).
+- Scrolled lists (Notes, Game Log, Locations and others) no longer draw over the panel edges and the tab bar.
 - Loot screens: the Triangle hint now reads "Take all" when the cursor is on the loot side, "Equip" on your own items.
 - World map: turning the camera with the right stick is faster.
 - Battle order menus: added the missing texts (weapon usage, fire orders, formations) and the "not enough money" message.
