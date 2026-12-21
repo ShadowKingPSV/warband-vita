@@ -2,7 +2,7 @@
 
 ![Platform](https://img.shields.io/badge/platform-PS%20Vita-003791)
 ![Game version](https://img.shields.io/badge/Android-1.071-green)
-![Release](https://img.shields.io/badge/release-v1.0.1-brightgreen)
+![Release](https://img.shields.io/badge/release-v1.0.2-brightgreen)
 
 *Calradia is calling...*
 
@@ -362,7 +362,7 @@ Report problems on the [Issues](https://github.com/ShadowKingPSV/warband-vita/is
 issue form asks for the same things. Please include:
 
 - The port version, your Vita model and firmware. The version is in the `[build]` line of
-  `log.txt` (`version 01.01` means v1.0.1).
+  `log.txt` (`version 01.02` means v1.0.2).
 - Your plugins: the list in `ur0:tai/config.txt` (or `ux0:tai/config.txt` if your Vita uses that
   one).
 - Battle size and any changes you made to `rgl_config.txt`.
@@ -400,9 +400,8 @@ SDK, the libraries, vitaGL with the port's patch, the installer metadata and the
 - **VitaSDK** team and the vdpm package authors.
 - **Vita3K** team: the emulator was used during development.
 - Research references (studied, no code taken):
-  [WarbandRecomp](https://github.com/fallout666222/WarbandRecomp),
-  [arm64-bridge-mnbw](https://github.com/phys-winner/arm64-bridge-mnbw) and
-  [MNBTool](https://github.com/remixer-dec/MNBTool).
+  [WarbandRecomp](https://github.com/fallout666222/WarbandRecomp) and
+  [arm64-bridge-mnbw](https://github.com/phys-winner/arm64-bridge-mnbw).
 - **FFmpeg**: the installer's audio converter follows FFmpeg's resampler and IMA ADPCM arithmetic
   (LGPL 2.1 or later).
 
@@ -410,6 +409,8 @@ SDK, the libraries, vitaGL with the port's patch, the installer metadata and the
 
 - **[RobloxPro1453](https://github.com/RobloxPro1453)**: release build performance cleanup (#1).
 - **[u/imtru9989](https://www.reddit.com/user/imtru9989/)**: battle frame rate measurements with and without shadows, which led to the automatic shadow fix.
+- **[remixer-dec](https://github.com/remixer-dec)**: engine bug fixes ported from [MNBTool](https://github.com/remixer-dec/MNBTool) (render target leak, random video memory refresh, bone index checks) and help with the long session crash (#5).
+- **[Ater-Solis](https://github.com/Ater-Solis)**: long session crash report with logs (#5).
 - **DejaVu fonts**: the installer font.
 - The libraries built into the port: zlib, libogg, libvorbis, Opus, libFLAC, libsndfile, mpg123,
   LAME, vitaShaRK, OpenSL ES for PS Vita and math-neon (see `THIRD_PARTY.md`).
@@ -691,7 +692,7 @@ Kurulumda eksik veya hatalı bir dosya tespit edilirse aşağıdaki ekranlardan 
 
 Karşılaştığınız sorunları GitHub'daki [Issues](https://github.com/ShadowKingPSV/warband-vita/issues) bölümünden bildirebilirsiniz. Türkçe hata bildirimi de yapabilirsiniz. Bildirim formunda aşağıdaki bilgiler isteniyor:
 
-- Kullandığınız port sürümü, PS Vita modeli ve firmware sürümü. Port sürümünü `log.txt` dosyasındaki `[build]` satırından öğrenebilirsiniz (`version 01.01`, v1.0.1 anlamına gelir).
+- Kullandığınız port sürümü, PS Vita modeli ve firmware sürümü. Port sürümünü `log.txt` dosyasındaki `[build]` satırından öğrenebilirsiniz (`version 01.02`, v1.0.2 anlamına gelir).
 - Cihazınızda kurulu eklentiler (`ur0:tai/config.txt` veya cihazınızın kullandığı `ux0:tai/config.txt` dosyasındaki liste).
 - Savaş büyüklüğü ve `rgl_config.txt` dosyasında yaptığınız değişiklikler.
 - Sorunla karşılaşmadan önce oyunda ne yaptığınız ve sorunu tekrar oluşturmak için izlenmesi gereken adımlar.
@@ -717,13 +718,15 @@ Kaynak kodu derlemek için Linux (veya WSL) ve VitaSDK'nın **softfp** sürümü
 - **Firelight Technologies:** FMOD Ex (`libfmodex.so`, kendi APK dosyanızdan alınır).
 - **VitaSDK** ekibi ve vdpm paketlerini hazırlayan geliştiriciler.
 - **Vita3K** ekibi: Geliştirme sırasında kullanılan PS Vita emülatörü.
-- Teknik referans olarak incelenen, ancak kod kullanılmayan projeler: [WarbandRecomp](https://github.com/fallout666222/WarbandRecomp), [arm64-bridge-mnbw](https://github.com/phys-winner/arm64-bridge-mnbw) ve [MNBTool](https://github.com/remixer-dec/MNBTool).
+- Teknik referans olarak incelenen, ancak kod kullanılmayan projeler: [WarbandRecomp](https://github.com/fallout666222/WarbandRecomp) ve [arm64-bridge-mnbw](https://github.com/phys-winner/arm64-bridge-mnbw).
 - **FFmpeg:** Kurulum sisteminin ses dönüştürücüsünde FFmpeg'in yeniden örnekleme (resampling) ve IMA ADPCM hesaplama yöntemleri esas alındı (LGPL 2.1 veya üzeri).
 
 **Katkıda bulunanlar**
 
 - **[RobloxPro1453](https://github.com/RobloxPro1453):** Yayın sürümünde performans temizliği (#1).
 - **[u/imtru9989](https://www.reddit.com/user/imtru9989/):** Savaşta gölgeli ve gölgesiz FPS ölçümleri. Otomatik gölge düzeltmesi bu ölçümlerle yapıldı.
+- **[remixer-dec](https://github.com/remixer-dec):** [MNBTool](https://github.com/remixer-dec/MNBTool)'dan alınan motor düzeltmeleri (render hedefi sızıntısı, rastgele video belleği yenileme, kemik indeksi kontrolleri) ve uzun oturum çökmesinde yardım (#5).
+- **[Ater-Solis](https://github.com/Ater-Solis):** Uzun oturum çökmesini loglarla bildirdi (#5).
 - **DejaVu fonts:** Kurulum ekranında kullanılan yazı tipi.
 - Porta dahil edilen kütüphaneler: zlib, libogg, libvorbis, Opus, libFLAC, libsndfile, mpg123, LAME, vitaShaRK, OpenSL ES for PS Vita ve math-neon (bkz. `THIRD_PARTY.md`).
 

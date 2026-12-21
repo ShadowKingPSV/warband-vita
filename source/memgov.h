@@ -46,6 +46,9 @@ typedef struct {
 /* caller holds the GL gate and ran the m2m barrier; flags bit 0: inside a mission, keep meshes
  * seen recently; LZ_REEVICT_KEEP_LOD: far LOD meshes stay resident */
 #define LZ_REEVICT_KEEP_LOD 2
+/* LZ_REEVICT_ALL: map meshes too (memgov_squeeze, a large setup request out of room; they reload on
+ * the map when drawn again) */
+#define LZ_REEVICT_ALL 4
 int lazymesh_reevict(lazy_reevict_t *out, int flags);
 /* prefetch worker (lazymesh.c): start at G1 (game thread), budget bytes (0: wait for one);
  * lazymesh_pf_budget: new budget (set_key, from the terrain prediction); lazymesh_pf_end (warband.c,

@@ -1224,7 +1224,7 @@ int lazymesh_reevict(lazy_reevict_t *o, int flags) {
         uint8_t *mesh = x->mesh;
         if (!mesh || mesh == (uint8_t *)1)
             continue;
-        if (x->map_used) {
+        if (x->map_used && !(flags & LZ_REEVICT_ALL)) {
             o->map_used++;
             continue;
         }

@@ -39,6 +39,8 @@
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/processmgr.h>
 #include <so_util/so_util.h>
+#include <string.h>
+#include "lang.h"
 
 extern so_module so_mod;
 extern volatile uint32_t fndk_tap_mask;   /* fndk_controls.cpp: a short press made by the port */
@@ -403,6 +405,29 @@ static int take_all(uint8_t *w) {
     return 1;
 }
 
+/* Triangle hint on the loot screen. Inventory_window::activate (0x2ff7fc) creates the hint label once
+ * at window +0xc74 with the literal "Equip" (not ui_equip) through vtable slot 0xcc, set_text(ret,
+ * this, const rglString &). While Triangle takes all (loot mode, cursor over the loot panel) the
+ * label says so; elsewhere it goes back to "Equip". Set only on a change: set_text relayouts. */
+#define IW_TRI_LABEL 0xc74
+static void *(*lbl_str_ctor)(void *s, const char *t);
+static void (*lbl_str_dtor)(void *s);
+static void *lbl_last_w;
+static int lbl_last = -1;
+static void tri_label(uint8_t *w, int takeall) {
+    uint8_t *lbl = *(uint8_t **)(w + IW_TRI_LABEL);
+    if (!lbl || !lbl_str_ctor || !lbl_str_dtor) return;
+    if (lbl != lbl_last_w) { lbl_last_w = lbl; lbl_last = -1; }   /* activate made a new label */
+    if (takeall == lbl_last) return;
+    lbl_last = takeall;
+    const char *txt = !takeall ? "Equip" : strcmp(port_lang(), "tr") ? "Take all" : "Hepsini al";
+    uint64_t str[0x100 / 8], ret[0x40 / 8];   /* rglString is 0x90 bytes; ret 8 in the engine */
+    void (*set_text)(void *, void *, void *) = (void *)(*(void ***)lbl)[0xcc / 4];
+    lbl_str_ctor(str, txt);
+    set_text(ret, lbl, str);
+    lbl_str_dtor(str);
+}
+
 static int icheck_hook(uint8_t *w, float dt) {
     int mode = *(int *)(w + IW_MODE);
     if (mode != i_last_mode || *(int *)(w + IW_OTHER) != i_last_other) {
@@ -412,10 +437,11 @@ static int icheck_hook(uint8_t *w, float dt) {
                       mode, *(int *)(w + IW_SIDES), *(int *)(w + IW_OTHER));
     }
     int *k = (int *)pkeys;
-    int take = k && k[PK_Y] && !k[PK_PREV + PK_Y] && !k[0] && mode == MODE_LOOT
-            && *(int *)(w + IW_SIDES) >= 2 && !*(int *)(w + IW_HELD)
+    int over_loot = mode == MODE_LOOT && *(int *)(w + IW_SIDES) >= 2
             && *(uint8_t **)(w + IW_PANEL + 4)
             && is_over(wman, *(uint8_t **)(w + IW_PANEL + 4), (const float *)(wman + 0x10)) == 1;
+    tri_label(w, over_loot);
+    int take = k && k[PK_Y] && !k[PK_PREV + PK_Y] && !k[0] && over_loot && !*(int *)(w + IW_HELD);
     if (take && (take = take_all(w)))
         k[PK_PREV + PK_Y] = 1;   /* no Triangle edge for the engine's equip (0x301fbc) */
     int ret = icheck_orig(w, dt);
@@ -447,6 +473,8 @@ void charfocus_patch(void) {
     wman = (uint8_t *)so_symbol(&so_mod, "rgl_window_manager");                /* 0x3e6188 */
     is_over = (void *)so_symbol(&so_mod, "_ZN17rglWindow_manager14is_over_widgetEPK14rglWidget_baseRK7rglVec2"); /* 0x2156c0 */
     inv_table = (const int *)(so_mod.text_base + INV_TABLE);
+    lbl_str_ctor = (void *)so_symbol(&so_mod, "_ZN9rglStringC1EPKc");            /* 0x20ddf0 */
+    lbl_str_dtor = (void *)so_symbol(&so_mod, "_ZN9rglStringD1Ev");              /* 0x20df1c */
     static const uint32_t ix[2] = { 0xE92D4FF0, 0xE24DDFD3 }; /* push {r4-fp,lr}; sub sp, #0x34c */
     if (ichk && icheck_slot && irefresh && skills_p && pkeys && wman && is_over && inv_table[0] == 30 && inv_table[10] == 96)
         icheck_orig = (void *)make_trampoline(ichk, (uintptr_t)&icheck_hook, ix);

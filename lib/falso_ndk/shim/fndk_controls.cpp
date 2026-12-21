@@ -627,8 +627,9 @@ void pollPad() {
     ry = coord_normalize(((float)pad.ry - 128.0f) / 128.0f, R_INNER_DEADZONE, R_OUTER_DEADZONE);
     // World map: the right stick turns the camera; at full tilt it turned so fast that 30 fps
     // looked jerky. Map top window seen in the last 250 ms (Map_window::check hook) -> slower turn.
+    // 0.6 felt too slow to players (Reddit, 12-18): 0.85.
     if (fndk_map_seen_us && sceKernelGetProcessTimeLow() - fndk_map_seen_us < 250000)
-        rx *= 0.6f;
+        rx *= 0.85f;
 
     stickInputEvent.motion_action = AMOTION_EVENT_ACTION_MOVE;
     stickInputEvent.type = AINPUT_EVENT_TYPE_MOTION;

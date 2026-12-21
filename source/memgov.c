@@ -420,6 +420,8 @@ void memgov_setup_begin(void *mission) {
     g_scene[0] = 0;
     g_t0 = sceKernelGetProcessTimeWide();
     ptick_gqidx_release(); /* map quad index (up to ~0.8 MB) not needed in the battle */
+    void enginefix_counts(const char *where);
+    enginefix_counts("mission setup start");
     if (!gov_on)
         return;
     gov_head_t h;
@@ -820,6 +822,7 @@ static void set_key_body(uint32_t *key, const void *str) {
 
 /* ---- manifold edges: one exact reservation instead of doubling ------------------------------- */
 
+static int memgov_squeeze(unsigned want, const char *what);
 static void (*recompute_orig)(uint8_t *mf);
 static void recompute_hook(uint8_t *mf) {
     int lp_t = 0, lp_b = LPB_RECOMP;
@@ -842,6 +845,8 @@ static void recompute_hook(uint8_t *mf) {
             uint32_t want = have + corners;
             if (want > cap && want < (64u << 20) / 36) {
                 uint8_t *nb = new_warband(want * 36);
+                if (!nb && memgov_squeeze(want * 36, "manifold edges"))
+                    nb = new_warband(want * 36);
                 if (nb) {
                     if (have)
                         memcpy(nb, e[0], (size_t)have * 36);
@@ -883,6 +888,45 @@ static void recompute_hook(uint8_t *mf) {
  * then appends in place. If that allocation fails the original runs unchanged. Off: nogov_mfgrow. */
 static int gov_mfgrow_on;
 static unsigned mfgrow_n, mfgrow_fail;
+
+/* ---- squeeze: a large setup request out of room (issue #5) -----------------------------------
+ * Late in a long session (75-115 min) newlib was at ~9 MB free in small holes and the spill was full;
+ * a town or castle scene's manifold then asked 6.7-7.9 MB in one block and the game crashed during
+ * setup. memgov_frame's relief does not run in setup (port_in_setup), and the rescue path only waits
+ * for it on other threads. On the game thread, before such a request gives up: every lazy mesh that
+ * still owns its data goes, the map's too (11-15 MB resident in those logs, all map meshes; they
+ * reload when the map draws them), and the request is retried by the caller. At most once per
+ * 2 s. Off: nogov_squeeze. */
+static int gov_squeeze_on, gov_squeeze_test; /* gov_squeeze_test: the first large manifold growth squeezes (device test) */
+static unsigned squeeze_n;
+static SceInt64 squeeze_t;
+static int memgov_squeeze(unsigned want, const char *what) {
+    if (!gov_squeeze_on || !gov_lazy_on || (gov_game_tid && sceKernelGetThreadId() != gov_game_tid))
+        return 0;
+    SceInt64 now = sceKernelGetProcessTimeWide();
+    if (squeeze_t && now - squeeze_t < 2ll * 1000 * 1000)
+        return 0;
+    squeeze_t = now;
+    gov_head_t h0, h1;
+    head_now(&h0);
+    uint32_t res0 = lazymesh_resident_kb(), t0 = sceKernelGetProcessTimeLow();
+    unsigned waited = 0;
+    lazy_reevict_t o;
+    memset(&o, 0, sizeof(o));
+    pg3_m2m_barrier();
+    int ok = gl_gate_close(200, &waited);
+    if (ok) {
+        lazymesh_reevict(&o, LZ_REEVICT_ALL);
+        gl_gate_open();
+    }
+    head_now(&h1);
+    unsigned k = ++squeeze_n;
+    sceClibPrintf("[gov] squeeze %u: %s needs %u KB; lazy %s %u meshes %u KB, resident %u -> %u KB; nfree %u -> %u KB "
+                  "in %u ms\n",
+                  k, what, want >> 10, ok ? "re-evicted" : "skipped (GL thread busy)", o.n, o.kb, res0,
+                  lazymesh_resident_kb(), KB(h0.nfree), KB(h1.nfree), (sceKernelGetProcessTimeLow() - t0) / 1000);
+    return ok && o.kb;
+}
 static void (*face_app_orig)(uint8_t **v, unsigned n);
 static void (*vert_app_orig)(uint8_t **v, unsigned n);
 static void mf_pregrow(uint8_t **v, unsigned n, unsigned elem) {
@@ -895,9 +939,19 @@ static void mf_pregrow(uint8_t **v, unsigned n, unsigned elem) {
     size_t want = size + add;
     if (want * elem >= (64u << 20))
         return;
+    if (gov_squeeze_test && !squeeze_n)
+        memgov_squeeze((unsigned)(want * elem), "test");
     uint8_t *nb = new_warband((unsigned)(want * elem));
+    if (!nb && memgov_squeeze((unsigned)(want * elem), elem == 136 ? "manifold faces" : "manifold vertices"))
+        nb = new_warband((unsigned)(want * elem));
+    if (!nb && add > n) { /* the smallest growth that still avoids libstdc++'s doubling */
+        want = size + n;
+        nb = new_warband((unsigned)(want * elem));
+    }
     if (!nb) {
         mfgrow_fail++;
+        sceClibPrintf("[gov] manifold %s: %u KB not available (%u fails)\n", elem == 136 ? "faces" : "vertices",
+                      (unsigned)((want * elem) >> 10), mfgrow_fail);
         return;
     }
     memcpy(nb, v[0], size * elem);
@@ -1149,6 +1203,8 @@ void memgov_patch(void) {
         uintptr_t f = so_symbol(&so_mod, "_ZNSt6vectorI16rglManifold_faceSaIS0_EE17_M_default_appendEj");
         uintptr_t vv = so_symbol(&so_mod, "_ZNSt6vectorI18rglManifold_vertexSaIS0_EE17_M_default_appendEj");
         gov_mfgrow_on = gov_on && !port_flag("nogov_mfgrow");
+        gov_squeeze_on = gov_on && !port_flag("nogov_squeeze");
+        gov_squeeze_test = gov_squeeze_on && port_flag("gov_squeeze_test");
         if (gov_mfgrow_on) {
             face_app_orig = (void *)(f ? make_trampoline(f, (uintptr_t)&face_app_hook, fx) : 0);
             vert_app_orig = (void *)(vv ? make_trampoline(vv, (uintptr_t)&vert_app_hook, vx) : 0);
