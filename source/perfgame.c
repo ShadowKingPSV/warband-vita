@@ -117,10 +117,11 @@ static uint32_t r3d_hook(uint8_t *self) {
 #ifndef WARBAND_RELEASE
 /* ---- WaitForEvent (event, uint64 timeout in r2:r3) ---------------------------------------- */
 static uint32_t (*wait_orig)(void *ev, uint64_t timeout);
+uint32_t enginefix_wait(uint32_t (*orig)(void *, uint64_t), void *ev, uint64_t ms); /* enginefix.c */
 static uint32_t wait_hook(void *ev, uint64_t timeout) {
     uintptr_t lr = (uintptr_t)__builtin_return_address(0) - so_mod.text_base;
     if (lr != 0xcbbe0 && lr != 0xcbc0c)
-        return wait_orig(ev, timeout);
+        return enginefix_wait(wait_orig, ev, timeout);
     pg_phase = 1;
     T0();
     uint32_t r = wait_orig(ev, timeout);

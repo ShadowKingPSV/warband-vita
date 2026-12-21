@@ -81,7 +81,7 @@ int bc_mipcut = 1, bc_hiresunbuf = 1, bc_texstream = 1, bc_sndstream = 1;
 int bc_hgpack = 1, bc_shotsync = 1;
 
 static int interesting(const char *n) {
-    return !strncasecmp(n, "noboot_", 7) || !strncasecmp(n, "nohg_", 5) || !strcasecmp(n, "convshot") ||
+    return !strncasecmp(n, "noboot_", 7) || !strncasecmp(n, "nofix_", 6) || !strncasecmp(n, "nohg_", 5) || !strcasecmp(n, "convshot") ||
            !strcasecmp(n, "noflashfix") || !strcasecmp(n, "nocheat") || !strcasecmp(n, "nocheatmsg") || !strcasecmp(n, "noshotsync") ||
            !strcasecmp(n, "nosavebak") || !strcasecmp(n, "savebak") || !strcasecmp(n, "noobb") ||
            !strcasecmp(n, "obbfirst") || !strcasecmp(n, "obbcheck") ||
