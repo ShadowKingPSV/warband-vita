@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- LiveArea manual: the book icon on the LiveArea screen opens a short guide to controls, cheats, options and tips. English pages first, Turkish from page 8.
+
 ## v1.0.2
 
 Install the new `warband.vpk` over v1.0.1 with VitaShell. Your game data and saves stay.

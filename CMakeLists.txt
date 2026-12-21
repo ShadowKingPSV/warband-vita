@@ -425,6 +425,14 @@ else()
   message(WARNING "No installer metadata in ${INSTALL_META_DIR} (run extras/scripts/make_install_meta.sh): the VPK has no installer data, the game starts as before")
 endif()
 
+# LiveArea manual (the book icon): extras/manual/*.png, made by extras/scripts/make_manual.py
+file(GLOB MANUAL_PAGES ${CMAKE_SOURCE_DIR}/extras/manual/*.png)
+set(MANUAL_FILES "")
+foreach(pg ${MANUAL_PAGES})
+  get_filename_component(pgname ${pg} NAME)
+  list(APPEND MANUAL_FILES ${pg} sce_sys/manual/${pgname})
+endforeach()
+
 vita_create_vpk(${VITA_VPKNAME}.vpk ${VITA_TITLEID} eboot.bin
                 VERSION ${VITA_VERSION}
                 NAME ${VITA_APP_NAME}
@@ -438,6 +446,7 @@ vita_create_vpk(${VITA_VPKNAME}.vpk ${VITA_TITLEID} eboot.bin
                 ${CMAKE_SOURCE_DIR}/extras/livearea/template.xml sce_sys/livearea/contents/template.xml
                 ${CMAKE_SOURCE_DIR}/extras/rgl_config.txt rgl_config.txt
                 ${INSTALL_META_FILES}
+                ${MANUAL_FILES}
                 )
 
 add_custom_target(send

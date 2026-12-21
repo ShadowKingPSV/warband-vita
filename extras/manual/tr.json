@@ -1,0 +1,212 @@
+[
+ {
+  "kind": "cover",
+  "sub": "Vita Portu",
+  "lines": [
+   "Kontroller",
+   "Hileler",
+   "Ayarlar",
+   "İpuçları ve yardım"
+  ]
+ },
+ {
+  "kind": "layout",
+  "img": "gamepad_layout_tr.dds",
+  "title": "Kontroller",
+  "note": "Aynı resim oyunda da var: Seçenekler > Kontroller"
+ },
+ {
+  "title": "Kontroller: Savaş",
+  "rows": [
+   [
+    "Sol analog",
+    "Hareket"
+   ],
+   [
+    "Sağ analog",
+    "Kamera. Control Attack Direction açıksa saldırı yönünü de belirler"
+   ],
+   [
+    "R / L",
+    "Saldırı / savunma"
+   ],
+   [
+    "Çarpı / Daire / Kare",
+    "Gamepad'deki A / B / X"
+   ],
+   [
+    "Üçgen",
+    "Konuş / kullan / aç"
+   ],
+   [
+    "SELECT + L / R",
+    "Sonraki kalkan / sonraki silah"
+   ],
+   [
+    "SELECT + Aşağı",
+    "Birinci şahıs kamera"
+   ],
+   [
+    "SELECT + Yukarı",
+    "Yakınlaştırma"
+   ],
+   [
+    "D-pad Sol",
+    "Birlik gruplarını seç"
+   ],
+   [
+    "D-pad Sağ",
+    "Birlik komutları: hücum, yerinde dur, takip et, dizilişler, ateş ve silah emirleri"
+   ],
+   [
+    "D-pad Yukarı / Aşağı",
+    "Görevler / silah modu"
+   ],
+   [
+    "SELECT (kısa basış)",
+    "Geri: geri çekil, bulunduğun yerden ayrıl"
+   ],
+   [
+    "START",
+    "Menü"
+   ]
+  ],
+  "scale": 0.26
+ },
+ {
+  "title": "Kontroller: Harita ve Menüler",
+  "rows": [
+   [
+    "Sol analog",
+    "Dünya haritası: kamerayı kaydırır. İmleç ekranın ortasında kalır"
+   ],
+   [
+    "Daire basılı",
+    "Haritada bekle. Daire'ye hızlıca iki kez basınca herhangi bir tuşa kadar beklenir"
+   ],
+   [
+    "SELECT + Daire",
+    "Haritada kamerayı birliğine geri getirir"
+   ],
+   [
+    "Menülerde L / R",
+    "Paneller ve sekmeler arasında geçiş"
+   ],
+   [
+    "Üçgen, birlik ekranı",
+    "Seçili askerin tamamını taşır. Çarpı tek tek taşır"
+   ],
+   [
+    "Üçgen, ganimet ekranı",
+    "Bütün ganimeti alır. Kendi eşyalarında kuşanır"
+   ],
+   [
+    "Kayıt yükleme",
+    "Çarpı kaydı yükler. Kare silmek için seçer"
+   ],
+   [
+    "Ön dokunmatik",
+    "Menüler, diyaloglar, envanter ve harita. Sahnelerde yürütmez"
+   ],
+   [
+    "Açılışta L + R basılı",
+    "Kurulumu onarır"
+   ],
+   "Çıkış: önce kaydedin, sonra PS tuşuna basıp oyunu LiveArea ekranından kapatın."
+  ]
+ },
+ {
+  "title": "Hileler",
+  "rows": [
+   "Varsayılan olarak kapalı. Seçenekler > Hileler'i açın, sonra SELECT basılıyken şunlara basın:",
+   "#Savaş",
+   [
+    "Kare",
+    "Önce kendi canınızı, sonra atınızın canını yeniler"
+   ],
+   [
+    "Üçgen",
+    "Tüm düşmanları bayıltır"
+   ],
+   [
+    "Daire",
+    "Tüm düşmanlar kaçar"
+   ],
+   [
+    "Sağ / Sol",
+    "Bir düşmanı bayıltır / ağır çekim aç-kapa"
+   ],
+   "#Dünya haritası",
+   [
+    "Üçgen",
+    "Tüm birlikleri göster / gizle"
+   ],
+   [
+    "Çarpı",
+    "Işınlanma: kamerayı boş araziye getirin, sonra SELECT + Çarpı"
+   ],
+   "#Envanter, karakter ve birlik ekranları",
+   [
+    "Kare",
+    "Envanter +1000 dinar. Karakter +1000 XP. Birlik: seçili askere +210 XP"
+   ],
+   [
+    "Üçgen / Daire",
+    "Karakter: sonraki seviye / tüm silah becerilerine +50"
+   ]
+  ]
+ },
+ {
+  "title": "Ayarlar",
+  "col": 250,
+  "rows": [
+   "#Oyunun Seçenekler ekranına eklenen satırlar",
+   [
+    "Yüksek Kalite Doku",
+    "Teçhizat, ağaç ve gökyüzü daha net. Daha çok bellek kullanır. Varsayılan kapalı, sonraki açılışta geçerli olur"
+   ],
+   [
+    "Ön Dokunmatik Ekran",
+    "Dokunmatiği açar veya kapatır. Varsayılan açık"
+   ],
+   [
+    "Hileler",
+    "SELECT hile tuşları. Varsayılan kapalı"
+   ],
+   [
+    "Türkçe",
+    "Oyunun dilini Türkçe yapar"
+   ],
+   "#ux0:data/warband içindeki boş dosyalar (VitaShell: Üçgen, Yeni, Yeni dosya)",
+   [
+    "reartouch",
+    "L2/R2 kılıfları için arka dokunmatik: sol üst sonraki kalkan, sağ üst sonraki silah, yalnız savaşta"
+   ],
+   [
+    "noshadowauto",
+    "Karakter gölgeleri hiçbir yerde açılmaz"
+   ],
+   [
+    "log_off",
+    "log.txt yazılmaz"
+   ],
+   "rgl_config.txt dosyasını yalnızca oyun kapalıyken düzenleyin. Hasar, deneyim gibi bildirimler oradan açılıp kapanır."
+  ],
+  "scale": 0.26
+ },
+ {
+  "title": "İpuçları ve Yardım",
+  "sign": "ShadowKing",
+  "rows": [
+   "#Performans",
+   "Port 30 fps hedefliyor. Savaşları taraf başına 40 asker civarında tutun. Daha büyük savaşlar da çalışır ama kare hızı düşer.",
+   "Gölgeler küçük açık arazi savaşlarında kendiliğinden açılır, kare hızı ya da bellek azalınca kapanır. Hız aşırtmaya gerek yok.",
+   "#Hata bildirimi",
+   "github.com/ShadowKingPSV/warband-vita adresinde bir issue açın ve ux0:data/warband/log.txt ile log_prev.txt dosyalarını ekleyin. Oyun çöktükten sonra yeniden açtıysanız çökme log_prev.txt içindedir.",
+   "Port sürümünü (Credits ekranında), Vita modelinizi, eklentilerinizi ve savaş boyutunu yazın. Oyun dosyası eklemeyin.",
+   "#Teşekkürler",
+   "Test eden, hata bildiren ve düzeltme gönderen herkese teşekkürler. Tam liste oyunun Credits ekranında."
+  ],
+  "scale": 0.26
+ }
+]

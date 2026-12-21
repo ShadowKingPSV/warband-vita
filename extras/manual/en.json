@@ -1,0 +1,216 @@
+[
+ {
+  "kind": "cover",
+  "sub": "Vita Port",
+  "lines": [
+   "Controls",
+   "Cheats",
+   "Options and settings",
+   "Tips and help",
+   "",
+   "Türkçe: sayfa 8"
+  ]
+ },
+ {
+  "kind": "layout",
+  "img": "gamepad_layout.dds",
+  "title": "Controls",
+  "note": "The same picture is in the game: Options > Controls"
+ },
+ {
+  "title": "Controls: Battle",
+  "rows": [
+   [
+    "Left stick",
+    "Move"
+   ],
+   [
+    "Right stick",
+    "Look around. With Control Attack Direction on, it also sets the attack direction"
+   ],
+   [
+    "R / L",
+    "Attack / defend"
+   ],
+   [
+    "Cross / Circle / Square",
+    "Gamepad A / B / X"
+   ],
+   [
+    "Triangle",
+    "Talk / use / open"
+   ],
+   [
+    "SELECT + L / R",
+    "Next shield / next weapon"
+   ],
+   [
+    "SELECT + Down",
+    "First-person view"
+   ],
+   [
+    "SELECT + Up",
+    "Zoom"
+   ],
+   [
+    "D-pad Left",
+    "Select troop groups"
+   ],
+   [
+    "D-pad Right",
+    "Troop orders: charge, hold, follow, formations, fire and weapon orders"
+   ],
+   [
+    "D-pad Up / Down",
+    "Missions / weapon mode"
+   ],
+   [
+    "SELECT (tap)",
+    "Back: retreat, leave a location"
+   ],
+   [
+    "START",
+    "Menu"
+   ]
+  ],
+  "scale": 0.27
+ },
+ {
+  "title": "Controls: World Map and Menus",
+  "rows": [
+   [
+    "Left stick",
+    "World map: move the camera. The cursor stays in the centre"
+   ],
+   [
+    "Hold Circle",
+    "Map: wait. Tap Circle twice to keep waiting until any button"
+   ],
+   [
+    "SELECT + Circle",
+    "Map: bring the camera back to your party"
+   ],
+   [
+    "L / R in menus",
+    "Switch panels and tabs"
+   ],
+   [
+    "Triangle, party screen",
+    "Move the whole troop stack. Cross moves one"
+   ],
+   [
+    "Triangle, loot screen",
+    "Take all the loot. On your own items it equips"
+   ],
+   [
+    "Load Game",
+    "Cross loads a save. Square selects it, for Delete"
+   ],
+   [
+    "Front touch",
+    "Menus, dialogues, inventory and the map. Not for moving in scenes"
+   ],
+   [
+    "Hold L + R at start",
+    "Repair the installation"
+   ],
+   "Quitting: save first, then press the PS button and close the game on its LiveArea screen."
+  ],
+  "scale": 0.27
+ },
+ {
+  "title": "Cheats",
+  "rows": [
+   "Off by default. Turn on Options > Cheats, then hold SELECT and press:",
+   "#Battle",
+   [
+    "Square",
+    "Heal yourself, then your horse"
+   ],
+   [
+    "Triangle",
+    "Knock out all enemies"
+   ],
+   [
+    "Circle",
+    "All enemies flee"
+   ],
+   [
+    "Right / Left",
+    "Knock out one enemy / slow motion on/off"
+   ],
+   "#World map",
+   [
+    "Triangle",
+    "Show all parties on/off"
+   ],
+   [
+    "Cross",
+    "Teleport: move the camera to empty ground, then SELECT + Cross"
+   ],
+   "#Inventory, character and party screens",
+   [
+    "Square",
+    "Inventory +1000 denars. Character +1000 XP. Party +210 XP to the selected troop"
+   ],
+   [
+    "Triangle / Circle",
+    "Character: next level / +50 to all weapon proficiencies"
+   ]
+  ],
+  "scale": 0.27
+ },
+ {
+  "title": "Options and Settings",
+  "col": 250,
+  "rows": [
+   "#Rows added to the game's Options screen",
+   [
+    "High Quality Textures",
+    "Sharper equipment, trees and sky. Uses more memory. Off by default, works from the next start"
+   ],
+   [
+    "Front Touch Screen",
+    "Touch on or off. On by default"
+   ],
+   [
+    "Cheats",
+    "SELECT cheat buttons. Off by default"
+   ],
+   [
+    "Türkçe (Turkish)",
+    "Switch the game to Turkish"
+   ],
+   "#Empty files in ux0:data/warband (VitaShell: Triangle, New, New file)",
+   [
+    "reartouch",
+    "Rear touch for L2/R2 grips: upper left = next shield, upper right = next weapon, battle only"
+   ],
+   [
+    "noshadowauto",
+    "Keep character shadows off everywhere"
+   ],
+   [
+    "log_off",
+    "Do not write log.txt"
+   ],
+   "Edit rgl_config.txt only while the game is closed. Reports (damage, experience...) are turned on and off there."
+  ],
+  "scale": 0.27
+ },
+ {
+  "title": "Tips and Help",
+  "rows": [
+   "#Performance",
+   "The port aims for 30 fps. Keep battles around 40 troops per side. Bigger battles work but the frame rate drops.",
+   "Shadows switch on by themselves in small open battles and off when the frame rate or memory runs low. No overclock is needed.",
+   "#Reporting a problem",
+   "Open an issue on github.com/ShadowKingPSV/warband-vita and attach ux0:data/warband/log.txt and log_prev.txt. After a crash and a restart, the crash is in log_prev.txt.",
+   "Add your port version (in Credits), Vita model, plugins and battle size. Do not attach game files.",
+   "#Thanks",
+   "Thanks to everyone who tested, reported bugs and sent fixes. The full list is in the game's Credits."
+  ],
+  "scale": 0.27,
+  "sign": "ShadowKing"
+ }
+]
