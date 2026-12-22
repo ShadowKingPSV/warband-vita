@@ -135,7 +135,7 @@ def gpu_bytes(t, ui=None):
 
 def protected(name):
     n = name.lower()
-    return mv.is_ui_texture(name) or n.startswith(KEEP_PREFIXES) or any(w in n for w in KEEP_WORDS)
+    return mv.is_ui_texture(name) or (n.startswith(KEEP_PREFIXES) or '_pic_' in n) or any(w in n for w in KEEP_WORDS)
 
 
 # ------------------------------------------------------------------ file writers

@@ -14,9 +14,12 @@ Setting map_tree_types to 0 is not an option: the game then spun in a CPU loop.
 """
 import os
 import re
+import shutil
 import string
+import struct
 
 import brf
+import materials
 import meshtrim
 
 SETS = (('map_tree_types', 'map_tree_'), ('map_snow_tree_types', 'snow_tree_'),
@@ -114,3 +117,50 @@ def decide(module, common, mode='auto', ratio=1.3):
     r['why'] = ('Native trees: %.2fx Native vertices (limit %.2fx)' % (r['ratio'], ratio)) if mode == 'auto' \
         else 'Native trees (--trees native)'
     return r
+
+
+OWN = 'vita_map_trees'
+SKIN = 'vtree'          # as long as 'trees': the mesh records keep their size
+
+
+def own_skin(module, common, main_tex):
+    """Native's tree meshes with a mod's trees.dds: another atlas layout (Gekokujo's map showed
+    slices of snowy trees), and the mod's other meshes need that file. The trees go into
+    Resource/vita_map_trees.brf with a material and texture of their own. Returns a line for the
+    report or None when there is nothing to do."""
+    ini = meshtrim.find_ci(module, 'module.ini')
+    with open(ini, 'rb') as f:
+        lines = f.read().splitlines(keepends=True)
+    at = [(i, m) for i, m in ((i, meshtrim.LOAD.match(l)) for i, l in enumerate(lines))
+          if m and re.search(rb'load_resource[ \t]*=[ \t]*map_tree_meshes\b', lines[i], re.I)]
+    if len(at) != 1 or not meshtrim.find_ci(os.path.join(module, 'Textures'), 'trees.dds'):
+        return None
+    src, tex = meshtrim.find_ci(common, 'map_tree_meshes.brf'), meshtrim.find_ci(main_tex, 'trees.dds')
+    if not src or not tex:
+        return None
+    nat = brf.read(src)
+    old, new = materials.s('trees'), materials.s(SKIN)
+    want = sum(m.material == 'trees' for m in nat.meshes)
+    if not want or nat.data.count(old) != want or nat.data[:9] != materials.s('rfver ')[:9]:
+        raise ValueError('map_tree_meshes.brf: %d trees materials, %d found' % (want, nat.data.count(old)))
+    fl, t, tail = materials.record(meshtrim.find_ci(common, 'materials.brf'), 'trees')
+    t = [t[0], SKIN if t[1].lower().startswith('trees') else t[1]] + t[2:]
+    head = materials.s('rfver ') + struct.pack('<I', 1)
+    if not nat.data.startswith(head):
+        raise ValueError('map_tree_meshes.brf: unexpected header')
+    data = head + materials.s('texture') + struct.pack('<I', 1) + materials.s(SKIN + '.dds') + struct.pack('<I', 0) + \
+        materials.s('material') + struct.pack('<I', 1) + materials.s(SKIN) + struct.pack('<I', fl) + \
+        b''.join(materials.s(x) for x in t) + tail + nat.data[len(head):].replace(old, new)
+    got = brf.BRF(data, OWN)
+    if [m.name for m in got.meshes] != [m.name for m in nat.meshes] or len(got.materials) != 1 or \
+            sum(m.material == SKIN for m in got.meshes) != want:
+        raise ValueError('%s.brf does not read back' % OWN)
+    with open(os.path.join(module, 'Resource', OWN + '.brf'), 'wb') as f:
+        f.write(data)
+    shutil.copy2(tex, os.path.join(module, 'Textures', SKIN + '.dds'))
+    i = at[0][0]
+    lines[i] = re.sub(rb'load_resource([ \t]*=[ \t]*)map_tree_meshes', rb'load_mod_resource\1' + OWN.encode(), lines[i],
+                      flags=re.I)
+    with open(ini, 'wb') as f:
+        f.write(b''.join(lines))
+    return '%d Native trees with their own texture (%s.brf)' % (want, OWN)

@@ -613,6 +613,10 @@ def main(argv):
         rep['props'] = props.run(out)
         print('[4/7] props: %s' % rep['props']['why'])
 
+    skin = trees.own_skin(out, common, os.path.join(game, 'main', 'Textures'))
+    if skin:
+        rep['trees']['why'] += '; ' + skin
+        print('      ' + skin)
     common_brfs, _ = loaded_brfs(out, common)
     rep['materials'] = materials.run(out, common, os.path.join(game, 'main', 'Textures'), data_fallback, common_brfs)
     if rep['materials']['made']:
