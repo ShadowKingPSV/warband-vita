@@ -20,8 +20,9 @@
  *           layer's map, so a new focus must be in a map and the layer set to that map's.
  *   +0x190  layer 1 first widget (= +0x650, the name text box; activate 0x2b9b10)
  *   +0x30c  skill "+" buttons, count +0x45c (update_skill_levels 0x2bd628, shown if points >= 1)
- *   +0x5bc  Done (check 0x2bba40: enabled when attribute and skill points <= 0, weapon <= 5,
- *           name not empty)
+ *   +0x5bc  Done (check 0x2bba40: at creation (+0x468 == 1) enabled when attribute and skill
+ *           points <= 0, weapon <= 5 and the name box's hint flag (+0x650 -> +0x2e2) is 0:
+ *           undisable at 0x2bbeac only on that path, disable 0x2bba74 otherwise)
  *   +0x5e8  attribute "+" buttons [4] (update_attribs 0x2be290)
  *   +0x620  weapon "+" buttons [7] (update_wps 0x2be7d8)
  *   widget +0x1bc flags (& 3 = hidden or disabled; the engine skips those), +0xd8 events
@@ -64,8 +65,10 @@ uintptr_t make_trampoline(uintptr_t fn, uintptr_t hook, const uint32_t expect[2]
 #define TR_POINTS    0x2bc   /* [0] skill, [1] attribute, [2] weapon */
 #define WG_FLAGS     0x1bc
 #define CW_CREATE    0x468   /* 1 at character creation: check 0x2bba10 applies the Done rule */
-#define CW_NAME      0x650   /* name text box; +0x2e2 nonzero = it holds a name (0x2bba50) */
-#define TB_HASNAME   0x2e2
+#define CW_NAME      0x650   /* name text box */
+#define TB_HINT      0x2e2   /* byte: 1 = the box shows its hint. Set by activate (0x2b7e0c) when the
+                              * player's name is empty, cleared by the first click on the box
+                              * (rglText_box::handle_event 0x1393bc). Done needs 0 (0x2bba68). */
 #define WD_EV        0xd8
 #define EV_CLICK     0x10000u
 #define GUARD_US     600000
@@ -194,14 +197,14 @@ static int check_hook(uint8_t *w, float dt) {
     static int last_key[4] = { -9999, -9999, -9999, -9999 };
     if (p && *(int *)(w + CW_CREATE) == 1 && create_logs < 40) {
         uint8_t *tb = *(uint8_t **)(w + CW_NAME);
-        int key[4] = { gpts(p, G_ATTR), gpts(p, G_SKILL), gpts(p, G_WPN), tb ? tb[TB_HASNAME] != 0 : -1 };
+        int key[4] = { gpts(p, G_ATTR), gpts(p, G_SKILL), gpts(p, G_WPN), tb ? tb[TB_HINT] != 0 : -1 };
         if (memcmp(key, last_key, sizeof(key))) {
             memcpy(last_key, key, sizeof(key));
             create_logs++;
-            int ok = key[0] <= 0 && key[1] <= 0 && key[2] <= 5 && key[3] == 1;
-            sceClibPrintf("[charfocus] creation: attribute %d skill %d weapon %d points, name %s -> Done %s "
-                          "(engine: attribute and skill 0, weapon <= 5, a name)\n", key[0], key[1], key[2],
-                          key[3] == 1 ? "set" : key[3] == 0 ? "empty" : "no box", ok ? "on" : "off");
+            int ok = key[0] <= 0 && key[1] <= 0 && key[2] <= 5 && key[3] == 0;
+            sceClibPrintf("[charfocus] creation: attribute %d skill %d weapon %d points, name box %s -> Done %s "
+                          "(engine: attribute and skill 0, weapon <= 5, hint cleared)\n", key[0], key[1], key[2],
+                          key[3] == 1 ? "hint" : key[3] == 0 ? "clear" : "missing", ok ? "on" : "off");
         }
     }
     if (dbg_left > 0 && --dbg_left % 4 == 0) {
