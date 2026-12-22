@@ -63,6 +63,9 @@ uintptr_t make_trampoline(uintptr_t fn, uintptr_t hook, const uint32_t expect[2]
 #define TROOP_SIZE   0xfc8
 #define TR_POINTS    0x2bc   /* [0] skill, [1] attribute, [2] weapon */
 #define WG_FLAGS     0x1bc
+#define CW_CREATE    0x468   /* 1 at character creation: check 0x2bba10 applies the Done rule */
+#define CW_NAME      0x650   /* name text box; +0x2e2 nonzero = it holds a name (0x2bba50) */
+#define TB_HASNAME   0x2e2
 #define WD_EV        0xd8
 #define EV_CLICK     0x10000u
 #define GUARD_US     600000
@@ -185,6 +188,22 @@ static int check_hook(uint8_t *w, float dt) {
     }
 
     ret = check_orig(w, dt);
+    /* Character creation: log what keeps Done off whenever it changes (at most 40 lines), so a
+     * grey Done (seen with a module) shows its reason in the log. */
+    static int create_logs;
+    static int last_key[4] = { -9999, -9999, -9999, -9999 };
+    if (p && *(int *)(w + CW_CREATE) == 1 && create_logs < 40) {
+        uint8_t *tb = *(uint8_t **)(w + CW_NAME);
+        int key[4] = { gpts(p, G_ATTR), gpts(p, G_SKILL), gpts(p, G_WPN), tb ? tb[TB_HASNAME] != 0 : -1 };
+        if (memcmp(key, last_key, sizeof(key))) {
+            memcpy(last_key, key, sizeof(key));
+            create_logs++;
+            int ok = key[0] <= 0 && key[1] <= 0 && key[2] <= 5 && key[3] == 1;
+            sceClibPrintf("[charfocus] creation: attribute %d skill %d weapon %d points, name %s -> Done %s "
+                          "(engine: attribute and skill 0, weapon <= 5, a name)\n", key[0], key[1], key[2],
+                          key[3] == 1 ? "set" : key[3] == 0 ? "empty" : "no box", ok ? "on" : "off");
+        }
+    }
     if (dbg_left > 0 && --dbg_left % 4 == 0) {
         char k[32];
         kind(w, *(uint8_t **)(w + CW_FOCUS), k, sizeof(k));

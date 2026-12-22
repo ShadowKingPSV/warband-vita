@@ -1086,6 +1086,9 @@ int rename_soloader(const char *a, const char *b2) {
 
 /* source/vtext.c: language csvs -> merged copies with Vita button names. */
 const char *vtext_redirect(const char *path, char *buf, size_t n);
+/* source/modui.c: a module's game_variables.txt -> Native's, its presentations.txt -> a copy with
+ * Native's Custom Battle gamepad operations (modules other than Native only). */
+const char *modui_redirect(const char *path, char *buf, size_t n);
 
 static int ends_with_ci(const char *s, const char *suf) {
     size_t a = strlen(s), b = strlen(suf);
@@ -1135,12 +1138,14 @@ static void brf_close(FILE *f) {
 }
 
 static FILE *fopen_impl(const char * filename, const char * mode, SceInt64 t0) {
-    char sbuf[256], pbuf[256], tbuf[256], vbuf[256];
+    char sbuf[256], pbuf[256], tbuf[256], vbuf[256], mbuf[256];
     int ro = mode && !strpbrk(mode, "wa+");
     filename = fix_path(filename, pbuf, sizeof(pbuf));
     filename = snd_redirect(filename, sbuf, sizeof(sbuf));
-    if (ro)
+    if (ro) {
         filename = vtext_redirect(filename, vbuf, sizeof(vbuf));
+        filename = modui_redirect(filename, mbuf, sizeof(mbuf));
+    }
     if (ro) {
         if (tex_missing(filename)) {
             /* ~45 of these at boot; a log line costs ~11 ms on the card. */
@@ -1224,12 +1229,14 @@ FILE * fopen_soloader(const char * filename, const char * mode) {
 }
 
 int open_soloader(const char * path, int oflag, ...) {
-    char sbuf[256], pbuf[256], tbuf[256], vbuf[256];
+    char sbuf[256], pbuf[256], tbuf[256], vbuf[256], mbuf[256];
     savefast_gate(path, "open");
     path = fix_path(path, pbuf, sizeof(pbuf));
     path = snd_redirect(path, sbuf, sizeof(sbuf));
-    if ((oflag & (BIONIC_O_WRONLY | BIONIC_O_RDWR)) == 0)
+    if ((oflag & (BIONIC_O_WRONLY | BIONIC_O_RDWR)) == 0) {
         path = vtext_redirect(path, vbuf, sizeof(vbuf));
+        path = modui_redirect(path, mbuf, sizeof(mbuf));
+    }
     if ((oflag & (BIONIC_O_WRONLY | BIONIC_O_RDWR)) == 0) {
         if (tex_missing(path) || listed_absent(path)) {
             errno = ENOENT;
@@ -1288,10 +1295,11 @@ int stat_soloader(const char * path, stat64_bionic * buf) {
 }
 
 static int stat_impl(const char * path, stat64_bionic * buf) {
-    char sbuf[256], pbuf[256], tbuf[256], vbuf[256];
+    char sbuf[256], pbuf[256], tbuf[256], vbuf[256], mbuf[256];
     path = fix_path(path, pbuf, sizeof(pbuf));
     path = snd_redirect(path, sbuf, sizeof(sbuf));
     path = vtext_redirect(path, vbuf, sizeof(vbuf));
+    path = modui_redirect(path, mbuf, sizeof(mbuf));
     if (tex_missing(path) || listed_absent(path)) {
         errno = ENOENT;
         return -1;

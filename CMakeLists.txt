@@ -188,6 +188,7 @@ set(SOURCES
     source/charfocus.c
     source/enginefix.c
     source/modsel.c
+    source/modui.c
     source/propbody.c
     source/glslpack.c
     source/bootload.c

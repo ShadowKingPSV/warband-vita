@@ -29,6 +29,9 @@
  * create_window. Same offsets as above (id +4, controller +0x140, vector +0x1c0/+0x1c4). To
  * retarget: hook that create_window and rebuild the panels after check() whenever the widget
  * vector changes, dropping mem[] and the layer nodes first.
+ * Not needed for Native: the Android designer sets its own three layers with opcodes 956/957 in its
+ * load trigger (Operation::run writes them into Quick_battle_window's controller). PC modules lack
+ * those operations; modui.c adds Native's to a module's copy of the designer.
  *
  * What stays on is qb_check_hook, a fix for an engine use-after-free on this screen (seen in that crash):
  * Quick_battle_window+0x200 caches the scrollable text's inner object (type-8 widget +0x73c). Only

@@ -259,10 +259,12 @@ FILE *fopen_warband(const char *fname, const char *mode) {
         if (c)
             return c;
     }
-    /* Mission/game start re-reads module data: account its allocations separately. */
-    if (fname && (strstr(fname, "Modules/Native/factions.txt") || strstr(fname, "Savegames/Native/sg08.sav")))
+    /* Mission/game start re-reads module data: account its allocations separately. Any module
+     * (modsel.c): Modules/<module>/factions.txt, Savegames/<module>/sg08.sav. */
+    const char *sv = fname ? strstr(fname, "Savegames/") : NULL;
+    if (fname && ((strstr(fname, "Modules/") && strstr(fname, "/factions.txt")) || (sv && strstr(sv, "/sg08.sav"))))
         site_reset();
-    if (fname && mode && mode[0] == 'r' && port_boot_done && strstr(fname, "Savegames/Native/sg") && strstr(fname, ".sav"))
+    if (sv && mode && mode[0] == 'r' && port_boot_done && strstr(sv, "/sg") && strstr(sv, ".sav"))
         warband_mem_scene("save opened", NULL);
     /* Boot timing: restore_module_data reads ~20 module files in one long frame. */
     if (!port_boot_done && fname) {

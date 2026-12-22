@@ -13,8 +13,10 @@
  * The literal is loaded only there. modsel_patch() puts the absolute address of our name in
  * the literal and turns the add into a nop, so the engine's own assignment takes our name.
  * Everything else that uses the module name (Modules/<name>/..., Savegames/<name>/) is the
- * engine's own code. Left on Native on purpose: Modules/Native/game_variables.txt (hard coded
- * in the engine; holds the Android UI geometry, a PC mod's copy would break the mobile UI).
+ * engine's own code. Application::load_game_variables reads Modules/<name>/game_variables.txt
+ * first and Native's copy only for missing keys, so a PC module's copy (PC UI geometry) wins;
+ * modui.c sends that open to Native's copy and adds Native's gamepad operations to the
+ * module's Custom Battle presentation.
  */
 #include <stdint.h>
 #include <string.h>

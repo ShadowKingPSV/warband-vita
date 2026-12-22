@@ -95,6 +95,8 @@ static int interesting(const char *n) {
            !strncasecmp(n, "nogov", 5) || !strcasecmp(n, "nosavefast") || !strcasecmp(n, "nomusicfast") ||
            !strcasecmp(n, "nosaveasync") || /* savefast.c background save */
            !strcasecmp(n, "nohitch") || !strcasecmp(n, "noctlcheat") || !strcasecmp(n, "nopropbody") ||
+           /* modui.c: a module keeps its own game_variables.txt (nomodgv) / presentations.txt (nomodprsnt) */
+           !strcasecmp(n, "nomodgv") || !strcasecmp(n, "nomodprsnt") ||
            /* memgov.c / warband.c opt-ins and state (gov_mpbcanary, gov_terrain, gov_mpbss_broken);
             * their off switches are nogov_* (nogov_mpbss, nogov_tablow, nogov_tabfree, nogov_relief,
             * nogov_lazymis, nogov_musichold, nogov_rescue) */
