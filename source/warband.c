@@ -2431,6 +2431,16 @@ static void tex_upload(GLenum target, GLint level, GLenum fmt, GLsizei w, GLsize
         if (id > 0 && id < (GLint)sizeof(tex_skip)) {
             if (level == 0) /* escape_menu / main_menu_nord ids (full size while on screen) */
                 menutex_note_upload((GLuint)id, last_dds, fmt, w, h);
+            if (level == 0 && !strcasecmp(last_dds, "font.dds")) {
+                /* lang.c: the Chinese fonts are large (cns 2048x3660, cnt 4096x4096 DXT3, full size
+                 * as a UI texture); vitaGL stores compressed levels at power-of-two sizes */
+                unsigned pw = 1, ph = 1;
+                while (pw < (unsigned)w) pw <<= 1;
+                while (ph < (unsigned)h) ph <<= 1;
+                unsigned bpp8 = fmt == GL_COMPRESSED_RGB_S3TC_DXT1_EXT || fmt == GL_COMPRESSED_RGBA_S3TC_DXT1_EXT ? 4 : 8;
+                sceClibPrintf("[lang] font texture %dx%d fmt %x: level 0 about %u KB of GPU memory\n", w, h, fmt,
+                              pw * ph / 8 * bpp8 / 1024);
+            }
             if (level == 0 && is_ui_texture(last_dds)) {
                 tex_skip[id] = 0;
             } else if (level == 0 && last_dds_levels == 1) {

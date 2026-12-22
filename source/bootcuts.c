@@ -40,6 +40,8 @@
  *      nogov_tabfree, nogov_relief, nogov_lazymis, nogov_musichold, nogov_rescue, gov_terrain (opt-in
  *      terrain polygon size cap for oversized sieges/towns). memgov.c, warband.c.
  * nosaveasync (savefast.c: autosave written on the game thread, as before).
+ * nocjk (lang.c: "cns"/"cnt" in language.txt read as "en", the Chinese font is not loaded),
+ *      nouimainfix (vtext.c: Chinese uimain.csv read as shipped, GBK/Big5 lines included).
  * nostrigspread (due module simple triggers all run in the frame they come due, as before:
  *      strigspread.c), nostrigprof (no slow simple trigger profile lines, strigspread.c).
  * noboot_hgpack (hgpack.bin not used: flora512/sky textures from the card),
@@ -94,6 +96,7 @@ static int interesting(const char *n) {
             * start chance, hitch.c [hitch] line, ctlcheat.c Controls tab cheat list */
            !strncasecmp(n, "nogov", 5) || !strcasecmp(n, "nosavefast") || !strcasecmp(n, "nomusicfast") ||
            !strcasecmp(n, "nosaveasync") || /* savefast.c background save */
+           !strcasecmp(n, "nocjk") || !strcasecmp(n, "nouimainfix") || /* lang.c, vtext.c Chinese */
            !strcasecmp(n, "nohitch") || !strcasecmp(n, "noctlcheat") || !strcasecmp(n, "nopropbody") ||
            /* modui.c: a module keeps its own game_variables.txt (nomodgv) / presentations.txt (nomodprsnt) */
            !strcasecmp(n, "nomodgv") || !strcasecmp(n, "nomodprsnt") ||

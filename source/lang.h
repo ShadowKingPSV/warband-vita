@@ -1,11 +1,19 @@
 #ifndef WARBAND_LANG_H
 #define WARBAND_LANG_H
 /*
- * lang.c - English/Turkish selection for the port.
+ * lang.c - language selection for the port: English, Turkish and (file only) Chinese.
  *
- * The choice lives in DATA_PATH "language.txt" ("en" or "tr", the engine's own
- * format: no newline; a trailing newline/space is accepted). Missing or unknown
- * -> "en". The set_language hook makes the engine start in that language.
+ * The choice lives in DATA_PATH "language.txt" ("en", "tr", "cns" or "cnt", the engine's own
+ * codes: no newline; a trailing newline/space is accepted). Missing or unknown -> "en". The
+ * set_language hook makes the engine start in that language.
+ *
+ * Chinese ("cns" Simplified, "cnt" Traditional) is chosen only by writing the code into
+ * language.txt (VitaShell, or a launcher through port_lang_set before the engine starts). The
+ * Options row stays English/Turkish. The engine loads its font once at start
+ * (Application::OneTimeSceneInit: Data/languages/<lang>/font_data.xml and
+ * Textures/languages/<lang>/font.dds, see lang.c), so a switch that needs another font
+ * (en/tr <-> cns <-> cnt) is written to the file but used from the next start.
+ * Off: ux0:data/warband/nocjk (cns/cnt read as "en").
  *
  * Switching while the game runs:
  *   any thread:    port_lang_request = PORT_LANG_REQ_TOGGLE;   (or _EN / _TR)
@@ -27,19 +35,27 @@ enum {
 /* Set from the input/power thread; read and cleared by port_lang_poll. */
 extern volatile int port_lang_request;
 
-/* "en" or "tr": the chosen language (language.txt, cached). */
+/* "en", "tr", "cns" or "cnt": the chosen language (language.txt, cached). */
 const char *port_lang(void);
 
-/* Chooses "en" or "tr" (anything else is ignored) and writes language.txt.
+/* Chooses "en", "tr", "cns" or "cnt" (anything else is ignored) and writes language.txt.
  * Does not touch the engine; the new language is used from the next start or
- * after port_lang_apply_now. Any thread. */
+ * after port_lang_apply_now. Any thread. A launcher calls it before the engine starts. */
 void port_lang_set(const char *code);
+
+/* 1 for "cns" / "cnt" (the engine's Chinese codes), else 0. */
+int port_lang_is_chinese(const char *code);
+
+/* The language the engine started with (its font), or "" before set_language ran. If it
+ * differs in font from port_lang(), the chosen language waits for a restart. */
+const char *port_lang_started(void);
 
 /* Engine thread only. Puts port_lang() into the engine and reloads its text
  * (application_load_language_csv_files). If called from another thread, or the
  * current window is not safe to rebuild, it only marks the switch as pending and
- * port_lang_poll finishes it later. Returns 1 when applied (or nothing to do),
- * 0 when pending, -1 when the engine hooks are missing. */
+ * port_lang_poll finishes it later. Returns 1 when applied (or nothing to do, or the
+ * chosen language needs another font: then it waits for the next start), 0 when pending,
+ * -1 when the engine hooks are missing. */
 int port_lang_apply_now(void);
 
 /* Once per engine frame (called by the FrameMove hook). */

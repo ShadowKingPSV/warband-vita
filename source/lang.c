@@ -1,5 +1,5 @@
 /*
- * lang.c - English/Turkish selection (see lang.h).
+ * lang.c - language selection: English/Turkish, Chinese by file (see lang.h).
  *
  * Engine facts (libMBExpMobile.so, Android 1.071):
  *  - initialize_stuff calls Language_Manager::set_language(rglString("en"), false)
@@ -26,6 +26,18 @@
  *  - Game_screen (global game_screen): window objects at +4 + id*4; window stack is a
  *    std::deque<int>: start {cur +0x8c, first +0x90, last +0x94, node +0x98},
  *    finish {cur +0x9c, first +0xa0, last +0xa4, node +0xa8}, 128 ints per node.
+ *  - Chinese: set_language passes the string through get_language_two_char_code (0x264468),
+ *    which maps display names ("Chinese (Simplified)" -> "cns", "Chinese (Traditional)" ->
+ *    "cnt", ...) and returns any other string unchanged, so "cns"/"cnt" reach the engine as is.
+ *    Application::OneTimeSceneInit (after initialize_stuff) creates the one rglFont: scale
+ *    (font +0x3858) 0.65 for cns, 0.3 for cnt, 0.5 for ja, else 1.0, then
+ *    read_font_data(mod dir, "Data/languages/<lang>/font_data.xml", "Data/font_data.xml")
+ *    (0x257e18). The "font" texture (core_textures.brf, flags 0x8a: bit 3 = per language) is
+ *    read from Textures/languages/<lang>/font.dds when that file exists
+ *    (rglTexture::init_Imp 0x212540..0x2126a4), else Textures/font.dds. The game data has
+ *    cns (2048x3660 DXT3, no mips) and cnt (4096x4096 DXT3). Nothing reloads the font later,
+ *    so a language with another font is used from the next start only.
+ *    rglText_box::is_language_chinese (0x216aac) tests the same two codes (text input).
  */
 
 #include "lang.h"
@@ -39,6 +51,7 @@
 #include <so_util/so_util.h>
 
 #include "warband.h"
+#include "bootcuts.h"
 
 extern so_module so_mod;
 uintptr_t make_trampoline(uintptr_t fn, uintptr_t hook, const uint32_t expect[2]);
@@ -47,10 +60,17 @@ uintptr_t make_trampoline(uintptr_t fn, uintptr_t hook, const uint32_t expect[2]
 
 volatile int port_lang_request;
 
-/* 0 = en, 1 = tr. One int so a reader on another thread never sees half a code. */
-static volatile int cur_tr;
+/* The codes the port accepts and the font each one makes the engine load at start
+ * (0 Data/font_data.xml + Textures/font.dds, 1 and 2 the languages/<code>/ copies). */
+#define N_LANG 4
+static const char *const lang_code[N_LANG] = { "en", "tr", "cns", "cnt" };
+static const int lang_font[N_LANG] = { 0, 0, 1, 2 };
+
+/* Index into lang_code. One int so a reader on another thread never sees half a code. */
+static volatile int cur_idx;
 static volatile int cur_loaded;
-#define cur_lang (cur_tr ? "tr" : "en")
+static volatile int boot_idx = -1;    /* language of the engine's first set_language (its font) */
+#define cur_lang (lang_code[cur_idx])
 static volatile int pending;          /* engine language may differ from cur_lang */
 static int engine_tid;                /* thread that runs CMyD3DApplication::FrameMove */
 static int in_apply;
@@ -75,9 +95,26 @@ static const char *const safe_names[N_SAFE] = {
     "_ZTV10Map_window",              /* world map */
 };
 
-static int is_code(const char *c) {
-    return c && ((c[0] == 'e' && c[1] == 'n') || (c[0] == 't' && c[1] == 'r')) &&
-           (c[2] == 0 || c[2] == '\n' || c[2] == '\r' || c[2] == ' ');
+/* Index of the code at c (followed by end, newline or space), -1 if none. */
+static int lang_index(const char *c) {
+    if (!c)
+        return -1;
+    for (int i = 0; i < N_LANG; i++) {
+        size_t n = strlen(lang_code[i]);
+        if (!strncmp(c, lang_code[i], n) && (c[n] == 0 || c[n] == '\n' || c[n] == '\r' || c[n] == ' '))
+            return i;
+    }
+    return -1;
+}
+
+int port_lang_is_chinese(const char *code) {
+    int i = lang_index(code);
+    return i >= 0 && lang_font[i] != 0;
+}
+
+/* nocjk: Chinese codes read as "en" (a test switch; a release build never sees it). */
+static int cjk_blocked(int i) {
+    return i >= 0 && lang_font[i] != 0 && port_flag("nocjk");
 }
 
 const char *port_lang(void) {
@@ -88,27 +125,41 @@ const char *port_lang(void) {
             sceIoRead(fd, b, sizeof(b) - 1);
             sceIoClose(fd);
         }
-        cur_tr = is_code(b) && b[0] == 't';
+        int i = lang_index(b);
+        if (cjk_blocked(i)) {
+            sceClibPrintf("[lang] language.txt says %s, nocjk: using en\n", lang_code[i]);
+            i = 0;
+        }
+        cur_idx = i < 0 ? 0 : i;
         cur_loaded = 1;
     }
     return cur_lang;
 }
 
+const char *port_lang_started(void) {
+    int b = boot_idx;
+    return b < 0 ? "" : lang_code[b];
+}
+
 void port_lang_set(const char *code) {
-    if (!is_code(code)) {
-        sceClibPrintf("[lang] set: ignored '%s'\n", code ? code : "(null)");
+    int i = lang_index(code);
+    if (i < 0 || cjk_blocked(i)) {
+        sceClibPrintf("[lang] set: ignored '%s'%s\n", code ? code : "(null)", i < 0 ? "" : " (nocjk)");
         return;
     }
     port_lang();
-    const char *l = code[0] == 't' ? "tr" : "en";
-    cur_tr = l[0] == 't';
+    const char *l = lang_code[i];
+    cur_idx = i;
     SceUID fd = sceIoOpen(LANG_FILE, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
     int ok = 0;
     if (fd >= 0) {
-        ok = sceIoWrite(fd, l, 2) == 2;
+        int n = (int)strlen(l);
+        ok = sceIoWrite(fd, l, n) == n;
         sceIoClose(fd);
     }
-    sceClibPrintf("[lang] chosen %s (language.txt %s)\n", l, ok ? "written" : "NOT written");
+    int b = boot_idx;
+    sceClibPrintf("[lang] chosen %s (language.txt %s)%s\n", l, ok ? "written" : "NOT written",
+                  b >= 0 && lang_font[b] != lang_font[i] ? ", other font: used from the next start" : "");
 }
 
 /* Engine's current language equals the chosen one? rglString text is c[start..len)
@@ -118,7 +169,8 @@ static int engine_has_lang(const char *want) {
     const char *c = *(const char *const *)(s + 4);
     int start = *(const int *)s;
     int len = *(const int *)(s + 12);
-    return c && start >= 0 && len - start == 2 && c[start] == want[0] && c[start + 1] == want[1];
+    int n = (int)strlen(want);
+    return c && start >= 0 && len - start == n && !memcmp(c + start, want, n);
 }
 
 /* NULL if the window stack can be rebuilt now, else why not. */
@@ -155,8 +207,20 @@ int port_lang_apply_now(void) {
         pending = 1;
         return 0;
     }
-    const char *want = cur_lang;          /* read once: another thread may change it */
+    int wi = cur_idx;                     /* read once: another thread may change it */
+    const char *want = lang_code[wi];
     if (engine_has_lang(want)) {
+        pending = 0;
+        return 1;
+    }
+    /* The font was loaded for the start language; text in a script it lacks (Turkish letters
+     * in the Chinese font, Chinese in the default one) would not draw. Keep the engine as it
+     * is; language.txt already holds the choice for the next start. */
+    int b = boot_idx;
+    if (b >= 0 && lang_font[b] != lang_font[wi]) {
+        if (!wait_logged)
+            sceClibPrintf("[lang] switch to %s at the next start (font loaded for %s)\n", want, lang_code[b]);
+        wait_logged = 1;
         pending = 0;
         return 1;
     }
@@ -188,7 +252,7 @@ void port_lang_poll(void) {
         const char *now = port_lang();
         const char *to = r == PORT_LANG_REQ_EN ? "en"
                        : r == PORT_LANG_REQ_TR ? "tr"
-                       : (now[0] == 't' ? "en" : "tr");
+                       : (!strcmp(now, "tr") ? "en" : "tr");
         port_lang_set(to);
         pending = 1;
         wait_logged = 0;
@@ -198,9 +262,17 @@ void port_lang_poll(void) {
 }
 
 static int set_language_hook(void *mgr, void *str, int save) {
-    const char *l = port_lang();
+    port_lang();
+    int i = cur_idx;
+    const char *l = lang_code[i];
     str_assign(str, l);
-    sceClibPrintf("[lang] set_language -> %s (save %d)\n", l, save);
+    if (boot_idx < 0)
+        boot_idx = i;                     /* initialize_stuff, before the font is created */
+    if (lang_font[i])
+        sceClibPrintf("[lang] set_language -> %s (save %d): Chinese font from Data/languages/%s/font_data.xml "
+                      "and Textures/languages/%s/font.dds\n", l, save, l, l);
+    else
+        sceClibPrintf("[lang] set_language -> %s (save %d)\n", l, save);
     return set_language_orig(mgr, str, save);
 }
 

@@ -1,6 +1,7 @@
 /*
  * vtext.c - on-device text overrides: every control prompt names Vita buttons,
- * in English and Turkish, without shipping or editing game files.
+ * in English and Turkish (and the main ones in Chinese, cns/cnt), without shipping or
+ * editing game files.
  *
  * 1) vtext_redirect(): called from reimpl/io.c next to snd_redirect. When the engine opens
  *      <DATA_PATH>patch/languages/<lang>/ui.csv
@@ -34,6 +35,17 @@
  *    and AXIS_LTRIGGER both land in slot 105), so 105 = Vita L, 104 = Vita R.
  *
  * 3) vtext_lang(): the language chosen in DATA_PATH "language.txt" ("en" if missing).
+ *
+ * 4) Chinese (lang.c, language.txt "cns"/"cnt"): patch/languages/<lang>/uimain.csv is GBK/Big5
+ *    (102 of 107 lines are not UTF-8), loaded with ui.csv into the same table. Most keys are
+ *    the PC launcher's. Not proven that the mobile UI shows any: no uimain key is a string in
+ *    the engine, but it has a "ui_" string (0x3a5d43, TaleWorlds builds keys as "ui_" + the
+ *    English text), "Close" and "Paste" are engine strings and ui_close / ui_paste exist only in
+ *    uimain.csv; and 5 uimain keys are also ui.csv rows (ui_off, ui_antialiasing, ...). For
+ *    cns/cnt the open is redirected to a copy in which a line that is not valid UTF-8 is dropped
+ *    when the language's ui.csv has its key (that text stays) and otherwise carries the
+ *    en/uimain.csv text (dropped if en has none). Other languages are unchanged (tr's
+ *    uimain.csv is Windows-1254 the same way). Off: nouimainfix.
  */
 
 #include <stdio.h>
@@ -153,6 +165,9 @@ static int vt_parse(const char *path, struct vt_req *rq) {
             rq->kind = VT_UI;
         else if (strcmp(name, "hints.csv") == 0)
             rq->kind = VT_HINT;
+        else if (strcmp(name, "uimain.csv") == 0 && i == 3 && lg[0] == 'c' && lg[1] == 'n' &&
+                 (lg[2] == 's' || lg[2] == 't') && !port_flag("nouimainfix"))
+            rq->kind = VT_UIMAIN;                       /* cns / cnt only */
         else
             return 0;
     } else if (strncmp(r + 6, "Modules/", 8) == 0) {    /* patch/Modules/<m>/languages/<lang>/ */
@@ -185,6 +200,9 @@ struct vt_job {
     int nsel;
     int typo;                           /* replace typographic punctuation */
     const char *eol;                    /* line ending for lines we add */
+    const char *fb;                     /* VT_UIMAIN: en/uimain.csv, NUL-terminated */
+    const char *own;                    /* VT_UIMAIN: the language's ui.csv (NULL if missing) */
+    int fb_used, fb_own, fb_dropped;    /* non-UTF-8 lines: en text / key in ui.csv / no en line */
 };
 
 static int find_row(const struct vt_job *jb, const char *key, size_t klen) {
@@ -234,6 +252,65 @@ static size_t typo_fix(const char *s, size_t n, char *o, int lf_end) {
     if (last_q && lf_end)
         o[j++] = '"';
     return j;
+}
+
+/* 1 if s[0..n) is well-formed UTF-8 (no overlongs, surrogates or codes above U+10FFFF). */
+static int utf8_ok(const char *s, size_t n) {
+    const unsigned char *p = (const unsigned char *)s, *e = p + n;
+    while (p < e) {
+        unsigned c = *p++;
+        if (c < 0x80)
+            continue;
+        int k = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC2 ? 1 : -1;
+        if (k < 0 || c > 0xF4 || e - p < k)
+            return 0;
+        unsigned v = c & (0x3F >> k);
+        for (int i = 0; i < k; i++) {
+            if ((p[i] & 0xC0) != 0x80)
+                return 0;
+            v = (v << 6) | (p[i] & 0x3F);
+        }
+        if ((k == 2 && (v < 0x800 || (v >= 0xD800 && v < 0xE000))) || (k == 3 && (v < 0x10000 || v > 0x10FFFF)))
+            return 0;
+        p += k;
+    }
+    return 1;
+}
+
+/* The text of key in the fallback file (a line "key|text"), without its line ending. */
+static int fb_find(const char *fb, const char *key, size_t klen, const char **t, size_t *tl) {
+    for (const char *ln = fb; ln && *ln;) {
+        if (!strncmp(ln, key, klen) && ln[klen] == '|') {
+            const char *a = ln + klen + 1;
+            *t = a;
+            *tl = strcspn(a, "\r\n");
+            return 1;
+        }
+        ln = strchr(ln, '\n');
+        if (ln)
+            ln++;
+    }
+    return 0;
+}
+
+/* A small text file in a malloc'd NUL-terminated buffer (returned, for free); *text skips a BOM.
+ * NULL if missing, empty or over 256 KB. */
+static char *vt_slurp(const char *path, const char **text) {
+    FILE *f = vt_fopen(path, "rb");
+    if (!f)
+        return NULL;
+    char *b = NULL;
+    long n = -1;
+    if (!fseek(f, 0, SEEK_END) && (n = ftell(f)) > 0 && n <= 256 * 1024 && !fseek(f, 0, SEEK_SET) &&
+        (b = malloc((size_t)n + 1)) != NULL && fread(b, 1, (size_t)n, f) == (size_t)n) {
+        b[n] = 0;
+        *text = (unsigned char)b[0] == 0xEF && (unsigned char)b[1] == 0xBB && (unsigned char)b[2] == 0xBF ? b + 3 : b;
+    } else {
+        free(b);
+        b = NULL;
+    }
+    fclose(f);
+    return b;
 }
 
 /* Stream one csv into out. Returns 0 on error. */
@@ -291,6 +368,20 @@ static int vt_stream(FILE *out, const char *in, struct vt_job *jb) {
                 fputs(row->text, out);
                 fputs(eol, out);
             }
+            continue;
+        }
+        if (jb->fb && !utf8_ok(bar + 1, n - klen - 1)) {
+            const char *t;
+            size_t tl;
+            if (jb->own && fb_find(jb->own, s, klen, &t, &tl))
+                jb->fb_own++;
+            else if (fb_find(jb->fb, s, klen, &t, &tl)) {
+                fwrite(s, 1, klen + 1, out);
+                fwrite(t, 1, tl, out);
+                fputs(eol, out);
+                jb->fb_used++;
+            } else
+                jb->fb_dropped++;
             continue;
         }
         if (jb->typo) {
@@ -383,7 +474,7 @@ static int vt_make(const char *path, const struct vt_req *rq, const char *out) {
         if (jb.nsel == 0 && nin == 0)
             return 0;
     } else {
-        if (jb.nsel == 0 || !file_stat(path, &sz, &mt))
+        if ((jb.nsel == 0 && rq->kind != VT_UIMAIN) || !file_stat(path, &sz, &mt))
             return 0;
         snprintf(inputs[nin++], VT_PATH, "%s", path);
     }
@@ -392,6 +483,24 @@ static int vt_make(const char *path, const struct vt_req *rq, const char *out) {
         h = fnv_s(h, inputs[i]);
         h = fnv(h, &sz, sizeof(sz));
         h = fnv(h, &mt, sizeof(mt));
+    }
+    /* VT_UIMAIN: en/uimain.csv gives the text of a line that is not UTF-8, unless the language's
+     * own ui.csv has that key (then the line is dropped and the ui.csv text stays) */
+    char fb_path[VT_PATH], own_path[VT_PATH];
+    if (rq->kind == VT_UIMAIN) {
+        size_t dl = strlen(path) - 10;                  /* strip "uimain.csv" */
+        snprintf(fb_path, sizeof(fb_path), "%spatch/languages/en/uimain.csv", DATA_PATH);
+        snprintf(own_path, sizeof(own_path), "%.*sui.csv", (int)dl, path);
+        if (!file_stat(fb_path, &sz, &mt))
+            return 0;
+        h = fnv_s(h, fb_path);
+        h = fnv(h, &sz, sizeof(sz));
+        h = fnv(h, &mt, sizeof(mt));
+        if (file_stat(own_path, &sz, &mt)) {
+            h = fnv_s(h, own_path);
+            h = fnv(h, &sz, sizeof(sz));
+            h = fnv(h, &mt, sizeof(mt));
+        }
     }
     for (int i = 0; i < jb.nsel; i++) {
         const struct vtext_row *r = &vtext_rows[jb.sel[i]];
@@ -418,11 +527,20 @@ static int vt_make(const char *path, const struct vt_req *rq, const char *out) {
     fputs("vtext: generated by the Vita port from the game's own files, rebuilt automatically\n", o);
     memset(vt_used, 0, sizeof(vt_used));
     int ok = 1;
+    char *fb_buf = NULL, *own_buf = NULL;               /* only while building (10 KB + 33 KB) */
+    if (rq->kind == VT_UIMAIN) {
+        fb_buf = vt_slurp(fb_path, &jb.fb);
+        own_buf = vt_slurp(own_path, &jb.own);
+        ok = fb_buf != NULL;
+    }
     for (int i = 0; i < nin && ok; i++) {
         ok = vt_stream(o, inputs[i], &jb);
         if (!ok)
             vt_log("[vtext] read failed: %s\n", inputs[i]);
     }
+    free(fb_buf);
+    free(own_buf);
+    jb.fb = jb.own = NULL;
     int appended = 0;
     for (int i = 0; i < jb.nsel && ok; i++) {
         const struct vtext_row *r = &vtext_rows[jb.sel[i]];
@@ -457,6 +575,9 @@ static int vt_make(const char *path, const struct vt_req *rq, const char *out) {
         replaced += vt_used[i];
     vt_log("[vtext] built %s: %d inputs, %d rows replaced, %d appended, %d bytes\n",
            out, nin, replaced, appended, (int)sz);
+    if (rq->kind == VT_UIMAIN)
+        vt_log("[vtext] %s: lines not UTF-8: %d got the en text, %d dropped (key in ui.csv), %d dropped "
+               "(no en line)\n", rq->rel, jb.fb_used, jb.fb_own, jb.fb_dropped);
     return 1;
 }
 

@@ -15,14 +15,18 @@
  *              "id|text" rows in that generated file; strings.txt/conversation.txt stay untouched.
  *              For non-English languages the file also carries the module's own translation
  *              csvs (dialogs.csv, game_strings.csv, ...), which the engine never loads otherwise.
+ *   VT_UIMAIN -> patch/languages/{cns,cnt}/uimain.csv (no rows here: vtext.c only gives the
+ *              lines that are not UTF-8 the en text, see vtext.c 4)
  *
  * Rules for texts: no '|', no line breaks, must not start or end with '"' (the engine strips
  * one quote at each end), ASCII punctuation only (the font has no typographic quotes/dashes).
+ * cns/cnt rows use the Chinese fonts, which have CJK and full-width punctuation but no Turkish
+ * letters and no PlayStation symbols.
  */
 #ifndef VTEXT_TABLE_H
 #define VTEXT_TABLE_H
 
-enum { VT_UI = 0, VT_HINT = 1, VT_MOD = 2 };
+enum { VT_UI = 0, VT_HINT = 1, VT_MOD = 2, VT_UIMAIN = 3 };
 
 struct vtext_row {
     unsigned char kind;
@@ -255,6 +259,75 @@ static const struct vtext_row vtext_rows[] = {
     { VT_MOD, "tr", "dlga_trainer_explain_attack:trainer_explain_attack_2", "Güzel soru! 'En iyi savunma saldırıdır' derler. Pek çok dövüşçünün işine yarayan bir taktik, saldırı duruşuna geçip silahını hazır tutmak ve savurmak için doğru anı beklemektir. [R tuşunu basılı tutarak silahınızı saldırıya hazırlayabilirsiniz.]" },
     { VT_MOD, "tr", "dlga_trainer_explain_attack_3:trainer_explain_attack_4", "İyi bir taktik. Ama unutma, rakibin bunu görüp silahını savurduğun yöne karşı savunmaya geçebilir. Öyle olursa saldırını kesip hızla başka bir yönden saldırmalısın [L tuşuna kısaca basarak saldırını iptal edebilirsin]." },
     { VT_MOD, "tr", "dlga_trainer_explain_attack_5:trainer_combat_pretalk", "Evet, silahını savuracağın yönü seçmek çok önemli bir beceridir. Kullanabileceğin dört ana yön var: sağdan savurma, soldan savurma, yukarıdan savurma ve saplama. Her birini akıllıca kullanmalısın. [Varsayılan kontrollerle savurma yönünü belirlemek için R tuşuna basarken sağ analogu savurmak istediğin yöne doğru it.]" },
+
+    /* ---------------- Chinese: cns (Simplified), cnt (Traditional) ----------------
+     * Chosen only through language.txt (lang.c). The game's own Chinese csvs put a space after
+     * every ideograph and full-width sign (where lines may break); these rows do the same. Every
+     * character is in the language's font_data.xml (checked on the host). The Options rows say
+     * what the repurposed checkboxes do; the Turkish row needs a restart (another font). The
+     * long tutorial texts keep the game's PC wording (mouse/keyboard). hints.csv has the PC
+     * numbering, realigned like tr. */
+    { VT_UI, "cns", "ui_report_shot_difficulty", "前 触 摸 屏" },
+    { VT_UI, "cns", "ui_report_experience", "Turkish 土 耳 其 语 （ 重 启 后 生 效 ）" },
+    { VT_UI, "cns", "ui_report_damage", "高 质 量 纹 理" },
+    { VT_UI, "cns", "ui_report_casualties", "作 弊" },
+    { VT_UI, "cns", "ui_mouse_sensitivity", "摇 杆 灵 敏 度 ：" },
+    { VT_UI, "cns", "ui_invert_mouse_y_axis", "反 转 摇 杆 Y轴" },
+    { VT_UI, "cns", "ui_by_mouse_movement", "根 据 右 摇 杆 运 动 方 向" },
+    { VT_UI, "cns", "ui_by_inverse_mouse_movement", "根 据 右 摇 杆 运 动 的 反 方 向" },
+    { VT_UI, "cns", "ui_by_keyboard", "根 据 左 摇 杆 运 动 方 向" },
+    { VT_UI, "cns", "ui_tutorial_face_generator", "用 这 些 按 钮 和 滑 动 条 来 调 整 脸 形 。 用 右 摇 杆 可 以 转 动 头 部 。" },
+    { VT_UI, "cns", "ui_tutorial_character_generation", "现 在 输 入 你 的 名 字 ， 分 配 你 的 属 性 、 技 能 和 武 器 点 数 。 选 择 屏 幕 上 的 某 一 项 可 以 查 看 它 对 角 色 的 影 响 。" },
+    { VT_UI, "cns", "ui_click_left_button_to_cancel_wait", "等 待 ……（ 按 叉 键 返 回 ）" },
+    { VT_UI, "cns", "ui_tutorial_inventory", "这 是 交 易 窗 口 ， 按 方 块 键 可 以 快 速 购 买 /出 售 选 中 的 物 品 。" },
+    { VT_UI, "cns", "ui_set_default_keys", "恢 复 默 认 按 键" },
+    { VT_UI, "cns", "ui_press_a_key", "按 一 个 按 键" },
+    { VT_UI, "cns", "ui_press_left_mouse_button_to_continue", "按 叉 键 继 续 ……" },
+    { VT_UI, "cns", "ui_click_button_to_view_note", "选 择 链 接 查 看 详 情" },
+    { VT_UI, "cns", "ui_click_to_view_notes", "选 择 查 看 纪 录" },
+    { VT_UI, "cns", "ui_change_directx_explanation", "本 系 统 无 法 更 改 渲 染 方 式 。" },
+    { VT_HINT, "cns", "hint_1", "按 左 或 右 方 向 键 可 以 打 开 命 令 菜 单 。 按 住 右 方 向 键 再 松 开 ， 可 以 命 令 士 兵 移 动 到 某 个 地 方 。" },
+    { VT_HINT, "cns", "hint_3", "在 地 图 模 式 按 住 圆 圈 键 可 使 时 间 流 逝 。" },
+    { VT_HINT, "cns", "hint_8", "在 交 易 窗 口 中 ， 按 方 块 键 可 以 快 速 购 买 /出 售 商 品 。" },
+    { VT_HINT, "cns", "hint_9", "当 你 待 在 城 镇 或 城 堡 中 时 ， 只 需 付 给 部 队 平 常 一 半 的 工 资 。 城 堡 驻 军 的 工 资 也 只 需 付 一 半 。" },
+    { VT_HINT, "cns", "hint_10", "按 SELECT键 可 以 立 即 离 开 任 何 地 方 。" },
+    { VT_HINT, "cns", "hint_11", "瞄 准 远 处 的 敌 人 时 ， 按 SELECT+上 方 向 键 可 以 放 大 视 野 。" },
+    { VT_HINT, "cns", "hint_12", NULL },
+    { VT_MOD, "cns", "str_credits_1", "Mount&Blade: Warband^Copyright 2008-2014 Taleworlds Entertainment^^PS Vita 移植版 " PORT_VERSION "：ShadowKing^贡献者：RobloxPro1453, remixer-dec^测试：u/imtru9989, Ater-Solis" },
+    { VT_MOD, "cns", "str_msg_battle_won", "战 斗 胜 利 ！ 按 SELECT键 离 开 ……" },
+    { VT_MOD, "cns", "str_press_tab_to_exit_from_town", "按 SELECT键 马 上 离 开 。 游 戏 中 你 可 以 按 SELECT键 快 速 离 开 任 何 地 方 。" },
+    { VT_MOD, "cns", "str_by_mouse_movement", "右 摇 杆 控 制" },
+
+    { VT_UI, "cnt", "ui_report_shot_difficulty", "前 觸 控 螢 幕" },
+    { VT_UI, "cnt", "ui_report_experience", "Turkish 土 耳 其 語 （ 重 啟 後 生 效 ）" },
+    { VT_UI, "cnt", "ui_report_damage", "高 品 質 紋 理" },
+    { VT_UI, "cnt", "ui_report_casualties", "作 弊" },
+    { VT_UI, "cnt", "ui_mouse_sensitivity", "搖 桿 靈 敏 度 ：" },
+    { VT_UI, "cnt", "ui_invert_mouse_y_axis", "反 轉 搖 桿 Y軸" },
+    { VT_UI, "cnt", "ui_by_mouse_movement", "根 據 右 搖 桿 運 動 方 向" },
+    { VT_UI, "cnt", "ui_by_inverse_mouse_movement", "根 據 右 搖 桿 運 動 的 反 方 向" },
+    { VT_UI, "cnt", "ui_by_keyboard", "根 據 左 搖 桿 運 動 方 向" },
+    { VT_UI, "cnt", "ui_tutorial_face_generator", "用 這 些 按 鈕 和 滑 動 條 來 調 整 臉 形 。 用 右 搖 桿 可 以 轉 動 頭 部 。" },
+    { VT_UI, "cnt", "ui_tutorial_character_generation", "現 在 輸 入 你 的 名 字 ， 分 配 你 的 屬 性 、 技 能 和 武 器 點 數 。 選 擇 螢 幕 上 的 某 一 項 可 以 查 看 它 對 角 色 的 影 響 。" },
+    { VT_UI, "cnt", "ui_click_left_button_to_cancel_wait", "等 待 ……（ 按 叉 鍵 返 回 ）" },
+    { VT_UI, "cnt", "ui_tutorial_inventory", "這 是 交 易 窗 口 ， 按 方 塊 鍵 可 以 快 速 購 買 /出 售 選 中 的 物 品 。" },
+    { VT_UI, "cnt", "ui_set_default_keys", "恢 復 默 認 按 鍵" },
+    { VT_UI, "cnt", "ui_press_a_key", "按 一 個 按 鍵" },
+    { VT_UI, "cnt", "ui_press_left_mouse_button_to_continue", "按 叉 鍵 繼 續 ……" },
+    { VT_UI, "cnt", "ui_click_button_to_view_note", "選 擇 鏈 接 查 看 詳 情" },
+    { VT_UI, "cnt", "ui_click_to_view_notes", "選 擇 查 看 紀 錄" },
+    { VT_UI, "cnt", "ui_change_directx_explanation", "本 系 統 無 法 更 改 渲 染 方 式 。" },
+    { VT_HINT, "cnt", "hint_1", "按 左 或 右 方 向 鍵 可 以 打 開 命 令 菜 單 。 按 住 右 方 向 鍵 再 鬆 開 ， 可 以 命 令 士 兵 移 動 到 某 個 地 方 。" },
+    { VT_HINT, "cnt", "hint_3", "在 地 圖 模 式 按 住 圓 圈 鍵 可 使 時 間 流 逝 。" },
+    { VT_HINT, "cnt", "hint_8", "在 交 易 窗 口 中 ， 按 方 塊 鍵 可 以 快 速 購 買 /出 售 商 品 。" },
+    { VT_HINT, "cnt", "hint_9", "當 你 待 在 城 鎮 或 城 堡 中 時 ， 只 需 付 給 部 隊 平 常 一 半 的 工 資 。 城 堡 駐 軍 的 工 資 也 只 需 付 一 半 。" },
+    { VT_HINT, "cnt", "hint_10", "按 SELECT鍵 可 以 立 即 離 開 任 何 地 方 。" },
+    { VT_HINT, "cnt", "hint_11", "瞄 準 遠 處 的 敵 人 時 ， 按 SELECT+上 方 向 鍵 可 以 放 大 視 野 。" },
+    { VT_HINT, "cnt", "hint_12", NULL },
+    { VT_MOD, "cnt", "str_credits_1", "Mount&Blade: Warband^Copyright 2008-2014 Taleworlds Entertainment^^PS Vita 移植版 " PORT_VERSION "：ShadowKing^貢獻者：RobloxPro1453, remixer-dec^測試：u/imtru9989, Ater-Solis" },
+    { VT_MOD, "cnt", "str_msg_battle_won", "戰 鬥 勝 利 ！ 按 SELECT鍵 離 開 ……" },
+    { VT_MOD, "cnt", "str_press_tab_to_exit_from_town", "按 SELECT鍵 馬 上 離 開 。 遊 戲 中 你 可 以 按 SELECT鍵 快 速 離 開 任 何 地 方 。" },
+    { VT_MOD, "cnt", "str_by_mouse_movement", "右 搖 桿 控 制" },
 };
 
 /* rglKeys::get_key_description(int) names (Android key codes). The engine's own strings
