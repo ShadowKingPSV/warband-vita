@@ -10,7 +10,9 @@
  * File list: module.ini (patch/Modules/Native, else main/Modules/Native) "load_resource" and
  * "load_resource_nofast" lines; rglResource_manager::process_stream (0x1f42e4) opens those as
  * <obb>main/CommonRes/<name>.brf (device log: "before ux0:data/warband/main/CommonRes/castle_b.brf").
- * load_mod_resource (module Resource folder) is not read ahead (Native has none).
+ * load_mod_resource is not read ahead with Native (it has none). With another module the list is
+ * that module's module.ini, load_mod_resource names are patch/Modules/<module>/Resource/<name>.brf,
+ * in the same order, and at most RA_WINDOW_MOD bytes wait. Off: ux0:data/warband/nomodreadahead.
  *
  * Reads: 512 KB per sceIoRead (another card request waits at most one chunk, ~45 ms); at most
  * RA_WINDOW bytes read and not yet taken (a file starts only if it fits, or nothing is held).
@@ -93,6 +95,7 @@ extern volatile int port_boot_done; /* bootload.c: 1 here = no do_load hook, no 
 #define RA_STARVE_US   200000  /* waited this long without a gap: read one 128 KB chunk anyway */
 #define RA_POLL_US     1000
 #define RA_WINDOW      (48u * 1024 * 1024)
+#define RA_WINDOW_MOD  (16u * 1024 * 1024) /* a mod leaves less free heap than Native */
 #define RA_PRIO        165 /* below the engine threads (159) and the remote thread (160) */
 #define RA_STALL_US    (10ull * 1000 * 1000) /* engine gives up after this long without a finished chunk */
 #define RA_WAIT_MAX_US (60ull * 1000 * 1000) /* ...or after this long in all */
@@ -117,6 +120,8 @@ static ra_ent *ents;
 static char *pool;
 static int n_ents, n_mod;
 static const char *ini_used = "none";
+static int ra_mod;                      /* a module other than Native runs */
+static uint32_t ra_window = RA_WINDOW;
 static volatile int ra_live;   /* table valid, hook serves (ra_mtx) */
 static volatile int ra_stop;   /* thread: stop after the current chunk */
 static volatile int ra_thread_done;
@@ -291,14 +296,16 @@ static int ini_scan(char *text, const char **names, int max) {
                 ve--;
             size_t kl = (size_t)(ke - b), vl = (size_t)(ve - v);
             int res = (kl == 13 && !strncmp(b, "load_resource", 13)) || (kl == 20 && !strncmp(b, "load_resource_nofast", 20));
-            if (kl == 17 && !strncmp(b, "load_mod_resource", 17))
+            int modres = kl == 17 && !strncmp(b, "load_mod_resource", 17);
+            if (modres)
                 n_mod++;
-            if (res && vl && vl < RA_MAX_NAME && !memchr(v, '/', vl) && !memchr(v, '\\', vl) && n < max) {
+            if ((res || (modres && ra_mod)) && vl && vl < RA_MAX_NAME && !memchr(v, '/', vl) && !memchr(v, '\\', vl) && n < max) {
                 if (names) {
                     *ve = 0; /* the text buffer is ours */
+                    v[-1] = modres ? 'M' : 'C'; /* '=' or a blank until here: the folder, for ra_list */
                     int dup = 0;
                     for (int i = 0; i < n && !dup; i++)
-                        dup = !strcmp(names[i], v);
+                        dup = names[i][-1] == v[-1] && !strcmp(names[i], v);
                     if (!dup)
                         names[n++] = v;
                 } else
@@ -313,9 +320,13 @@ static int ini_scan(char *text, const char **names, int max) {
 /* Builds the table. 1 if there is something to read. */
 static int ra_list(void) {
     uint32_t len = 0;
-    char *text = load_text(RA_INI_PATCH, &len);
-    ini_used = "patch";
-    if (!text) {
+    const char *port_module(void); /* modsel.c */
+    char mres[200], mini[200];
+    sceClibSnprintf(mini, sizeof(mini), DATA_PATH "patch/Modules/%s/module.ini", port_module());
+    sceClibSnprintf(mres, sizeof(mres), DATA_PATH "patch/Modules/%s/Resource/", port_module());
+    char *text = load_text(ra_mod ? mini : RA_INI_PATCH, &len);
+    ini_used = ra_mod ? "the mod's" : "patch";
+    if (!text && !ra_mod) {
         text = load_text(RA_INI_MAIN, &len);
         ini_used = "main";
     }
@@ -327,7 +338,7 @@ static int ra_list(void) {
     int n = names ? ini_scan(text, names, RA_MAX_FILES) : 0;
     size_t pl = 0;
     for (int i = 0; i < n; i++)
-        pl += sizeof(RA_RES) + strlen(names[i]) + 4;
+        pl += (names[i][-1] == 'M' ? strlen(mres) + 1 : sizeof(RA_RES)) + strlen(names[i]) + 4;
     ra_ent *t = n ? calloc((size_t)n, sizeof(*t)) : NULL;
     char *p = t ? malloc(pl) : NULL;
     if (!p) {
@@ -338,7 +349,7 @@ static int ra_list(void) {
     }
     char *o = p;
     for (int i = 0; i < n; i++) {
-        int k = sceClibSnprintf(o, pl - (size_t)(o - p), "%s%s.brf", RA_RES, names[i]);
+        int k = sceClibSnprintf(o, pl - (size_t)(o - p), "%s%s.brf", names[i][-1] == 'M' ? mres : RA_RES, names[i]);
         t[i].path = o;
         t[i].state = E_PENDING;
         o += k + 1;
@@ -386,7 +397,7 @@ static void read_one(int i) {
             vio_close(fd);
             return;
         }
-        if (!outstanding || outstanding + size <= RA_WINDOW)
+        if (!outstanding || outstanding + size <= ra_window)
             break;
         ulk();
         sceKernelDelayThread(2000);
@@ -462,9 +473,9 @@ static int ra_thread(SceSize args, void *argp) {
         return 0;
     }
     t_list_ms = now_ms();
-    sceClibPrintf("[ra] read-ahead on at %u ms: %d files from %s module.ini (%d load_mod_resource not read ahead), "
+    sceClibPrintf("[ra] read-ahead on at %u ms: %d files from %s module.ini (%d load_mod_resource%s), "
                   "chunk %u KB, window %u MB, prio %d; start %s; gate %s\n",
-                  t_list_ms, n_ents, ini_used, n_mod, RA_CHUNK >> 10, RA_WINDOW >> 20, RA_PRIO,
+                  t_list_ms, n_ents, ini_used, n_mod, ra_mod ? "" : " not read ahead", RA_CHUNK >> 10, ra_window >> 20, RA_PRIO,
                   ra_early ? "early (after spill init)" : "after listjoin (noboot_raearly)",
                   ra_gate_cfg ? "on (quiet 3 ms, chunks 128/256/512 KB, starve 200 ms)" : "OFF (noboot_ragate)");
     for (int i = 0; i < n_ents && !ra_stop; i++)
@@ -710,12 +721,15 @@ void readahead_start(int early) {
     static int tried;
     if (!ra_hooked || port_boot_done || tried)
         return;
-    int port_module_is_native(void); /* modsel.c: the file list is Native's module.ini */
-    if (!port_module_is_native()) {
+    int port_module_is_native(void); /* modsel.c */
+    ra_mod = !port_module_is_native();
+    if (ra_mod && port_flag("nomodreadahead")) {
         tried = 1;
-        sceClibPrintf("[ra] read-ahead: module is not Native, off\n");
+        sceClibPrintf("[ra] read-ahead: module is not Native, off (nomodreadahead)\n");
         return;
     }
+    if (ra_mod)
+        ra_window = RA_WINDOW_MOD;
     if (early && port_flag("noboot_raearly"))
         return; /* main() calls again after the listings join */
     tried = 1;
