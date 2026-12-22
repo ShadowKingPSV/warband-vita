@@ -23,8 +23,9 @@
  * them mipless, at most 1024 px, when their BRF flags spare them the engine's 2-level skip).
  * warband.c tex_upload treats these names like UI textures (no TEX_MAX cap), so they go up at
  * their file size instead of 256 px (512 for main_menu* / loadscreen*). Gekokujo's 2048x1024
- * mipmapped menu picture went up at 256x128. Native's own backdrops are menutex.c's.
- * Off: ux0:data/warband/nomodfullres.
+ * mipmapped menu picture went up at 256x128. Native's own backdrops are menutex.c's; a mod's own
+ * escape_menu / main_menu_nord are read by menutex.c from the mod's Textures folder.
+ * Off: ux0:data/warband/nomodfullres (both).
  */
 #include <stdint.h>
 #include <string.h>
@@ -147,6 +148,7 @@ void modsel_patch(void) {
         sceClibPrintf("[mod] patch site mismatch, Native runs\n");
         strcpy(mod_name, "Native");
         mod_other = 0;
+        n_fullres = 0; /* the mod's list must not apply to Native's textures */
         return;
     }
     uint32_t a = (uint32_t)(uintptr_t)mod_name, nop = 0xe1a00000; /* mov r0, r0 */

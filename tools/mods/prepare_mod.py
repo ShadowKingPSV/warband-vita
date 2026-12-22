@@ -58,6 +58,9 @@ import trees        # noqa: E402
 DIRS = {d.lower(): d for d in ('Textures', 'Resource', 'SceneObj', 'Sounds', 'Music', 'Data', 'languages')}
 SKIP_EXT = {'.exe', '.dll', '.bat', '.cmd', '.lnk', '.url', '.py', '.pyc', '.log', '.pdb', '.bak'}
 CORE_BRF = ('core_textures', 'core_materials', 'core_ui_meshes', 'core_pictures')
+# source/menutex.c: level 0 of these (the mod's own copy if it ships one) goes up while the
+# menu is on screen, at most 1024 px; the boot upload follows the usual rules
+MENUTEX = ('escape_menu.dds', 'main_menu_nord.dds')
 MB = 1048576.0
 
 
@@ -296,6 +299,14 @@ def texture_step(out, game, data_fallback, budget_mb, keep_all, rep):
     for t in texs:
         if t.native or t.fullres or not t.ok:
             continue
+        if t.name.lower() in MENUTEX:
+            # keep level 0 for menutex.c (the port's rules would cut the file to its boot size)
+            if max(t.w, t.h) > tx.FULLRES_MAX:
+                data = tx.make_mipless(t, tx.FULLRES_MAX)
+                if data:
+                    t.new_bytes, t.why = data, 'menutex'
+            shrunk['menutex'] = shrunk.get('menutex', 0) + 1
+            continue
         with open(t.path, 'rb') as f:
             b = f.read()[:t.exact]          # without trailing bytes (read_header)
         data, why = tx.mv.plan(t.name, b, {t.name.lower(): t.flags})
@@ -324,6 +335,9 @@ def texture_step(out, game, data_fallback, budget_mb, keep_all, rep):
             if n in kept_mats or n in words or n.startswith(tx.KEEP_PREFIXES):
                 used_tex.update(x.lower() + '.dds' for x in tl)
     used_tex |= {w if w.endswith('.dds') else w + '.dds' for w in words}
+    # a BRF whose meshes could not be read: its materials are unknown, count its textures as used
+    used_tex |= {n.lower() if n.lower().endswith('.dds') else n.lower() + '.dds'
+                 for b in brfs if isinstance(b, TexturesOnly) for n, _ in b.textures}
     r['steps'] = {'unused': [0, 0], 'used': [0, 0]}
     cur = r['after_rules']
     if cur > budget:
@@ -590,8 +604,8 @@ def main(argv):
 
     for x in ('main_menu_nord.dds', 'escape_menu.dds'):
         if meshtrim.find_ci(os.path.join(out, 'Textures'), x):
-            rep['warnings'].append('the mod has its own %s: menutex.c swaps in Native\'s picture while it is on '
-                                   'screen; create ux0:data/warband/nomenuhd if it looks wrong' % x)
+            rep['warnings'].append('the mod has its own %s: menutex.c shows it at full size while it is on '
+                                   'screen (the port before this change showed Native\'s picture there)' % x)
     if '--no-tex' not in flags:
         texture_step(out, game, data_fallback, float(o['tex-budget']) if o['tex-budget'] else None,
                      '--keep-all-tex' in flags, rep)

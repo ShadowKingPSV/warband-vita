@@ -30,6 +30,10 @@
  * 16 KB instead of 128 KB, plus the two 16 KB RAM copies (newlib). Nothing goes up while a mission
  * runs: escape_menu stays low in missions, and an "up" needs 1 MB free in vitaGL's pools past it
  * (the world map after an hour of play has ~2 MB: a device soak test).
+ * A mod that ships its own copy (patch/Modules/<mod>/Textures/<name>, e.g. Gekokujo's escape_menu):
+ * the engine loaded that one (scan_module_textures), so level 0 is read from there too; reading
+ * main/Textures put Native's picture on the mod's Start menu. tools/mods/prepare_mod.py keeps such a
+ * file at most 1024 px. Off: nomodfullres (main/Textures as before).
  * Off: ux0:data/warband/nomenuhd (no notes, no uploads: the boot versions stay).
  * Log: "[menuhd] ..." lines (note, up, down, skip, fail).
  */
@@ -170,10 +174,24 @@ static void put_lo(mt_t *t) {
     t->hi = 0;
 }
 
+const char *port_module(void);   /* modsel.c */
+int port_module_is_native(void);
+
+/* The file the engine took: the mod's own copy if there is one, else main/Textures. */
+static void mt_path(const mt_t *t, char *path, int cap) {
+    uint32_t size;
+    if (!port_module_is_native() && !port_flag("nomodfullres")) {
+        sceClibSnprintf(path, cap, "ux0:data/warband/patch/Modules/%s/Textures/%s", port_module(), t->name);
+        if (vio_size(path, &size) == 0)
+            return;
+    }
+    sceClibSnprintf(path, cap, TEX_DIR "%s", t->name);
+}
+
 static void mt_up(mt_t *t) {
     SceInt64 t0 = sceKernelGetProcessTimeWide();
-    char path[96];
-    sceClibSnprintf(path, sizeof(path), TEX_DIR "%s", t->name);
+    char path[160];
+    mt_path(t, path, sizeof(path));
     uint32_t h[32], size = 0;
     if (vio_size(path, &size) < 0 || size < 128 || vio_pread_path(path, h, 128, 0) != 128) {
         fail(t, "not readable", 0);
@@ -261,9 +279,9 @@ static void mt_up(mt_t *t) {
     t->ups++;
     t->hi_kb = n / 1024;
     vgl_free_kb(&fr, &fv, &fp);
-    sceClibPrintf("[menuhd] up %s (#%u): %dx%d %s %u KB, low copy %dx%d %u KB; read %u ms, prep %u ms, upload %u ms;"
+    sceClibPrintf("[menuhd] up %s (#%u%s): %dx%d %s %u KB, low copy %dx%d %u KB; read %u ms, prep %u ms, upload %u ms;"
                   " vgl free ram %u vram %u phy %u KB\n",
-                  t->name, t->ups, w, hh, opaque3 ? "DXT1 (from opaque DXT3)" : kind == MT_DXT1 ? "DXT1" : "DXT3/5",
+                  t->name, t->ups, strncmp(path, TEX_DIR, sizeof(TEX_DIR) - 1) ? ", mod's copy" : "", w, hh, opaque3 ? "DXT1 (from opaque DXT3)" : kind == MT_DXT1 ? "DXT1" : "DXT3/5",
                   n / 1024, t->lo_w, t->lo_h, t->lo_size / 1024, (unsigned)((t1 - t0) / 1000),
                   (unsigned)((t2 - t1) / 1000), (unsigned)((t3 - t2) / 1000), fr, fv, fp);
 }
