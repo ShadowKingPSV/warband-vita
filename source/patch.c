@@ -118,6 +118,46 @@ static int lodfar, lodfar_failed; /* 1: wanted (no nolodfar file), 2: render pat
  * .lod2 is kept too (Native brf data; 4 tiny meshes). */
 static const char *const lod2_keep_bases[] = { "shield_round_f", "mace_a", "mace_b", "mace_c" };
 
+/* A mod's plants (PC meshes) have LODs of their own: the names come from its Data/flora_kinds.txt
+ * (lines " <mesh> <body or 0>"), else the shared one. Their LOD meshes are kept like flora_lod_bases,
+ * all parts (pine_2_a.lod3.1 is the foliage): dropped, far trees were bare trunks. Lazy like any
+ * other mesh. Off: ux0:data/warband/nomodflora. */
+#define MF_MAX 512
+int port_module_is_native(void); /* modsel.c */
+const char *port_module(void);
+int port_flag(const char *name); /* bootcuts.c */
+FILE *vio_fopen(const char *path, const char *mode); /* obbio.c */
+static char mf_name[MF_MAX][32];
+static int mf_n = -1;
+static unsigned mf_kept, mf_kept_bytes;
+
+static void mod_flora_load(void) {
+	mf_n = 0;
+	if (port_module_is_native() || port_flag("nomodflora"))
+		return;
+	char p[192], l[160], a[64], b[64];
+	snprintf(p, sizeof(p), DATA_PATH "patch/Modules/%s/Data/flora_kinds.txt", port_module());
+	FILE *f = vio_fopen(p, "rb");
+	if (!f)
+		f = vio_fopen(DATA_PATH "patch/Data/flora_kinds.txt", "rb");
+	while (f && mf_n < MF_MAX && fgets(l, sizeof(l), f))
+		if (l[0] == ' ' && sscanf(l, "%63s %63s", a, b) == 2 && (!strncasecmp(b, "bo_", 3) || !strcmp(b, "0")) &&
+		    strcmp(a, "0") && strlen(a) < sizeof(mf_name[0]))
+			strcpy(mf_name[mf_n++], a);
+	if (f)
+		fclose(f);
+	sceClibPrintf("[lod] mod plants: %d mesh names, their LODs are kept\n", mf_n);
+}
+
+static int mod_flora(const char *n, int i) {
+	if (mf_n < 0)
+		mod_flora_load();
+	for (int k = 0; k < mf_n; k++)
+		if ((int)strlen(mf_name[k]) == i && !strncasecmp(n, mf_name[k], i))
+			return 1;
+	return 0;
+}
+
 static int base_in(const char *n, int i, const char *const *list, unsigned cnt) {
 	for (unsigned k = 0; k < cnt; k++)
 		if ((int)strlen(list[k]) == i && !strncasecmp(n, list[k], i))
@@ -133,6 +173,10 @@ static int lod_level(const char *n, int len, int *keep) {
 		if (n[i] == '.' && (n[i+1] | 32) == 'l' && (n[i+2] | 32) == 'o' && (n[i+3] | 32) == 'd' && n[i+4] >= '1' && n[i+4] <= '9') {
 			if (base_in(n, i, flora_lod_bases, sizeof(flora_lod_bases) / sizeof(*flora_lod_bases)))
 				return 0;
+			if (mod_flora(n, i)) {
+				*keep = 2;
+				return 0;
+			}
 			int lv = n[i+4] - '0';
 			if (lodfar && i + 5 == len &&
 			    (lv == 3 || lv == 4 ||
@@ -162,6 +206,8 @@ void lod_log_stats(void) {
 	sceClibPrintf("[lod] far LOD %s: kept %u meshes (%u KB, to the card), dropped %u (%u KB freed)\n",
 	              lodfar == 2 ? "on" : lodfar_failed ? "off (render patch site mismatch)" : "off (nolodfar)",
 	              lod_kept, lod_kept_bytes >> 10, lod_dropped, lod_bytes >> 10);
+	if (mf_kept)
+		sceClibPrintf("[lod] mod plants: %u LOD meshes kept (%u KB, lazy)\n", mf_kept, mf_kept_bytes >> 10);
 }
 
 /* Trampoline (make_trampoline) when the prologue matches; SO_CONTINUE
@@ -174,6 +220,10 @@ static int mesh_read_hooked(uint8_t *mesh, void *stream, int ver) {
 	const char *name = *(const char **)(mesh + 8);
 	int len = *(int *)(mesh + 16), keep = 0;
 	int lv = (name && len > 0 && len < 256) ? lod_level(name, len, &keep) : 0;
+	if (keep == 2) {
+		mf_kept++;
+		mf_kept_bytes += mesh_bytes(mesh);
+	}
 	if (lv && keep) {
 		c87_lod_family_add(name, len); /* lend priority for meshes with far LODs (agents, items) */
 		lod_kept++;

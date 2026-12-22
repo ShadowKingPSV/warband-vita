@@ -49,6 +49,7 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import brf          # noqa: E402
+import materials
 import meshtrim     # noqa: E402
 import opscan       # noqa: E402
 import props        # noqa: E402
@@ -259,6 +260,14 @@ def texture_step(out, game, data_fallback, budget_mb, keep_all, rep):
     r['unreadable_brf'] = bad
     refs = tx.referenced(brfs)
     mod_tex = os.path.join(out, 'Textures')
+    # DXT needs sides that are multiples of 4 (Gekokujo's terrain_desert is 2028x2028: 1014, 507 below):
+    # Native's texture of that name is used instead when there is one
+    for n, f in tx.listing(mod_tex).items():
+        w, h = tx.odd_size(f)
+        if w and not n.startswith('pic_') and not tx.mv.is_ui_texture(n) and \
+                os.path.exists(os.path.join(main_tex, n)):
+            os.remove(f)
+            rep['warnings'].append('%s is %dx%d, mip levels not a multiple of 4: Native\'s is used' % (n, w, h))
     texs, missing = tx.inventory(refs, mod_tex, main_tex)
     r['missing'] = missing
     files = tx.listing(mod_tex)
@@ -601,6 +610,16 @@ def main(argv):
     if '--slim-props' in flags:
         rep['props'] = props.run(out)
         print('[4/7] props: %s' % rep['props']['why'])
+
+    common_brfs, _ = loaded_brfs(out, common)
+    rep['materials'] = materials.run(out, common, os.path.join(game, 'main', 'Textures'), data_fallback, common_brfs)
+    if rep['materials']['made']:
+        rep['warnings'].append('materials the Android game lacks, made from a similar one (vita_materials.brf): ' +
+                               ', '.join('%s (like %s, %d meshes)' % m for m in rep['materials']['made']))
+    if rep['materials']['left']:
+        rep['warnings'].append('materials without a definition or texture, their meshes are drawn white: ' +
+                               ', '.join('%s (%d meshes)' % m for m in rep['materials']['left']))
+    del common_brfs
 
     for x in ('main_menu_nord.dds', 'escape_menu.dds'):
         if meshtrim.find_ci(os.path.join(out, 'Textures'), x):

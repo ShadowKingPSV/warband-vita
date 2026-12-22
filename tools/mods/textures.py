@@ -84,6 +84,18 @@ def is_backdrop_name(n):
     return mv.is_backdrop(n)
 
 
+def odd_size(path):
+    """(w, h) of a DXT file whose upload level (2 mips down) has a side that is not a multiple of 4."""
+    with open(path, 'rb') as f:
+        b = f.read(128)
+    if len(b) < 128 or b[84:87] != b'DXT':
+        return 0, 0
+    h, w = struct.unpack_from('<II', b, 12)
+    if any(x > 16 and x & (x - 1) and (x >> 2) % 4 for x in (w, h)):
+        return w, h
+    return 0, 0
+
+
 def engine_skip(t):
     if t.levels == 1:
         return 0

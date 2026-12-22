@@ -99,7 +99,8 @@ static int interesting(const char *n) {
            !strcasecmp(n, "nocjk") || !strcasecmp(n, "nouimainfix") || /* lang.c, vtext.c Chinese */
            !strcasecmp(n, "nohitch") || !strcasecmp(n, "noctlcheat") || !strcasecmp(n, "nopropbody") ||
            /* modui.c: a module keeps its own game_variables.txt (nomodgv) / presentations.txt (nomodprsnt) */
-           !strcasecmp(n, "nomodgv") || !strcasecmp(n, "nomodprsnt") ||
+           !strcasecmp(n, "nomodflora") || /* patch.c: a mod's plant LODs dropped as before */
+            !strcasecmp(n, "nomodgv") || !strcasecmp(n, "nomodprsnt") ||
             /* modsel.c: a mod's vita_fullres.txt not read (backdrops at the old caps); menutex.c reads
             * main/Textures even when the mod has its own escape_menu / main_menu_nord */
            !strcasecmp(n, "nomodfullres") ||
