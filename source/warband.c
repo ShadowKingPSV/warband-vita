@@ -2160,9 +2160,9 @@ static int log_writer_thread(SceSize args, void *argp) {
      * 234 ms of card writes for 6 KB of log in a 4.7 s field load, each one holding the card the
      * lazy mesh reads wait for. A crash in a setup loses at most the last LOGHOLD_US of lines (the
      * stall watchdog's flush still drains everything). Off: ux0:data/warband/nologhold.
-     * The boot is the same, only worse: on a card that was written a lot before, each write of
-     * 50-500 bytes between the BRF and texture reads took 0.5-0.7 s, single ones 9-13 s (six boots:
-     * 0 to 59 s of such writes, "state 2" done after 31 to 98 s in the same order). Until the boot
+     * The boot is the same: in the card's slow spells (cause unknown) writes of 50-500 bytes between
+     * the BRF and texture reads took 0.5-0.7 s, single ones 9-13 s; without a spell the hold saves
+     * 1-2 s. Until the boot
      * is done the lines are written every BOOTHOLD_US. */
     extern volatile int port_in_setup, port_boot_done;
     int loghold = !port_flag("nologhold");
