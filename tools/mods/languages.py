@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Language files of a prepared mod.
+
+The prepared folder starts as a copy of the Android Native, languages/<lang>/*.csv included, and many
+PC mods ship Native's files unchanged too. A translation is looked up by text id, so where a mod
+gave an id a new English text the other languages showed Native's (Gekokujo in Turkish: Edo was
+"Sargoth"). run() takes those lines out; the game then shows the mod's own text.
+
+It also takes out of languages/en the PC lines that would replace the game's gamepad wording
+("Press left mouse button to continue...").
+"""
+import os
+import re
+
+FILES = {'game_strings.csv': ('strings.txt', 'str_'), 'quick_strings.csv': ('quick_strings.txt', 'qstr_'),
+         'dialogs.csv': ('conversation.txt', 'dlga_'), 'game_menus.csv': ('menus.txt', '(?:menu|mno)_'),
+         'troops.csv': ('troops.txt', 'trp_'), 'item_kinds.csv': ('item_kinds1.txt', 'itm_'),
+         'parties.csv': ('parties.txt', 'p_'), 'party_templates.csv': ('party_templates.txt', 'pt_'),
+         'factions.csv': ('factions.txt', 'fac_'), 'quests.csv': ('quests.txt', 'qst_'),
+         'skills.csv': ('skills.txt', 'skl_'), 'info_pages.csv': ('info_pages.txt', 'ip_')}
+PC_INPUT = re.compile(r'\b(mouse|click|(shift|ctrl|control|alt|tab|space|esc\w*|enter) ?(key|bar|button)?|'
+                      r'hold down|key)\b', re.I)
+
+
+def texts(path, prefix):
+    """{id: English text, '_' for spaces} of a module text file. An id is followed by numbers and
+    then its text; the first token with a letter that is not the bare id is taken."""
+    d = {}
+    if not os.path.exists(path):
+        return d
+    is_id = re.compile(prefix + r'\S')
+    strip = re.compile('^' + prefix)
+    with open(path, encoding='utf-8', errors='replace') as f:
+        for line in f:
+            t = line.split()
+            for i, x in enumerate(t):
+                if not is_id.match(x) or x in d:
+                    continue
+                for y in t[i + 1:i + 14]:
+                    if re.search(r'[^\W\d_]', y) and y != 'none' and not is_id.match(y) and y != strip.sub('', x):
+                        d[x] = y
+                        break
+    return d
+
+
+def read(path):
+    """(list of raw lines, {id: text})"""
+    if not os.path.exists(path):
+        return [], {}
+    with open(path, 'rb') as f:
+        lines = f.read().split(b'\n')
+    d = {}
+    for l in lines:
+        k, s, v = l.rstrip(b'\r').removeprefix(b'\xef\xbb\xbf').partition(b'|')
+        if s:
+            d[k] = v
+    return lines, d
+
+
+def drop(path, lines, keys):
+    out = [l for l in lines if l.removeprefix(b'\xef\xbb\xbf').partition(b'|')[0] not in keys]
+    if lines and lines[0].startswith(b'\xef\xbb\xbf') and not (out and out[0].startswith(b'\xef\xbb\xbf')):
+        out[:1] = [b'\xef\xbb\xbf' + (out[0] if out else b'')]
+    with open(path, 'wb') as f:
+        f.write(b'\n'.join(out))
+
+
+def run(out, nat, game):
+    """Returns {'foreign': {lang: lines taken out}, 'pc': ids taken out of languages/en}."""
+    r = {'foreign': {}, 'pc': []}
+    root = os.path.join(out, 'languages')
+    changed = {}
+    for csv, (txt, prefix) in FILES.items():
+        a, b = texts(os.path.join(out, txt), prefix), texts(os.path.join(nat, txt), prefix)
+        changed[csv] = {k.encode() for k in a if k in b and a[k] != b[k]}
+    for lang in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        if lang == 'en':
+            continue
+        for csv, ids in changed.items():
+            p = os.path.join(root, lang, csv)
+            lines, mod = read(p)
+            _, native = read(os.path.join(nat, 'languages', lang, csv))
+            # only Native's own translation; one the mod's author wrote stays
+            bad = {k for k in ids if k in mod and mod[k] == native.get(k)}
+            if bad:
+                drop(p, lines, bad)
+                r['foreign'][lang] = r['foreign'].get(lang, 0) + len(bad)
+    for csv in ('ui.csv', 'uimain.csv', 'hints.csv'):
+        p = os.path.join(root, 'en', csv)
+        lines, mod = read(p)
+        _, own = read(os.path.join(game, 'patch', 'languages', 'en', csv))
+        bad = {k for k, v in mod.items() if v == own.get(k) or PC_INPUT.search(v.decode('utf-8', 'replace'))}
+        if bad:
+            drop(p, lines, bad)
+            r['pc'] += sorted(k.decode('utf-8', 'replace') for k in bad if mod[k] != own.get(k))
+    return r

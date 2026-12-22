@@ -52,6 +52,7 @@ import brf          # noqa: E402
 import materials
 import meshtrim     # noqa: E402
 import opscan       # noqa: E402
+import languages    # noqa: E402
 import props        # noqa: E402
 import texpack      # noqa: E402
 import textures as tx   # noqa: E402
@@ -644,9 +645,12 @@ def main(argv):
                                                   '%d files not converted' % len(rep['audio']['failed'])))
         print('[6/7] audio: %s' % ('%d files' % rep['audio']['files'] if 'files' in rep['audio']
                                    else rep['audio']['error']))
+    rep['languages'] = languages.run(out, nat, game)
     rep['texpack'] = texpack.build(out)     # last: it holds the final textures
     rep['size'] = du(out)
     write_report(out, name, rep)
+    print('      languages: %s of Native\'s lines that do not fit the mod\'s texts, %d PC input lines taken out'
+          % (max(rep['languages']['foreign'].values(), default=0), len(rep['languages']['pc'])))
     print('      texpack.bin: %d textures, %s MB' % (rep['texpack'][0], mb(rep['texpack'][1])))
     print('[7/7] %s: %s MB, REPORT.md written (%d s)' % (out, mb(rep['size'][0]), time.time() - t0))
     return 0
