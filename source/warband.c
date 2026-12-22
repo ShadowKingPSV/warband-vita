@@ -2159,15 +2159,21 @@ static int log_writer_thread(SceSize args, void *argp) {
      * LOGHOLD_US (or once a quarter of the ring is pending) instead of every 20 ms: a probe counted
      * 234 ms of card writes for 6 KB of log in a 4.7 s field load, each one holding the card the
      * lazy mesh reads wait for. A crash in a setup loses at most the last LOGHOLD_US of lines (the
-     * stall watchdog's flush still drains everything). Off: ux0:data/warband/nologhold. */
-    extern volatile int port_in_setup;
+     * stall watchdog's flush still drains everything). Off: ux0:data/warband/nologhold.
+     * The boot is the same, only worse: on a card that was written a lot before, each write of
+     * 50-500 bytes between the BRF and texture reads took 0.5-0.7 s, single ones 9-13 s (six boots:
+     * 0 to 59 s of such writes, "state 2" done after 31 to 98 s in the same order). Until the boot
+     * is done the lines are written every BOOTHOLD_US. */
+    extern volatile int port_in_setup, port_boot_done;
     int loghold = !port_flag("nologhold");
     SceInt64 last_wr = 0;
 #define LOGHOLD_US 500000
+#define BOOTHOLD_US (15 * 1000 * 1000)
     for (;;) {
         uint32_t len = 0;
-        if (loghold && port_in_setup && !lr_flush_wait && lr_head - lr_tail < LR_SIZE / 4 &&
-            sceKernelGetProcessTimeWide() - last_wr < LOGHOLD_US) {
+        SceInt64 hold = !loghold ? 0 : !port_boot_done ? BOOTHOLD_US : port_in_setup ? LOGHOLD_US : 0;
+        if (hold && !lr_flush_wait && lr_head - lr_tail < LR_SIZE / 4 &&
+            sceKernelGetProcessTimeWide() - last_wr < hold) {
             sceKernelDelayThread(20 * 1000);
             continue;
         }
