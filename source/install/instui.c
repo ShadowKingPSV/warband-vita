@@ -75,6 +75,10 @@ void ui_present(void) {
     back ^= 1;
 }
 
+uint32_t *ui_canvas(void) {
+    return fb_blk >= 0 ? fb[back] : NULL;
+}
+
 void ui_clear(uint32_t c) {
     ui_rect(0, 0, UI_W, UI_H, c);
 }

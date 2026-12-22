@@ -1,0 +1,46 @@
+#ifndef LAUNCHER_TEXT_H
+#define LAUNCHER_TEXT_H
+/* launcher_text.h - the settings screen's texts (launcher.c), English and Turkish. Plain data: the
+ * host test extras/scripts/launcher_test.c checks that every description fits its two lines. */
+
+enum { R_START, R_MODULE, R_LANG, R_SHADOW, R_REAR, R_LOG, R_REPAIR, R_SCREEN, R_QUIT, R_N };
+
+typedef struct {
+    const char *label[R_N], *desc[R_N];
+    const char *on, *off, *help;
+} lt_text;
+
+static const lt_text texts[2] = {
+    {
+        { "Start the game", "Module", "Language", "Automatic character shadows", "Rear touch weapon switch",
+          "Log file (log.txt)", "Repair at every start", "This screen at start", "Quit" },
+        { "Saves the changes and starts the game.",
+          "The module to play: Native, or a mod folder in ux0:data/warband/patch/Modules/ that has a module.ini.",
+          "The language of the game and of this screen. The same setting as the Türkçe row in the game's Options.",
+          "Character shadows switch on by themselves in small battles on open ground. Off: never (noshadowauto).",
+          "For L2/R2 grips: in battle the rear panel's upper left picks the next shield, its upper right the next weapon (reartouch).",
+          "A small log.txt for bug reports. Off: no log (log_off).",
+          "Every start checks the converted game files and rebuilds broken ones. Turn it off after the repair (install_repair).",
+          "Off: the game starts at once. Hold L or R while the game starts to see this screen again (nolauncher).",
+          "Saves the changes and closes the game." },
+        "On", "Off", "Up/Down: choose     Left/Right or Cross: change     Start: start the game",
+    },
+    {
+        { "Oyunu başlat", "Modül", "Dil", "Otomatik karakter gölgeleri", "Arka dokunmatikle silah değiştirme",
+          "Kayıt dosyası (log.txt)", "Her açılışta onarım", "Açılışta bu ekran", "Çıkış" },
+        { "Değişiklikleri kaydeder ve oyunu başlatır.",
+          "Native ya da ux0:data/warband/patch/Modules/ içinde module.ini dosyası olan bir mod.",
+          "Oyunun ve bu ekranın dili. Oyundaki Seçenekler menüsünün Türkçe satırıyla aynı ayar.",
+          "Açık arazideki küçük savaşlarda karakter gölgeleri kendiliğinden açılır. Kapalı: hiç açılmaz (noshadowauto).",
+          "L2/R2 kılıfları için: savaşta arka panelin sol üstü sonraki kalkanı, sağ üstü sonraki silahı seçer (reartouch).",
+          "Hata bildirimi için küçük bir log.txt. Kapalı: log tutulmaz (log_off).",
+          "Her açılışta dönüştürülmüş oyun dosyaları denetlenir, bozuklar yeniden oluşturulur. Onarımdan sonra kapatın (install_repair).",
+          "Kapalı: oyun hemen başlar. Bu ekranı yeniden görmek için oyun açılırken L ya da R'yi basılı tutun (nolauncher).",
+          "Değişiklikleri kaydeder ve oyunu kapatır." },
+        "Açık", "Kapalı", "Yukarı/Aşağı: seç     Sol/Sağ ya da Çarpı: değiştir     Start: oyunu başlat",
+    },
+};
+
+static const char *const lang_name[2] = { "English", "Türkçe" };
+
+#endif

@@ -169,6 +169,8 @@ set(SOURCES
     source/visitors.c
     source/vtext.c
         source/splash.c
+    source/launcher.c
+    source/launcher_gfx.c
     source/gl_mt.c
     source/gl_mt_gen.c
     source/java.c

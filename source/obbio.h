@@ -14,6 +14,9 @@
  * other threads wait while the index is built), obb_build() first thing on that thread. */
 void obb_prepare(void);
 void obb_build(void);
+/* Settings screen (launcher.c), main thread, before any other thread uses obbio: drops the index
+ * it built (fds closed, memory freed), so the boot's obb_prepare/obb_build run as if it never had. */
+void obb_reset(void);
 /* do_load done (bootload.c): "[obb] served ..." counter line. */
 void obb_boot_line(void);
 /* 1 while any OBB serves files. */

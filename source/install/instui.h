@@ -23,4 +23,7 @@ int ui_text(int x, int y, int font, uint32_t c, const char *s); /* y = top of th
 int ui_text_wrap(int x, int y, int w, int font, uint32_t c, const char *s);
 int ui_line_h(int font);
 void ui_present(void); /* shows the buffer drawn since the last present (at the next vblank) */
+/* The buffer the next ui_present shows (UI_W x UI_H, pitch UI_W, A8B8G8R8), for callers that draw
+ * their own picture (the settings screen, launcher.c); NULL without ui_init. */
+uint32_t *ui_canvas(void);
 #endif

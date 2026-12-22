@@ -28,6 +28,7 @@
  *      (read-ahead starts after the listings join instead of right after the spill init).
  * nohg_flora256, nohg_flora512, nohg_sky (hiresgear.c flora and sky groups).
  * nocheat (no Options "Cheats" row, no SELECT cheats: options_patch.c, cheat.c).
+ * nolauncher (no settings screen at start, launcher.c: read there with sceIo, also in release).
  * noshadowauto (no per-mission character shadows: rgl_config values untouched), shadowauto.txt
  *      (its thresholds, shadowauto.c), obbcard (extracted main/ patch/ files win over the OBBs, obbio.c).
  * nogov (memory governor off, memgov.c; nogov_music / nogov_lazy / nogov_edges one step),
@@ -135,6 +136,9 @@ static int interesting(const char *n) {
            !strcasecmp(n, "notouchstick") ||
            /* fndk_controls.cpp: rear touch weapon switch (reartouch, the player's switch) */
            !strcasecmp(n, "reartouch") ||
+           /* launcher.c: no settings screen at start (nolauncher; the screen reads it itself, before
+            * this listing, so the release build sees it too) */
+           !strcasecmp(n, "nolauncher") ||
            /* c87.c / warband.c / memgov.c graphics memory: noc87_acct, noc87_lendwhy, noc87_glfree,
             * noc87_retry, noc87_lendprio, noc87_lendwide, noc87_tablow, noc87_extgate */
            !strncasecmp(n, "noc87_", 6);

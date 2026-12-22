@@ -19,6 +19,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <stdio.h>
+#include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/clib.h>
 #include <so_util/so_util.h>
@@ -32,6 +33,20 @@ static int mod_other;
 
 const char *port_module(void) { return mod_name; }
 int port_module_is_native(void) { return !mod_other; }
+
+/* A folder name module.txt may hold (the settings screen, launcher.c, lists only these). */
+int modsel_name_ok(const char *b) {
+    int n = (int)strlen(b);
+    if (n == 0 || n >= (int)sizeof(mod_name))
+        return 0;
+    for (int i = 0; i < n; i++) {
+        char c = b[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == '_' ||
+              c == '-' || c == '.') || (c == '.' && i == 0))
+            return 0;
+    }
+    return 1;
+}
 
 void modsel_init(void) {
     SceUID fd = sceIoOpen(DATA_PATH "module.txt", SCE_O_RDONLY, 0);
@@ -51,13 +66,9 @@ void modsel_init(void) {
         b[--n] = 0;
     if (n == 0 || !strcmp(b, "Native"))
         return;
-    for (int i = 0; i < n; i++) {
-        char c = b[i];
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == '_' ||
-              c == '-' || c == '.') || (c == '.' && i == 0)) {
-            sceClibPrintf("[mod] module.txt: bad name, Native runs\n");
-            return;
-        }
+    if (!modsel_name_ok(b)) {
+        sceClibPrintf("[mod] module.txt: bad name, Native runs\n");
+        return;
     }
     char p[160];
     SceIoStat st;

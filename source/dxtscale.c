@@ -180,3 +180,20 @@ int dxt_downscale(int fmt, const uint8_t *src, int w, int h, int s, uint8_t *dst
     }
     return out_size;
 }
+
+/* Whole w x h DXT1/3/5 level (multiples of 4) to RGBA bytes (R, G, B, A per pixel, rows top-down
+ * in the file's order). For the settings screen (launcher.c), which draws on the CPU.
+ * Returns 0 if the format/size is not supported. */
+int dxt_decode(int fmt, const uint8_t *src, int w, int h, uint8_t *rgba) {
+    int bpb = (fmt == FMT_DXT1_RGB || fmt == FMT_DXT1_RGBA) ? 8 : (fmt == FMT_DXT3 || fmt == FMT_DXT5) ? 16 : 0;
+    if (!bpb || w < 4 || h < 4 || (w & 3) || (h & 3))
+        return 0;
+    for (int by = 0; by < h / 4; by++)
+        for (int bx = 0; bx < w / 4; bx++) {
+            uint8_t px[16][4];
+            decode_block(src + ((size_t)by * (w / 4) + bx) * bpb, fmt, px);
+            for (int i = 0; i < 16; i++)
+                memcpy(rgba + (((size_t)(by * 4 + (i >> 2)) * w) + bx * 4 + (i & 3)) * 4, px[i], 4);
+        }
+    return 1;
+}

@@ -667,6 +667,32 @@ void obb_build(void) {
     obb_state = 2;
 }
 
+/* Back to the state before obb_prepare: OBB fds closed, index freed, counters cleared. The settings
+ * screen (launcher.c) builds the index on the main thread at the very start to read two menu
+ * pictures and then drops it, so the boot builds it again as before (the installer, which runs in
+ * between, may still place or move the OBBs). Only while no other thread uses obbio. */
+void obb_reset(void) {
+    for (int w = 0; w < 2; w++) {
+        obb_t *o = &obbs[w];
+        if (o->loaded && o->fd >= 0)
+            p_close(o->fd);
+        obb_free(o);
+        o->fd = -1;
+        o->loaded = o->card_root = o->checked = o->bits = 0;
+        o->where[0] = 0;
+        o->why = NULL;
+        o->nreads = o->rbytes = o->bad = o->frag = o->nonascii = o->us = 0;
+    }
+    obb_mode = 0;
+    mode_txt = "none";
+    pre_card_first = -1;
+    s_fopen = s_open = s_stat = s_preads = s_bytes = s_us = s_card_won = s_miss = s_wait_n = s_wait_us = 0;
+    s_card_early = s_vfd_live = s_vfd_peak = 0;
+    memset((void *)s_cat, 0, sizeof(s_cat));
+    __sync_synchronize();
+    obb_state = 0;
+}
+
 int obb_active(void) {
     return obb_ready() && obb_mode != 0;
 }
@@ -1187,20 +1213,6 @@ void obb_host_setup(const char *main_obb, const char *patch_obb, const char *car
     host_obbcheck = obbcheck;
     for (int i = 0; i < VIO_FD_MAX; i++)
         vt[i].used = 0;
-    for (int w = 0; w < 2; w++) {
-        if (obbs[w].loaded)
-            p_close(obbs[w].fd);
-        obb_free(&obbs[w]);
-        obbs[w].loaded = obbs[w].card_root = obbs[w].checked = 0;
-        obbs[w].nreads = obbs[w].rbytes = obbs[w].bad = obbs[w].frag = obbs[w].nonascii = 0;
-        obbs[w].where[0] = 0;
-        obbs[w].why = NULL;
-    }
-    obb_mode = 0;
-    obb_state = 0;
-    s_fopen = s_open = s_stat = s_preads = s_bytes = s_us = s_card_won = s_miss = s_wait_n = s_wait_us = 0;
-    s_card_early = s_vfd_live = s_vfd_peak = 0;
-    pre_card_first = -1;
-    memset((void *)s_cat, 0, sizeof(s_cat));
+    obb_reset();
 }
 #endif

@@ -2274,7 +2274,7 @@ void log_release_init(void) {
 }
 static int lr_rel_keep(const char *t) {
     static const char *const pre[] = { "[build]", "[boot]", "[load]", "[inst]", "[mem]", "[oom]", "[log]",
-                                       "[reartouch]" };
+                                       "[reartouch]", "[launcher]" };
     static const char *const kw[] = { "error", "Error", "ERROR", "fatal", "FATAL", "fail", "Fail", "FAIL",
                                       "mismatch", "MISMATCH", "not found", "missing", "warning", "out of memory" };
     for (unsigned i = 0; i < sizeof(pre) / sizeof(pre[0]); i++)

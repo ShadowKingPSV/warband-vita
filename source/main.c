@@ -394,6 +394,13 @@ int main() {
 #else
     sceClibPrintf("[build] %s %s %s\n", WARBAND_BUILD_TAG, __DATE__, __TIME__);
 #endif
+    /* settings screen (launcher.c): before anything reads the files it writes (switch files,
+     * module.txt, language.txt); returns at once with nolauncher or before the first installation */
+    void launcher_run(void);
+    launcher_run();
+#ifdef WARBAND_RELEASE
+    log_release_init(); /* again: the screen may have changed log_off */
+#endif
     bootcuts_init(); /* switch files (one listing) before anything reads them */
 #ifndef WARBAND_RELEASE
     sceIoRemove("ux0:data/warband/quit.req"); /* a stale request must not end this run */
