@@ -1,0 +1,116 @@
+"""World map trees: keep the module's or use Native's (measured rule).
+
+The engine builds the world map mesh (build_map_mesh) from one corner (rglCorner,
+72 B) per tree mesh vertex per placed tree, in blocks of at most 65536 corners.
+Gekokujo's map trees have twice Native's vertices; on the Vita that step needed 13
+big blocks instead of Native's 2 and ran the heap out (MOD_ARASTIRMA.md 12-22).
+With load_resource = map_tree_meshes (Native's CommonRes trees) it was back to 2.
+
+Rule: sum the vertices of the tree meshes the module asks for (map_tree_a.. up to
+map_tree_types, and the snow/steppe/desert sets) in the module's map_tree_meshes
+BRF and in Native's. If the module's sum is more than ratio (default 1.3) times
+Native's, and Native has every one of those names, the line becomes load_resource.
+Setting map_tree_types to 0 is not an option: the game then spun in a CPU loop.
+"""
+import os
+import re
+import string
+
+import brf
+import meshtrim
+
+SETS = (('map_tree_types', 'map_tree_'), ('map_snow_tree_types', 'snow_tree_'),
+        ('map_steppe_tree_types', 'steppe_tree_'), ('map_desert_tree_types', 'desert_tree_'))
+DEFAULTS = {'map_tree_types': 17, 'map_snow_tree_types': 3, 'map_steppe_tree_types': 5,
+            'map_desert_tree_types': 4}
+
+
+def wanted(ini_text):
+    out = []
+    for key, prefix in SETS:
+        m = re.search(r'^\s*%s\s*=\s*(\d+)' % key, ini_text, re.M | re.I)
+        n = int(m.group(1)) if m else DEFAULTS[key]
+        out += [prefix + string.ascii_lowercase[i] for i in range(min(n, 26))]
+    return out
+
+
+def counts(path, names):
+    b = brf.read(path)
+    by = {m.name.lower(): m for m in b.meshes}
+    have = [n for n in names if n in by]
+    return (sum(by[n].vertices for n in have), sum(by[n].faces for n in have), have,
+            [m.name.lower() for m in b.meshes])
+
+
+def decide(module, common, mode='auto', ratio=1.3):
+    """Measure, maybe switch the module.ini line. Returns a dict for the report."""
+    ini = os.path.join(module, 'module.ini')
+    with open(ini, 'rb') as f:
+        ini_b = f.read()
+    text = ini_b.decode('latin1')
+    names = wanted(text)
+    r = {'mode': mode, 'ratio_limit': ratio, 'switched': False, 'names': len(names)}
+    lines = meshtrim.load_lines(ini_b)
+    tl = [(i, k, n) for i, k, n in lines if n.lower() == 'map_tree_meshes']
+    nat = meshtrim.find_ci(common, 'map_tree_meshes.brf')
+    if not nat:
+        r['why'] = 'Native map_tree_meshes.brf not found'
+        return r
+    nv, nf, nhave, _ = counts(nat, names)
+    r['native'] = (nv, nf)
+    if len(tl) != 1:
+        r['why'] = 'module.ini has %d map_tree_meshes lines; left as is' % len(tl)
+        return r
+    i, key, name = tl[0]
+    if key == 'load_resource':
+        r['why'] = 'already Native trees (load_resource)'
+        r['mod'] = (nv, nf)
+        return r
+    mp = meshtrim.resolve(key, name, module, common)
+    if not mp:
+        r['why'] = 'module map_tree_meshes.brf not found'
+        return r
+    mv_, mf, mhave, all_mod = counts(mp, names)
+    r['mod'] = (mv_, mf)
+    r['ratio'] = mv_ / nv if nv else 0
+    # tree names defined by other loaded files too (which copy wins is not known)
+    others = []
+    for j, k, n in lines:
+        if (j, k, n) == tl[0]:
+            continue
+        p = meshtrim.resolve(k, n, module, common)
+        if not p:
+            continue
+        try:
+            b = brf.read(p)
+        except brf.BRFError:
+            continue
+        if any(m.name.lower() in names for m in b.meshes):
+            others.append(n)
+    r['others'] = others
+    missing = [n for n in names if n not in nhave]
+    # the module's file may hold more than trees: switching must not lose a mesh Native lacks
+    nat_all = set(counts(nat, names)[3])
+    extra = [n for n in all_mod if n not in nat_all]
+    if mode == 'mod':
+        r['why'] = 'kept (--trees mod)'
+        return r
+    if missing:
+        r['why'] = 'Native lacks %s; kept' % ', '.join(missing[:5])
+        return r
+    if extra:
+        r['why'] = 'kept: the module\'s map_tree_meshes.brf also holds %s (not in Native\'s)' % ', '.join(extra[:5])
+        return r
+    if mode == 'auto' and r['ratio'] <= ratio:
+        r['why'] = 'kept: %.2fx Native vertices (limit %.2fx)' % (r['ratio'], ratio)
+        return r
+    out = ini_b.splitlines(keepends=True)
+    m = meshtrim.LOAD.match(out[i])
+    out[i] = out[i][:m.start(3)] + b'load_resource' + out[i][m.end(3):]
+    with open(ini + '.tmp', 'wb') as f:
+        f.write(b''.join(out))
+    os.replace(ini + '.tmp', ini)
+    r['switched'] = True
+    r['why'] = ('Native trees: %.2fx Native vertices (limit %.2fx)' % (r['ratio'], ratio)) if mode == 'auto' \
+        else 'Native trees (--trees native)'
+    return r

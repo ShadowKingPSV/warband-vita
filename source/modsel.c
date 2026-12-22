@@ -17,9 +17,18 @@
  * first and Native's copy only for missing keys, so a PC module's copy (PC UI geometry) wins;
  * modui.c sends that open to Native's copy and adds Native's gamepad operations to the
  * module's Custom Battle presentation.
+ *
+ * Full size backdrops: <module>/vita_fullres.txt (written by tools/mods/prepare_mod.py) names the
+ * mod's main menu and loading screen textures, one file name per line (up to 16; the tool stores
+ * them mipless, at most 1024 px, when their BRF flags spare them the engine's 2-level skip).
+ * warband.c tex_upload treats these names like UI textures (no TEX_MAX cap), so they go up at
+ * their file size instead of 256 px (512 for main_menu* / loadscreen*). Gekokujo's 2048x1024
+ * mipmapped menu picture went up at 256x128. Native's own backdrops are menutex.c's.
+ * Off: ux0:data/warband/nomodfullres.
  */
 #include <stdint.h>
 #include <string.h>
+#include <strings.h>
 #include <stdio.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
@@ -27,11 +36,15 @@
 #include <so_util/so_util.h>
 
 #define DATA_PATH "ux0:data/warband/"
+#define FULLRES_MAX 16
 
 extern so_module so_mod;
+int port_flag(const char *name); /* bootcuts.c */
 
 static char mod_name[64] = "Native";
 static int mod_other;
+static char fullres[FULLRES_MAX][64];
+static int n_fullres;
 
 const char *port_module(void) { return mod_name; }
 int port_module_is_native(void) { return !mod_other; }
@@ -48,6 +61,42 @@ int modsel_name_ok(const char *b) {
             return 0;
     }
     return 1;
+}
+
+/* tex_upload (warband.c): 1 for a texture file named in the mod's vita_fullres.txt */
+int modsel_fullres(const char *name) {
+    for (int i = 0; i < n_fullres; i++)
+        if (!strcasecmp(fullres[i], name))
+            return 1;
+    return 0;
+}
+
+static void fullres_load(void) {
+    if (port_flag("nomodfullres")) {
+        sceClibPrintf("[mod] vita_fullres.txt not read (nomodfullres)\n");
+        return;
+    }
+    char p[160], b[1024];
+    snprintf(p, sizeof(p), DATA_PATH "patch/Modules/%s/vita_fullres.txt", mod_name);
+    SceUID fd = sceIoOpen(p, SCE_O_RDONLY, 0);
+    if (fd < 0)
+        return;
+    int n = sceIoRead(fd, b, sizeof(b) - 1);
+    sceIoClose(fd);
+    if (n <= 0)
+        return;
+    b[n] = 0;
+    for (char *s = strtok(b, "\r\n"); s && n_fullres < FULLRES_MAX; s = strtok(NULL, "\r\n")) {
+        while (*s == ' ' || *s == '\t')
+            s++;
+        size_t l = strlen(s);
+        while (l && (s[l - 1] == ' ' || s[l - 1] == '\t'))
+            s[--l] = 0;
+        if (l == 0 || l >= sizeof(fullres[0]) || *s == '#')
+            continue;
+        strcpy(fullres[n_fullres++], s);
+    }
+    sceClibPrintf("[mod] full size textures: %d (vita_fullres.txt)\n", n_fullres);
 }
 
 void modsel_init(void) {
@@ -85,6 +134,7 @@ void modsel_init(void) {
     snprintf(p, sizeof(p), DATA_PATH "Savegames/%s", mod_name);
     sceIoMkdir(p, 0777);
     sceClibPrintf("[mod] module %s\n", mod_name);
+    fullres_load();
 }
 
 void modsel_patch(void) {

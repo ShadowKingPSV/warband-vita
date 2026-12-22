@@ -2390,14 +2390,16 @@ static uint8_t tex_skip[16384];
 extern char last_dds[64];
 
 /* Font, loading background and core UI keep full resolution (story pictures,
- * multiplayer UI and banners do not: they filled GPU memory).               */
+ * multiplayer UI and banners do not: they filled GPU memory). A mod's backdrops
+ * listed in its vita_fullres.txt too (modsel.c).                             */
+int modsel_fullres(const char *name); /* modsel.c */
 static int is_ui_texture(const char *n) {
     static const char *pre[] = { "font", "bg", "ui.", "ui_gadgets", "user_interface", "interface",
                                  "cursor", "button", "gamepad", "warrider_logo" };
     for (unsigned i = 0; i < sizeof(pre) / sizeof(pre[0]); i++)
         if (!strncasecmp(n, pre[i], strlen(pre[i])))
             return 1;
-    return strstr(n, "_window") != NULL;
+    return strstr(n, "_window") != NULL || modsel_fullres(n);
 }
 
 /* Files without mipmaps get a CPU downscale instead (dxtscale.c). Menu and

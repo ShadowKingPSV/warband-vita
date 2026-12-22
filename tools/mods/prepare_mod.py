@@ -1,0 +1,620 @@
+#!/usr/bin/env python3
+"""Turn a PC Warband module (mod) into a folder for the Vita port.
+
+Usage:
+  python3 -I tools/mods/prepare_mod.py <pc module dir> <out dir> --native <Android Native module dir>
+                                       --game <game dir> [options]
+
+<pc module dir>  the mod's folder (the one with module.ini), as extracted on a PC
+<out dir>        new or empty folder; its name is the module name on the Vita
+--native DIR     the Android game's patch/Modules/Native (from your own copy of the game)
+--game DIR       the Android game folder with main/ (CommonRes, Textures) and patch/
+Options:
+  --tex-budget MB      texture memory target (default: Native's estimate x 1.10)
+  --trees auto|mod|native   world map trees (default auto, see trees.py)
+  --tree-ratio X       auto: switch to Native trees above X times Native's vertices (1.3)
+  --no-trim            keep every mesh (no BRF trimming)
+  --slim-props         clear collision bodies of unreferenced scene props (props.py)
+  --no-audio           leave Music/Sounds as they are
+  --no-tex             leave textures as they are (no budget either)
+  --keep-all-tex       keep texture files no loaded BRF names (default: left out)
+  -j N                 parallel ffmpeg jobs (default 2)
+
+Steps (each one listed in <out dir>/REPORT.md):
+ 1. Copy the Android Native module, then the mod over it. Only module content is
+    taken: top-level files and the folders Textures, Resource, SceneObj, Sounds,
+    Music, Data, languages. Programs, DLLs, module source code and installer
+    leftovers stay out; music files music.txt does not name stay out.
+ 2. module.ini: the load_resource lines of the Android gamepad art.
+ 3. Operations the Android engine lacks (opscan.py).
+ 4. World map trees (trees.py).
+ 5. Mesh trim (meshtrim.py), optional prop collision trim (props.py).
+ 6. Textures (textures.py): backdrops at full size, the port's shrink rules, budget.
+    Texture files no loaded BRF names are left out (the engine never reads them).
+ 7. Audio: Music -> 22050 Hz stereo IMA ADPCM WAV, Sounds .ogg/.mp3 -> 22050 Hz mono
+    IMA ADPCM WAV, same file names (FMOD on the Vita decodes an Ogg track whole to
+    PCM; that ran the memory out). Needs ffmpeg.
+Copy <out dir> to ux0:data/warband/patch/Modules/<name>/ and write <name> into
+ux0:data/warband/module.txt.
+"""
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import brf          # noqa: E402
+import meshtrim     # noqa: E402
+import opscan       # noqa: E402
+import props        # noqa: E402
+import textures as tx   # noqa: E402
+import trees        # noqa: E402
+
+DIRS = {d.lower(): d for d in ('Textures', 'Resource', 'SceneObj', 'Sounds', 'Music', 'Data', 'languages')}
+SKIP_EXT = {'.exe', '.dll', '.bat', '.cmd', '.lnk', '.url', '.py', '.pyc', '.log', '.pdb', '.bak'}
+CORE_BRF = ('core_textures', 'core_materials', 'core_ui_meshes', 'core_pictures')
+MB = 1048576.0
+
+
+def die(msg):
+    print('prepare_mod: ' + msg, file=sys.stderr)
+    sys.exit(2)
+
+
+def parse_args(a):
+    o = {'native': None, 'game': None, 'tex-budget': None, 'trees': 'auto', 'tree-ratio': '1.3', 'j': '2'}
+    flags, pos, i = set(), [], 0
+    while i < len(a):
+        k = a[i]
+        if k in ('--native', '--game', '--tex-budget', '--trees', '--tree-ratio', '-j'):
+            if i + 1 >= len(a):
+                die('%s needs a value' % k)
+            o[k.lstrip('-')] = a[i + 1]
+            i += 2
+        elif k in ('--no-trim', '--slim-props', '--no-audio', '--no-tex', '--keep-all-tex'):
+            flags.add(k)
+            i += 1
+        elif k.startswith('-'):
+            die('unknown option %s' % k)
+        else:
+            pos.append(k)
+            i += 1
+    if len(pos) != 2 or not o['native'] or not o['game']:
+        print(__doc__)
+        sys.exit(2)
+    if o['trees'] not in ('auto', 'mod', 'native'):
+        die('--trees auto|mod|native')
+    return pos[0], pos[1], o, flags
+
+
+def du(p):
+    s = n = 0
+    for r, _, fs in os.walk(p):
+        for f in fs:
+            s += os.path.getsize(os.path.join(r, f))
+            n += 1
+    return s, n
+
+
+# ---------------------------------------------------------------- 1. copy
+
+def music_names(src):
+    p = meshtrim.find_ci(src, 'music.txt')
+    if not p:
+        return None
+    with open(p, encoding='utf-8', errors='replace') as f:
+        rows = f.read().splitlines()[1:]
+    return {r.split()[0].lower() for r in rows if r.split()}
+
+
+def copy_module(src, nat, out, rep):
+    shutil.copytree(nat, out, dirs_exist_ok=True)
+    keep_music = music_names(src)
+    n = skipped = dropped_music = 0
+    left_out = set()
+    for f in sorted(os.listdir(src)):
+        p = os.path.join(src, f)
+        if os.path.isfile(p):
+            if os.path.splitext(f)[1].lower() in SKIP_EXT:
+                skipped += 1
+                continue
+            shutil.copy2(p, os.path.join(out, f))
+            n += 1
+        elif f.lower() in DIRS:
+            canon = DIRS[f.lower()]
+            for r, _, fs in os.walk(p):
+                rel = os.path.relpath(r, p)
+                for g in fs:
+                    if os.path.splitext(g)[1].lower() in SKIP_EXT:
+                        skipped += 1
+                        continue
+                    if canon == 'Music' and keep_music is not None and (rel != '.' or g.lower() not in keep_music):
+                        dropped_music += 1
+                        continue
+                    dst = os.path.normpath(os.path.join(out, canon, rel, g))
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    shutil.copy2(os.path.join(r, g), dst)
+                    n += 1
+        else:
+            left_out.add(f)
+    rep['copy'] = {'files': n, 'skipped': skipped, 'music_dropped': dropped_music, 'left_out': sorted(left_out)}
+
+
+def add_gamepad_lines(out, nat, rep):
+    ini = os.path.join(out, 'module.ini')
+    with open(ini, 'rb') as f:
+        t = f.read()
+    have = {n.lower() for _, _, n in meshtrim.load_lines(t)}
+    with open(os.path.join(nat, 'module.ini'), 'rb') as f:
+        need = [n for _, k, n in meshtrim.load_lines(f.read())
+                if n.lower().startswith(('gamepad_', 'warband_gamepad')) and n.lower() not in have]
+    if need:
+        nl = b'\r\n' if b'\r\n' in t else b'\n'
+        t = t.rstrip(b'\r\n') + nl + b'# Vita port: Android UI art' + nl + \
+            b''.join(b'load_resource = ' + x.encode() + nl for x in need)
+        with open(ini, 'wb') as f:
+            f.write(t)
+    rep['gamepad_lines'] = need
+
+
+# ---------------------------------------------------------------- 6. textures
+
+def loaded_brfs(module, common):
+    with open(os.path.join(module, 'module.ini'), 'rb') as f:
+        lines = meshtrim.load_lines(f.read())
+    seen, out, bad = set(), [], []
+    for c in CORE_BRF:                      # the engine loads these itself
+        p = meshtrim.find_ci(common, c + '.brf')
+        if p:
+            seen.add(p)
+            out.append(brf.read(p))
+    for _, k, n in lines:
+        p = meshtrim.resolve(k, n, module, common)
+        if not p or p in seen:
+            continue
+        seen.add(p)
+        try:
+            out.append(brf.read(p))
+        except brf.BRFError as e:
+            # its textures still count: make_vtex's byte search finds the texture section
+            with open(p, 'rb') as f:
+                data = f.read()
+            try:
+                stub = TexturesOnly(tx.mv.parse_brf_textures(data))
+            except (ValueError, IndexError, UnicodeDecodeError, struct.error):
+                bad.append(str(e) + ' (texture names unknown too)')
+                continue
+            out.append(stub)
+            bad.append(str(e) + ' (texture names read)')
+    return out, bad
+
+
+class TexturesOnly:
+    """A BRF whose mesh records could not be read: its texture section only."""
+    def __init__(self, textures):
+        self.textures, self.meshes, self.materials = textures, [], []
+
+
+def word_set(paths):
+    words = set()
+    for p in paths:
+        try:
+            with open(p, 'rb') as f:
+                words.update(w.decode('latin1') for w in meshtrim.TOKEN.findall(f.read().lower()))
+        except OSError:
+            pass
+    return words
+
+
+def text_files(module, data_fallback):
+    out = [os.path.join(module, f) for f in os.listdir(module)
+           if f.lower().endswith('.txt') and f.lower() != 'map.txt']
+    for d in [os.path.join(module, 'Data')] + data_fallback:
+        if os.path.isdir(d):
+            out += [os.path.join(d, f) for f in os.listdir(d) if f.lower().endswith('.txt')]
+    return out
+
+
+def backdrop_textures(module, brfs):
+    """Texture names (lower, .dds) of the main menu and loading screen backgrounds."""
+    mp = meshtrim.find_ci(module, 'meshes.txt')
+    meshes = set()
+    if mp:
+        with open(mp, encoding='latin1') as f:
+            for ln in f:
+                w = ln.split()
+                if len(w) > 2 and w[0].lower() in ('mesh_main_menu_background', 'mesh_loading_background'):
+                    meshes.add(w[2].lower())
+    mats = {m.material.lower() for b in brfs for m in b.meshes if m.name.lower() in meshes}
+    out = set()
+    for b in brfs:
+        for name, texs in b.materials:
+            if name.lower() in mats:
+                out.update(t.lower() + '.dds' for t in texs[:1])          # diffuse
+    return out
+
+
+def texture_step(out, game, data_fallback, budget_mb, keep_all, rep):
+    common = os.path.join(game, 'main', 'CommonRes')
+    main_tex = os.path.join(game, 'main', 'Textures')
+    r = rep['tex'] = {}
+    # Native, measured the same way (its module.ini, CommonRes, main/Textures)
+    nb, _ = loaded_brfs(rep['native_dir'], common)
+    ntex, _ = tx.inventory(tx.referenced(nb), None, main_tex)
+    for t in ntex:
+        t.gpu = tx.gpu_bytes(t)
+    r['native'] = (len(ntex), tx.total(ntex))
+    budget = budget_mb * MB if budget_mb else r['native'][1] * 1.10
+    r['budget'] = budget
+
+    brfs, bad = loaded_brfs(out, common)
+    r['unreadable_brf'] = bad
+    refs = tx.referenced(brfs)
+    mod_tex = os.path.join(out, 'Textures')
+    texs, missing = tx.inventory(refs, mod_tex, main_tex)
+    r['missing'] = missing
+    files = tx.listing(mod_tex)
+    r['unreferenced_files'] = sorted(set(files) - set(refs))
+    r['unreferenced_mb'] = sum(os.path.getsize(files[n]) for n in r['unreferenced_files']) / MB
+    unknown = any(x.endswith('(texture names unknown too)') for x in bad)
+    r['unreferenced_kept'] = keep_all or unknown
+    if not r['unreferenced_kept']:
+        # the engine creates textures only from BRF texture sections: these are never read
+        for n in r['unreferenced_files']:
+            os.remove(files[n])
+    for t in texs:
+        t.gpu = tx.gpu_bytes(t)
+    r['before'] = tx.total(texs)
+    r['ui'] = sum(t.gpu for t in texs if tx.mv.is_ui_texture(t.name))
+
+    # 1. backdrops: mipless, full size up to FULLRES_MAX, listed for the port
+    back = backdrop_textures(out, brfs) | {t.name.lower() for t in texs if tx.is_backdrop_name(t.name)}
+    r['fullres'] = []
+    for t in texs:
+        if t.name.lower() in back and not t.native and t.ok:
+            if tx.engine_skip(t):
+                # BRF flags without bit 0/1: the engine drops 2 levels of a mipmapped file and
+                # it is not known what it does with a mipless one (Native's mipless textures all
+                # have the bits). Keep the file; listed, it goes up at a quarter size, uncapped.
+                t.fullres, t.why = True, 'backdrop (engine skip)'
+                lv = tx.runtime_levels(t, True)
+                r['fullres'].append((t.name, t.w, t.h, t.levels, lv[0][0], lv[0][1], tx.gpu_bytes(t, True)))
+                continue
+            data = tx.make_mipless(t, tx.FULLRES_MAX)
+            if data:
+                t.fullres = True
+                nt = tx.as_tex(t.path, data, t)
+                t.new_bytes, t.why = data, 'backdrop'
+                r['fullres'].append((t.name, t.w, t.h, t.levels, nt.w, nt.h, tx.gpu_bytes(nt, True)))
+    # 2. the port's rules, done once here (make_vtex.plan); what it cannot downscale, here
+    shrunk = {}
+    for t in texs:
+        if t.native or t.fullres or not t.ok:
+            continue
+        with open(t.path, 'rb') as f:
+            b = f.read()[:t.exact]          # without trailing bytes (read_header)
+        data, why = tx.mv.plan(t.name, b, {t.name.lower(): t.flags})
+        key = 'dropped' if why.startswith('dropped') else why
+        if data is None and why == 'no downscale':
+            data = tx.make_mipless(t, tx.mv.BACKDROP_MAX if tx.is_backdrop_name(t.name) else tx.TEX_MAX)
+            key = 'downscaled here' if data else why
+        shrunk[key] = shrunk.get(key, 0) + 1
+        if data is not None:
+            t.new_bytes, t.why = data, key
+    r['rules'] = shrunk
+    for t in texs:
+        t.new_gpu = tx.gpu_bytes(tx.as_tex(t.path, t.new_bytes, t)) if t.new_bytes else tx.gpu_bytes(t)
+    r['after_rules'] = tx.total(texs, 'new_gpu')
+
+    # 3. budget: first textures no kept mesh / text file / engine name reaches (to 32 px),
+    #    then the biggest savings among the used ones (to BUDGET_CAP px)
+    words = word_set(text_files(out, data_fallback))
+    from engine_names import ENGINE_MATERIALS
+    kept_mats = {m.material.lower() for b in brfs for m in b.meshes} | ENGINE_MATERIALS
+    core = {n.lower() for b in brfs[:len(CORE_BRF)] for n, _ in b.textures}
+    used_tex = set()
+    for b in brfs:
+        for name, tl in b.materials:
+            n = name.lower()
+            if n in kept_mats or n in words or n.startswith(tx.KEEP_PREFIXES):
+                used_tex.update(x.lower() + '.dds' for x in tl)
+    used_tex |= {w if w.endswith('.dds') else w + '.dds' for w in words}
+    r['steps'] = {'unused': [0, 0], 'used': [0, 0]}
+    cur = r['after_rules']
+    if cur > budget:
+        cands = []
+        for t in texs:
+            n = t.name.lower()
+            if not t.ok or t.fullres or tx.protected(t.name) or n in core:
+                continue
+            tier, cap = ('used', tx.BUDGET_CAP) if n in used_tex else ('unused', 32)
+            data = tx.make_capped(tx.as_tex(t.path, t.new_bytes, t) if t.new_bytes else t, cap)
+            if not data:
+                continue
+            g = tx.gpu_bytes(tx.as_tex(t.path, data, t))
+            if g < t.new_gpu:
+                cands.append((0 if tier == 'unused' else 1, -(t.new_gpu - g), t.name, t, data, g, tier))
+        cands.sort(key=lambda c: c[:3])
+        for _, _, _, t, data, g, tier in cands:
+            if cur <= budget:
+                break
+            cur -= t.new_gpu - g
+            r['steps'][tier][0] += 1
+            r['steps'][tier][1] += t.new_gpu - g
+            t.new_bytes, t.new_gpu, t.why = data, g, 'budget ' + tier
+    r['after'] = tx.total(texs, 'new_gpu')
+    # write
+    wrote = native_copies = 0
+    saved = 0
+    for t in texs:
+        if not t.new_bytes:
+            continue
+        dst = os.path.join(mod_tex, t.name) if t.native else t.path
+        if t.native:
+            native_copies += 1
+        else:
+            saved += t.size - len(t.new_bytes)
+        os.makedirs(mod_tex, exist_ok=True)
+        with open(dst + '.tmp', 'wb') as f:
+            f.write(t.new_bytes)
+        os.replace(dst + '.tmp', dst)
+        wrote += 1
+    r['written'], r['native_copies'], r['file_saved'] = wrote, native_copies, saved
+    if r['fullres']:
+        with open(os.path.join(out, 'vita_fullres.txt'), 'w', newline='\n') as f:
+            f.write(''.join(n + '\n' for n, *_ in r['fullres']))
+    r['top_after'] = sorted(((t.new_gpu, t.name, t.why or ('native' if t.native else '')) for t in texs),
+                            reverse=True)[:12]
+
+
+# ---------------------------------------------------------------- 7. audio
+
+def is_wav_adpcm(p):
+    with open(p, 'rb') as f:
+        h = f.read(22)
+    return h[:4] == b'RIFF' and h[8:12] == b'WAVE' and h[20:22] == b'\x11\x00'
+
+
+def conv(p, ch):
+    if is_wav_adpcm(p):
+        return os.path.getsize(p), os.path.getsize(p), None
+    tmp = p + '.tmp.wav'
+    r = subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-i', p, '-ac', str(ch), '-ar', '22050',
+                        '-c:a', 'adpcm_ima_wav', '-f', 'wav', tmp], capture_output=True)
+    before = os.path.getsize(p)
+    if r.returncode or not os.path.exists(tmp):
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        return before, before, '%s: %s' % (os.path.basename(p), r.stderr.decode(errors='replace').strip()[-160:])
+    os.replace(tmp, p)
+    return before, os.path.getsize(p), None
+
+
+def audio_step(out, jobs, rep):
+    if not shutil.which('ffmpeg'):
+        rep['audio'] = {'error': 'ffmpeg not found; audio left as is'}
+        return
+    work = []
+    for d, ch, exts in (('Music', 2, ('.ogg', '.mp3', '.wav')), ('Sounds', 1, ('.ogg', '.mp3'))):
+        for r, _, fs in os.walk(os.path.join(out, d)):
+            work += [(os.path.join(r, g), ch) for g in fs if g.lower().endswith(exts)]
+    with ThreadPoolExecutor(jobs) as ex:
+        res = list(ex.map(lambda w: conv(*w), work))
+    rep['audio'] = {'files': len(work), 'before': sum(x[0] for x in res), 'after': sum(x[1] for x in res),
+                    'failed': [x[2] for x in res if x[2]]}
+
+
+# ---------------------------------------------------------------- report
+
+def mb(x):
+    return '%.1f' % (x / MB)
+
+
+def write_report(out, name, rep):
+    L = ['# %s for the Vita port' % name, '',
+         'Made by tools/mods/prepare_mod.py on %s from `%s`.' % (time.strftime('%Y-%m-%d %H:%M'), rep['src']),
+         '1 MB = 1048576 bytes. GPU sizes are estimates of what the port uploads (textures.py).', '']
+    w = rep['warnings']
+    L += ['## Summary', '',
+          '| | |', '|---|---|',
+          '| Folder size | %s MB in %d files (source module %s MB) |' % (mb(rep['size'][0]), rep['size'][1],
+                                                                    mb(rep['src_size'][0])),
+          '| Missing operations | %s |' % (len(rep['ops'][1]) if 'ops' in rep else '-'),
+          '| Map trees | %s |' % rep['trees'].get('why', '-'),
+          '| Meshes trimmed | %s |' % (('%s MB (%d meshes in %d files)' % (mb(rep['trim']['bytes_saved']),
+                                        rep['trim']['meshes_removed'], len(rep['trim']['files'])))
+                                       if rep.get('trim') and not rep['trim']['fatal'] else
+                                       rep.get('trim_why', 'not run')),
+          ]
+    if 'tex' in rep:
+        t = rep['tex']
+        L.append('| Textures (GPU) | %s MB -> %s MB, budget %s MB, Native %s MB |' % (
+            mb(t['before']), mb(t['after']), mb(t['budget']), mb(t['native'][1])))
+    if 'audio' in rep and 'files' in rep['audio']:
+        L.append('| Audio | %d files, %s MB -> %s MB |' % (rep['audio']['files'], mb(rep['audio']['before']),
+                                                         mb(rep['audio']['after'])))
+    L += ['', '## Warnings', '']
+    L += ['- ' + x for x in w] if w else ['None.']
+    c = rep['copy']
+    L += ['', '## Copy', '',
+          'Android Native module first, then %d mod files over it. Left out: %d program/source files, '
+          '%d music files music.txt does not name%s.' % (
+              c['files'], c['skipped'], c['music_dropped'],
+              (', folders ' + ', '.join('`%s`' % x for x in c['left_out'])) if c['left_out'] else ''),
+          'module.ini: added %s.' % (', '.join('`load_resource = %s`' % x for x in rep['gamepad_lines'])
+                                     if rep['gamepad_lines'] else 'nothing (gamepad lines already there)')]
+    if 'ops' in rep:
+        n, miss = rep['ops']
+        L += ['', '## Operations', '', '%d operations used, %d missing on the Android engine '
+              '(the engine logs "Unrecognized opcode" and skips them).' % (n, len(miss))]
+        if miss:
+            L += ['', '| Op | Name | Uses | Files |', '|---:|---|---:|---|']
+            L += ['| %d | %s | %d | %s |' % (op, nm, k, ', '.join(fs)) for op, nm, k, fs in miss]
+    tr = rep['trees']
+    L += ['', '## Map trees', '', tr.get('why', '')]
+    if 'mod' in tr and 'native' in tr:
+        L += ['', 'Tree meshes asked for: %d. Vertices / faces: module %d / %d, Native %d / %d%s.' % (
+            tr['names'], tr['mod'][0], tr['mod'][1], tr['native'][0], tr['native'][1],
+            (', ratio %.2f' % tr['ratio']) if 'ratio' in tr else '')]
+    if tr.get('others'):
+        L.append('Tree names also defined in: %s (which copy the engine uses is not known).' % ', '.join(tr['others']))
+    if rep.get('trim'):
+        m = rep['trim']
+        L += ['', '## Mesh trim', '',
+              '%d BRF files, %s MB of mesh records; %s MB without a reference found.' % (
+                  m['brf'], mb(m['mesh_bytes']), mb(m['unused_bytes']))]
+        if m['fatal']:
+            L.append('Not trimmed: ' + '; '.join(m['fatal']))
+        else:
+            L.append('Written: %d files, %s MB smaller, %d CommonRes lines became load_mod_resource.' % (
+                len(m['files']), mb(m['bytes_saved']), m['lines_changed']))
+        if m['collisions']:
+            L.append('Left whole (name taken in Resource/): ' + ', '.join(m['collisions']))
+        if m['notes']:
+            L += ['- ' + x for x in m['notes']]
+        L += ['', '| Source | Names reached | New |', '|---|---:|---:|']
+        L += ['| %s | %d | %d |' % s for s in m['stats']]
+        L += ['', 'Biggest dropped meshes:', '', '| Mesh | BRF | KB |', '|---|---|---:|']
+        L += ['| %s | %s | %d |' % (n, f, s >> 10) for s, n, f in m['top']]
+    if rep.get('props'):
+        L += ['', '## Scene prop collision', '', rep['props']['why']]
+    if 'tex' in rep:
+        t = rep['tex']
+        L += ['', '## Textures', '',
+              'Estimate of the vitaGL memory the textures of all loaded BRF files take (the engine creates '
+              'them at boot). Native, measured the same way: %d textures, %s MB (device: ~28 MB on the main '
+              'menu). Budget %s MB.' % (t['native'][0], mb(t['native'][1]), mb(t['budget'])), '',
+              '| Stage | GPU MB |', '|---|---:|',
+              '| Before | %s |' % mb(t['before']),
+              '| After the port rules and backdrops | %s |' % mb(t['after_rules']),
+              '| After the budget | %s |' % mb(t['after']), '',
+              'UI textures (never lowered): %s MB. Port rules: %s.' % (
+                  mb(t['ui']), ', '.join('%s %d' % kv for kv in sorted(t['rules'].items()))),
+              'Budget: %d unused textures to 32 px (-%s MB), %d used textures to %d px (-%s MB).' % (
+                  t['steps']['unused'][0], mb(t['steps']['unused'][1]), t['steps']['used'][0], tx.BUDGET_CAP,
+                  mb(t['steps']['used'][1])),
+              'Files written: %d (%d of them smaller copies of Native textures). Module texture files %s MB '
+              'smaller.' % (t['written'], t['native_copies'], mb(t['file_saved'])),
+              'Texture files no loaded BRF names (the engine never reads them): %d, %s MB, %s.' % (
+                  len(t['unreferenced_files']), mb(t['unreferenced_mb'] * MB),
+                  'kept (--keep-all-tex)' if t['unreferenced_kept'] else 'left out')]
+        if t['fullres']:
+            L += ['', 'Backdrops (mipless, listed in vita_fullres.txt):', '',
+                  '| Texture | Source | Now | GPU KB |', '|---|---|---|---:|']
+            L += ['| %s | %dx%d, %d levels | %dx%d | %d |' % (n, w, h, lv, nw, nh, g >> 10)
+                  for n, w, h, lv, nw, nh, g in t['fullres']]
+        L += ['', 'Biggest textures after the plan:', '', '| Texture | GPU KB | Note |', '|---|---:|---|']
+        L += ['| %s | %d | %s |' % (n, g >> 10, why) for g, n, why in t['top_after']]
+        if t['missing']:
+            L += ['', 'Named by a loaded BRF but not found (the engine logs it and goes on): %d: %s' % (
+                len(t['missing']), ', '.join(t['missing'][:40]))]
+    if 'audio' in rep:
+        a = rep['audio']
+        L += ['', '## Audio', '']
+        if 'error' in a:
+            L.append(a['error'])
+        else:
+            L.append('%d files converted to IMA ADPCM WAV: %s MB -> %s MB.' % (a['files'], mb(a['before']),
+                                                                            mb(a['after'])))
+            L += ['- failed, left as is: ' + x for x in a['failed']]
+    with open(os.path.join(out, 'REPORT.md'), 'w', encoding='utf-8', newline='\n') as f:
+        f.write('\n'.join(L) + '\n')
+
+
+# ---------------------------------------------------------------- main
+
+def main(argv):
+    src, out, o, flags = parse_args(argv)
+    src, out = os.path.abspath(src), os.path.abspath(out)
+    nat, game = os.path.abspath(o['native']), os.path.abspath(o['game'])
+    if not meshtrim.find_ci(src, 'module.ini'):
+        die('%s has no module.ini' % src)
+    if not os.path.isfile(os.path.join(nat, 'module.ini')):
+        die('%s has no module.ini (give the Android patch/Modules/Native)' % nat)
+    common = os.path.join(game, 'main', 'CommonRes')
+    if not os.path.isdir(common) or not os.path.isdir(os.path.join(game, 'main', 'Textures')):
+        die('%s has no main/CommonRes or main/Textures' % game)
+    if os.path.exists(out) and os.listdir(out):
+        die('%s is not empty' % out)
+    if out.startswith(src + os.sep) or src.startswith(out + os.sep):
+        die('out dir and module dir overlap')
+    name = os.path.basename(out)
+    if not re.fullmatch(r'[A-Za-z0-9 _.-]+', name) or name.startswith('.') or name == 'Native':
+        die('out folder name %r cannot be a module name on the Vita (letters, digits, space, _ - .)' % name)
+    data_fallback = [d for d in (os.path.join(game, 'patch', 'Data'), os.path.join(game, 'main', 'Data'))
+                     if os.path.isdir(d)]
+    rep = {'src': src, 'warnings': [], 'native_dir': nat, 'src_size': du(src)}
+    t0 = time.time()
+
+    copy_module(src, nat, out, rep)
+    add_gamepad_lines(out, nat, rep)
+    print('[1/7] copied %d files' % rep['copy']['files'])
+
+    rep['ops'] = opscan.check(out, nat)
+    if rep['ops'][1]:
+        rep['warnings'].append('%d operations missing on Android: %s' % (
+            len(rep['ops'][1]), ', '.join('%s x%d' % (nm, k) for _, nm, k, _ in rep['ops'][1][:8])))
+    with open(os.path.join(out, 'module.ini'), encoding='latin1') as f:
+        ini = f.read().lower()
+    if re.search(r'^\s*(?!#).*\bwse\b', ini, re.M) or any(x.lower().startswith('wse') for x in os.listdir(src)):
+        rep['warnings'].append('the mod mentions WSE (Warband Script Enhancer); WSE operations do not exist '
+                               'on the Vita')
+    if os.path.exists(os.path.join(out, 'presentations.txt')):
+        rep['warnings'].append('presentations.txt comes from the PC mod: Android gamepad screens (e.g. Custom '
+                               'Battle) may lose focus handling')
+    print('[2/7] %d operations, %d missing' % (rep['ops'][0], len(rep['ops'][1])))
+
+    rep['trees'] = trees.decide(out, common, o['trees'], float(o['tree-ratio']))
+    print('[3/7] trees: %s' % rep['trees'].get('why'))
+
+    if '--no-trim' in flags:
+        rep['trim_why'] = 'off (--no-trim)'
+    else:
+        rep['trim'] = meshtrim.run(out, common, data_fallback)
+        if rep['trim']['fatal']:
+            rep['warnings'].append('mesh trim skipped: ' + '; '.join(rep['trim']['fatal']))
+        if rep['trim']['missing']:
+            rep['warnings'].append('module.ini loads %d BRF files that do not exist: %s' % (
+                len(rep['trim']['missing']), ', '.join(rep['trim']['missing'][:6])))
+        if rep['trim']['unreadable']:
+            rep['warnings'].append('BRF files not read (left whole): ' + '; '.join(rep['trim']['unreadable']))
+        print('[4/7] meshes: %s MB trimmed' % mb(rep['trim']['bytes_saved']))
+    if '--slim-props' in flags:
+        rep['props'] = props.run(out)
+        print('[4/7] props: %s' % rep['props']['why'])
+
+    for x in ('main_menu_nord.dds', 'escape_menu.dds'):
+        if meshtrim.find_ci(os.path.join(out, 'Textures'), x):
+            rep['warnings'].append('the mod has its own %s: menutex.c swaps in Native\'s picture while it is on '
+                                   'screen; create ux0:data/warband/nomenuhd if it looks wrong' % x)
+    if '--no-tex' not in flags:
+        texture_step(out, game, data_fallback, float(o['tex-budget']) if o['tex-budget'] else None,
+                     '--keep-all-tex' in flags, rep)
+        t = rep['tex']
+        if t['unreadable_brf']:
+            rep['warnings'].append('textures: BRF files not fully read: ' + '; '.join(t['unreadable_brf']))
+        if t['after'] > t['budget']:
+            rep['warnings'].append('textures still %s MB over the budget after every allowed step' %
+                                   mb(t['after'] - t['budget']))
+        print('[5/7] textures: GPU %s -> %s MB (budget %s MB)' % (mb(t['before']), mb(t['after']),
+                                                                  mb(t['budget'])))
+    if '--no-audio' not in flags:
+        audio_step(out, int(o['j']), rep)
+        if rep['audio'].get('failed') or rep['audio'].get('error'):
+            rep['warnings'].append('audio: %s' % (rep['audio'].get('error') or
+                                                  '%d files not converted' % len(rep['audio']['failed'])))
+        print('[6/7] audio: %s' % ('%d files' % rep['audio']['files'] if 'files' in rep['audio']
+                                   else rep['audio']['error']))
+    rep['size'] = du(out)
+    write_report(out, name, rep)
+    print('[7/7] %s: %s MB, REPORT.md written (%d s)' % (out, mb(rep['size'][0]), time.time() - t0))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
