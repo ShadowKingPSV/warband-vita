@@ -55,8 +55,8 @@ def run(out, common, main_tex, data_fallback, brfs):
         for m in b.meshes:
             if m.material not in have:
                 use.setdefault(m.material, []).append(m.name)
-    p = meshtrim.find_ci(os.path.join(out, 'Data'), 'flora_kinds.txt') or \
-        meshtrim.find_ci(data_fallback, 'flora_kinds.txt')
+    p = next(filter(None, (meshtrim.find_ci(d, 'flora_kinds.txt')
+                           for d in [os.path.join(out, 'Data')] + data_fallback)), None)
     plants = set()
     if p:
         with open(p, encoding='latin1') as f:
