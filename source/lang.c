@@ -250,9 +250,14 @@ void port_lang_poll(void) {
     int r = __sync_lock_test_and_set(&port_lang_request, 0);
     if (r) {
         const char *now = port_lang();
-        const char *to = r == PORT_LANG_REQ_EN ? "en"
+        /* The Options row means "Turkish or not". After a Chinese start, "not Turkish" is the
+         * Chinese start language, so ticking and unticking the row leaves language.txt as it
+         * was instead of turning it into "en". */
+        int b = boot_idx;
+        const char *off = b >= 0 && lang_font[b] ? lang_code[b] : "en";
+        const char *to = r == PORT_LANG_REQ_EN ? off
                        : r == PORT_LANG_REQ_TR ? "tr"
-                       : (!strcmp(now, "tr") ? "en" : "tr");
+                       : (!strcmp(now, "tr") ? off : "tr");
         port_lang_set(to);
         pending = 1;
         wait_logged = 0;

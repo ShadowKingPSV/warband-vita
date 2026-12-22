@@ -16,7 +16,8 @@
  * Off: ux0:data/warband/nocjk (cns/cnt read as "en").
  *
  * Switching while the game runs:
- *   any thread:    port_lang_request = PORT_LANG_REQ_TOGGLE;   (or _EN / _TR)
+ *   any thread:    port_lang_request = PORT_LANG_REQ_TOGGLE;   (or _EN / _TR; after a Chinese
+ *                  start _EN, and TOGGLE away from tr, mean that Chinese code, not "en")
  *   engine thread: port_lang_poll() runs once per frame (CMyD3DApplication::FrameMove
  *                  hook, installed by lang_patch) and does the rest.
  * The file is written at once. The engine reloads its text only when that is safe
