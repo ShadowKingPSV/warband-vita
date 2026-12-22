@@ -710,6 +710,12 @@ void readahead_start(int early) {
     static int tried;
     if (!ra_hooked || port_boot_done || tried)
         return;
+    int port_module_is_native(void); /* modsel.c: the file list is Native's module.ini */
+    if (!port_module_is_native()) {
+        tried = 1;
+        sceClibPrintf("[ra] read-ahead: module is not Native, off\n");
+        return;
+    }
     if (early && port_flag("noboot_raearly"))
         return; /* main() calls again after the listings join */
     tried = 1;

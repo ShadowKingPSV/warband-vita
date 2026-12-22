@@ -28,6 +28,7 @@
  * mode). Test builds only.
  */
 #include <stdint.h>
+#include <malloc.h>
 #include <string.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/kernel/processmgr.h>
@@ -565,7 +566,13 @@ static int wd_thread(SceSize args, void *argp) {
             if (wr_sema >= 0)
                 sceKernelSignalSema(wr_sema, 1);
         }
-        if (reported && core_on && !crashed && (rep_written || t - rep_at >= T_QUIT)) {
+        if (reported && (t - rep_at) % (10 * TICKS_PER_S) == 0) { /* progress during a long stall */
+            struct mallinfo mi = mallinfo();
+            sceClibPrintf("[stall] +%u s: heap used %u KB, game frames %u, files opened %u\n",
+                          (unsigned)((t - rep_at) / TICKS_PER_S), (unsigned)(mi.uordblks >> 10), (unsigned)g,
+                          (unsigned)o);
+        }
+        if (reported && core_on && !crashed && t - rep_at >= 90 * TICKS_PER_S) { /* TEMP: late core for long stalls */
             crashed = 1;
             log_flush_ex(300, 0);
             *(volatile int *)0 = 0x5747A11; /* stallcore: core dump with every thread's registers */

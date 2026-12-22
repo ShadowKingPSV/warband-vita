@@ -266,10 +266,13 @@ FILE *fopen_warband(const char *fname, const char *mode) {
         warband_mem_scene("save opened", NULL);
     /* Boot timing: restore_module_data reads ~20 module files in one long frame. */
     if (!port_boot_done && fname) {
-        const char *m = strstr(fname, "Modules/Native/");
+        const char *m = strstr(fname, "Modules/");
+        const char *d = m ? strchr(m + 8, '/') : NULL;
         size_t l = m ? strlen(m) : 0;
-        if (m && l > 4 && !strcasecmp(m + l - 4, ".txt") && !strchr(m + 15, '/'))
-            sceClibPrintf("[boot] open %s\n", m);
+        if (m && d && l > 4 && !strcasecmp(m + l - 4, ".txt") && !strchr(d + 1, '/')) {
+            struct mallinfo mi = mallinfo();
+            sceClibPrintf("[boot] open %s (heap used %u KB)\n", m, (unsigned)(mi.uordblks >> 10));
+        }
     }
     if (fname && (strstr(fname, ".brf") || strstr(fname, ".dds") || strstr(fname, ".sco"))) {
         static int totals_logged = 0;
@@ -281,7 +284,8 @@ FILE *fopen_warband(const char *fname, const char *mode) {
         }
 #ifdef PERF_BUILD
         static unsigned mem_probe_n;
-        if (mem_probe_n++ % 64 == 0)
+        int port_module_is_native(void);
+        if (mem_probe_n++ % 64 == 0 || !port_module_is_native()) /* mods: every file (heap per BRF) */
 #endif
         {
         struct mallinfo mi = mallinfo();

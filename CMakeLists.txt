@@ -185,6 +185,8 @@ set(SOURCES
     source/loadsave.c
     source/charfocus.c
     source/enginefix.c
+    source/modsel.c
+    source/propbody.c
     source/glslpack.c
     source/bootload.c
     source/readahead.c

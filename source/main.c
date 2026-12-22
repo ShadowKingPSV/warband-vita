@@ -414,6 +414,8 @@ int main() {
     /* Save folders: the engine's own mkdir may run before they exist (failure is harmless if they do). */
     sceIoMkdir(DATA_PATH "Savegames", 0777);
     sceIoMkdir(DATA_PATH "Savegames/Native", 0777);
+    void modsel_init(void); /* modsel.c: ux0:data/warband/module.txt */
+    modsel_init();
     /* first-run installer (source/install/installer.c): builds the .so, vsnd/vmus/vtex and the
      * packs from the user's APK and OBBs before anything big is loaded; returns at once when
      * install.ok is valid (two getstats) or with the noinstall switch file. */

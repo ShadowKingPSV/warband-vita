@@ -492,6 +492,11 @@ static const char *tex_redirect(const char *path, char *buf, size_t n) {
 /* The engine builds some paths with Windows separators ("%s%s\\sg%d%d.sav",
  * "Sounds\\Voiceovers\\..."): turn them into '/'. */
 const char *fix_path(const char *path, char *buf, size_t n) {
+    /* A module other than Native (modsel.c) has an absolute folder; the engine puts its texture
+     * paths after the data root ("ux0:data/warband/main/ux0:data/warband/patch/Modules/X/..."). */
+    const char *dbl = path ? strstr(path, "/ux0:") : NULL;
+    if (dbl)
+        path = dbl + 1;
     if (!path || !strchr(path, '\\'))
         return path;
     size_t i = 0;

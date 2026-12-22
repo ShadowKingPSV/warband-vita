@@ -439,12 +439,18 @@ void so_patch(void) {
 	// Engine bug fixes from MNBTool's published sources (enginefix.c).
 	void enginefix_patch(void);
 	enginefix_patch();
+	// Module other than Native (modsel.c, ux0:data/warband/module.txt).
+	void modsel_patch(void);
+	modsel_patch();
 	void savefast_patch(void);
 	savefast_patch();
 	void hitch_patch(void);
 	hitch_patch();
 	void ctlcheat_patch(void);
 	ctlcheat_patch();
+	// Scene prop kinds: free the boot collision copy (propbody.c).
+	void propbody_patch(void);
+	propbody_patch();
 	// Character shadows on/off per mission, rgl_config.txt keeps the user's values (shadowauto.c).
 	void shadowauto_patch(void);
 	shadowauto_patch();

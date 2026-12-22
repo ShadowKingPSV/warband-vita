@@ -1,0 +1,92 @@
+/*
+ * modsel.c - play a module (mod) other than Native.
+ *
+ * ux0:data/warband/module.txt holds the folder name of a module in
+ * ux0:data/warband/patch/Modules/<name>/ (first line; letters, digits, space, '_', '-', '.').
+ * Without the file, with a bad name or with no <name>/module.ini there, Native runs as before.
+ *
+ * The engine (Android 1.071) has no module choice: android_main sets selected_module_name
+ * (rglString at 0x2785884) to the literal "Native":
+ *   0x257100 e59f10b0  ldr r1, [pc, #176]   literal 0x2571b8 = "Native" - GOT (0xfffced54)
+ *   0x257108 e0811007  add r1, r1, r7       r7 = GOT
+ *   0x25710c ebfedc23  bl  rglString::operator=(const char*)
+ * The literal is loaded only there. modsel_patch() puts the absolute address of our name in
+ * the literal and turns the add into a nop, so the engine's own assignment takes our name.
+ * Everything else that uses the module name (Modules/<name>/..., Savegames/<name>/) is the
+ * engine's own code. Left on Native on purpose: Modules/Native/game_variables.txt (hard coded
+ * in the engine; holds the Android UI geometry, a PC mod's copy would break the mobile UI).
+ */
+#include <stdint.h>
+#include <string.h>
+#include <stdio.h>
+#include <psp2/io/stat.h>
+#include <psp2/kernel/clib.h>
+#include <so_util/so_util.h>
+
+#define DATA_PATH "ux0:data/warband/"
+
+extern so_module so_mod;
+
+static char mod_name[64] = "Native";
+static int mod_other;
+
+const char *port_module(void) { return mod_name; }
+int port_module_is_native(void) { return !mod_other; }
+
+void modsel_init(void) {
+    SceUID fd = sceIoOpen(DATA_PATH "module.txt", SCE_O_RDONLY, 0);
+    if (fd < 0)
+        return;
+    char b[64];
+    int n = sceIoRead(fd, b, sizeof(b) - 1);
+    sceIoClose(fd);
+    if (n <= 0)
+        return;
+    b[n] = 0;
+    char *e = strpbrk(b, "\r\n");
+    if (e)
+        *e = 0;
+    n = (int)strlen(b);
+    while (n > 0 && b[n - 1] == ' ')
+        b[--n] = 0;
+    if (n == 0 || !strcmp(b, "Native"))
+        return;
+    for (int i = 0; i < n; i++) {
+        char c = b[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == '_' ||
+              c == '-' || c == '.') || (c == '.' && i == 0)) {
+            sceClibPrintf("[mod] module.txt: bad name, Native runs\n");
+            return;
+        }
+    }
+    char p[160];
+    SceIoStat st;
+    snprintf(p, sizeof(p), DATA_PATH "patch/Modules/%s/module.ini", b);
+    if (sceIoGetstat(p, &st) < 0) {
+        sceClibPrintf("[mod] %s not found, Native runs\n", p);
+        return;
+    }
+    strcpy(mod_name, b);
+    mod_other = 1;
+    sceIoMkdir(DATA_PATH "Savegames", 0777);
+    snprintf(p, sizeof(p), DATA_PATH "Savegames/%s", mod_name);
+    sceIoMkdir(p, 0777);
+    sceClibPrintf("[mod] module %s\n", mod_name);
+}
+
+void modsel_patch(void) {
+    if (!mod_other)
+        return;
+    uint32_t *ldr = (uint32_t *)(so_mod.text_base + 0x257100);
+    uint32_t *add = (uint32_t *)(so_mod.text_base + 0x257108);
+    uint32_t *lit = (uint32_t *)(so_mod.text_base + 0x2571b8);
+    if (ldr[0] != 0xe59f10b0 || add[0] != 0xe0811007 || lit[0] != 0xfffced54) {
+        sceClibPrintf("[mod] patch site mismatch, Native runs\n");
+        strcpy(mod_name, "Native");
+        mod_other = 0;
+        return;
+    }
+    uint32_t a = (uint32_t)(uintptr_t)mod_name, nop = 0xe1a00000; /* mov r0, r0 */
+    sceClibMemcpy(lit, &a, 4);
+    sceClibMemcpy(add, &nop, 4);
+}
