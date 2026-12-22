@@ -31,7 +31,8 @@ Steps (each one listed in <out dir>/REPORT.md):
  5. Mesh trim (meshtrim.py), optional prop collision trim (props.py).
  6. Textures (textures.py): backdrops at full size, the port's shrink rules, budget.
     Texture files no loaded BRF names are left out (the engine never reads them).
- 7. Audio: Music -> 22050 Hz stereo IMA ADPCM WAV, Sounds .ogg/.mp3 -> 22050 Hz mono
+ 7. Audio: Music -> 22050 Hz IMA ADPCM WAV, stereo up to 3 MB, longer tracks mono and at
+    most 4 MB (~6 minutes, faded out), Sounds .ogg/.mp3 -> 22050 Hz mono
     IMA ADPCM WAV, same file names (FMOD on the Vita decodes an Ogg track whole to
     PCM; that ran the memory out). Needs ffmpeg.
 Copy <out dir> to ux0:data/warband/patch/Modules/<name>/ and write <name> into
@@ -405,13 +406,36 @@ def is_wav_adpcm(p):
     return h[:4] == b'RIFF' and h[8:12] == b'WAVE' and h[20:22] == b'\x11\x00'
 
 
+# The engine loads a track whole. In Gekokujo's battle with 58 men 14 MB were free and tracks of
+# 7.0 and 5.2 MB did not fit: ~0.9 s of memory relief each, then no music.
+STEREO_MAX, MONO_MAX, FADE = 3 * MB, 4 * MB, 6
+ADPCM_MONO = 11190      # bytes per second, 22050 Hz mono
+
+
+def seconds(p):
+    r = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', p],
+                       capture_output=True, text=True)
+    try:
+        return float(r.stdout)
+    except ValueError:
+        return 0.0
+
+
 def conv(p, ch):
-    if is_wav_adpcm(p):
-        return os.path.getsize(p), os.path.getsize(p), None
-    tmp = p + '.tmp.wav'
-    r = subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-i', p, '-ac', str(ch), '-ar', '22050',
-                        '-c:a', 'adpcm_ima_wav', '-f', 'wav', tmp], capture_output=True)
     before = os.path.getsize(p)
+    if is_wav_adpcm(p) and (ch == 1 or before <= STEREO_MAX):
+        return before, before, None
+    tmp, cut = p + '.tmp.wav', []
+    if ch == 2:
+        s = seconds(p)
+        if s * ADPCM_MONO * 2 > STEREO_MAX:
+            ch = 1
+        if ch == 1 and s * ADPCM_MONO > MONO_MAX:
+            end = MONO_MAX // ADPCM_MONO
+            cut = ['-t', str(end), '-af', 'afade=t=out:st=%d:d=%d' % (end - FADE, FADE)]
+    r = subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-i', p, '-vn'] + cut +
+                       ['-ac', str(ch), '-ar', '22050', '-c:a', 'adpcm_ima_wav', '-f', 'wav', tmp],
+                       capture_output=True)
     if r.returncode or not os.path.exists(tmp):
         if os.path.exists(tmp):
             os.remove(tmp)
