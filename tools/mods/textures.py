@@ -38,6 +38,7 @@ import make_vtex as mv  # noqa: E402  (repo copy of the port's rules)
 
 TEX_MAX = mv.TEX_MAX
 FULLRES_MAX = 1024
+PIC_MAX = 512
 BUDGET_CAP = 128
 DDSD_MIPMAPCOUNT = 0x20000
 KEEP_PREFIXES = mv.UI_PREFIXES + ('pic_', 'main_menu', 'loadscreen', 'load_screen', 'banner', 'flag', 'heraldr',

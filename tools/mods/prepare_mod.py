@@ -289,9 +289,11 @@ def texture_step(out, game, data_fallback, budget_mb, keep_all, rep):
 
     # 1. backdrops: mipless, full size up to FULLRES_MAX, listed for the port
     back = backdrop_textures(out, brfs) | {t.name.lower() for t in texs if tx.is_backdrop_name(t.name)}
+    # and the menu pictures (pic_*), shown ~400 px wide: 512 px instead of the port's 256
+    pics = {t.name.lower() for t in texs if t.name.lower().startswith('pic_') or '_pic_' in t.name.lower()} - back
     r['fullres'] = []
     for t in texs:
-        if t.name.lower() in back and not t.native and t.ok:
+        if t.name.lower() in back | pics and not t.native and t.ok:
             if tx.engine_skip(t):
                 # BRF flags without bit 0/1: the engine drops 2 levels of a mipmapped file and
                 # it is not known what it does with a mipless one (Native's mipless textures all
@@ -300,7 +302,7 @@ def texture_step(out, game, data_fallback, budget_mb, keep_all, rep):
                 lv = tx.runtime_levels(t, True)
                 r['fullres'].append((t.name, t.w, t.h, t.levels, lv[0][0], lv[0][1], tx.gpu_bytes(t, True)))
                 continue
-            data = tx.make_mipless(t, tx.FULLRES_MAX)
+            data = tx.make_mipless(t, tx.PIC_MAX if t.name.lower() in pics else tx.FULLRES_MAX)
             if data:
                 t.fullres = True
                 nt = tx.as_tex(t.path, data, t)
@@ -396,6 +398,39 @@ def texture_step(out, game, data_fallback, budget_mb, keep_all, rep):
             f.write(''.join(n + '\n' for n, *_ in r['fullres']))
     r['top_after'] = sorted(((t.new_gpu, t.name, t.why or ('native' if t.native else '')) for t in texs),
                             reverse=True)[:12]
+
+
+def menu_panel(out, rep):
+    """The engine writes the main menu in black at the left (30..246 x 52..506 of 960x544). Over a
+    dark picture (Nordlar) it cannot be read: a light panel is painted there."""
+    p = meshtrim.find_ci(os.path.join(out, 'Textures'), 'main_menu_nord.dds')
+    if not p:
+        return
+    try:
+        import io
+        from PIL import Image, ImageDraw, ImageFilter, ImageStat
+        im = Image.open(p).convert('RGB')
+        w, h = im.size
+        box = [round(x) for x in (w * .031, h * .096, w * .256, h * .93)]
+        if ImageStat.Stat(im.crop(box).convert('L')).mean[0] >= 90:
+            return
+        with open(p, 'rb') as f:
+            head = f.read(128)
+        if head[84:88] != b'DXT1' or struct.unpack_from('<I', head, 28)[0] > 1:
+            return
+        mask = Image.new('L', im.size)
+        ImageDraw.Draw(mask).rectangle(box, fill=205)
+        im.paste(Image.new('RGB', im.size, (222, 212, 190)), mask=mask.filter(ImageFilter.GaussianBlur(w / 170)))
+        b = io.BytesIO()
+        im.save(b, 'DDS', pixel_format='DXT1')
+        data = b.getvalue()[128:]
+        if len(data) != w * h // 2:
+            raise ValueError('%d bytes for %dx%d' % (len(data), w, h))
+        with open(p, 'wb') as f:
+            f.write(head + data)
+        rep['warnings'].append('main_menu_nord.dds is dark at the left: a light panel was painted under the menu text')
+    except Exception as e:      # no Pillow, or one that cannot write DXT1
+        rep['warnings'].append('main_menu_nord.dds may be too dark for the black menu text (%s)' % e)
 
 
 # ---------------------------------------------------------------- 7. audio
@@ -674,6 +709,7 @@ def main(argv):
         print('[6/7] audio: %s' % ('%d files' % rep['audio']['files'] if 'files' in rep['audio']
                                    else rep['audio']['error']))
     rep['languages'] = languages.run(out, nat, game)
+    menu_panel(out, rep)
     rep['texpack'] = texpack.build(out)     # last: it holds the final textures
     rep['size'] = du(out)
     write_report(out, name, rep)
