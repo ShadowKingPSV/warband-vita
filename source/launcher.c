@@ -62,6 +62,7 @@
 
 int modsel_name_ok(const char *name);                                       /* modsel.c */
 int dxt_decode(int fmt, const uint8_t *src, int w, int h, uint8_t *rgba); /* dxtscale.c */
+void log_flush(unsigned max_ms);                                            /* warband.c */
 
 /* ---- files -------------------------------------------------------------------------------- */
 
@@ -186,7 +187,7 @@ static uint32_t *load_dds(const char *name, int w, int h) {
 
 /* ---- test builds: shot.req, press.req, quit.req --------------------------------------------- */
 #ifndef WARBAND_RELEASE
-int bmp_write(const char *path, int w, int h, void (*row)(int y, uint8_t *bgr, void *ctx), void *ctx); /* main.c */
+int bmp_write(const char *path, int w, int h, void (*row)(int y, uint8_t *bgr, void *ctx), void *ctx); /* convshot.c */
 
 static void shot_row(int y, uint8_t *o, void *ctx) {
     const uint32_t *line = (const uint32_t *)ctx + (size_t)y * LG_W;
@@ -205,6 +206,7 @@ static void remote_poll(const uint32_t *shown) {
     if (sceIoGetstat(DD "quit.req", &st) >= 0) {
         sceIoRemove(DD "quit.req");
         sceClibPrintf("[launcher] quit requested\n");
+        log_flush(300); /* the log ring is written by a thread: get it to log.txt before the exit */
         sceKernelExitProcess(0);
     }
     if (shown && sceIoGetstat(DD "shot.req", &st) >= 0) {
@@ -348,6 +350,7 @@ static void run(uint32_t *base) {
         if (sel == R_QUIT && (down & SCE_CTRL_CROSS)) {
             save_changes();
             sceClibPrintf("[launcher] quit\n");
+            log_flush(300); /* the log ring is written by a thread: get it to log.txt before the exit */
             sceKernelExitProcess(0);
         }
         if (sel != R_START && sel != R_QUIT) {
