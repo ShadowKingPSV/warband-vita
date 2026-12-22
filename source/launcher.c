@@ -309,6 +309,24 @@ static void save_changes(void) {
     }
 }
 
+#ifndef WARBAND_RELEASE
+/* test builds: where the screen's loop is, logged every 5 s (a freeze shows as a frame that stays) */
+static volatile int lw_stage, lw_frame, lw_run;
+static int lw_thread(SceSize a, void *b) {
+    (void)a;
+    (void)b;
+    for (int i = 1; lw_run; i++) {
+        sceKernelDelayThread(100 * 1000);
+        if (i % 50 == 0)
+            sceClibPrintf("[launcher] alive: frame %d stage %d\n", lw_frame, lw_stage);
+    }
+    return sceKernelExitDeleteThread(0);
+}
+#define STAGE(n) (lw_stage = (n))
+#else
+#define STAGE(n) ((void)0)
+#endif
+
 static void run(uint32_t *base) {
     uint32_t ignore = pad(), prev = ignore; /* held as the screen comes up: nothing until let go */
     int sel = R_START, dirty = 1, frame = 0, rep_at = 0;
@@ -316,13 +334,21 @@ static void run(uint32_t *base) {
     (void)shown;
     lg_row rows[R_N];
     for (;;) {
+        STAGE(1);
+#ifndef WARBAND_RELEASE /* players: the system's own sleep setting applies here */
+        if (frame % 60 == 0)
+            sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND); /* no sleep, the OLED may turn off */
+#endif
         uint32_t held = pad();
         ignore &= held;
         uint32_t down = held & ~prev & ~ignore;
         prev = held;
 #ifndef WARBAND_RELEASE
+        lw_frame = frame;
+        STAGE(2);
         if (frame % 30 == 0)
             remote_poll(shown);
+        STAGE(3);
         down |= remote_next();
 #endif
         const uint32_t move = SCE_CTRL_UP | SCE_CTRL_DOWN;
@@ -375,11 +401,14 @@ static void run(uint32_t *base) {
             if (cv) {
                 lg_draw(cv, base, &v);
                 shown = cv;
+                STAGE(4);
                 ui_present(); /* waits for the vblank */
             }
             dirty = 0;
-        } else
+        } else {
+            STAGE(5);
             sceDisplayWaitVblankStart();
+        }
         frame++;
     }
 }
@@ -441,7 +470,16 @@ void launcher_run(void) {
     sceClibPrintf("[launcher] shown%s after %u ms: %d module(s) besides Native, module %s, language %s\n",
                   l || r ? " (L/R held)" : "", (unsigned)((sceKernelGetProcessTimeWide() - t0) / 1000), n_mods - 1,
                   mods[val[R_MODULE]], val[R_LANG] ? "tr" : "en");
+#ifndef WARBAND_RELEASE
+    lw_run = 1;
+    SceUID lw = sceKernelCreateThread("launcher_watch", lw_thread, 0x10000100, 0x4000, 0, 0, NULL);
+    if (lw >= 0)
+        sceKernelStartThread(lw, 0, NULL);
+#endif
     run(base);
+#ifndef WARBAND_RELEASE
+    lw_run = 0;
+#endif
     free(base);
     ui_fini();
 }
