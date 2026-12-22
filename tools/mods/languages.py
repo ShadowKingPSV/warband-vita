@@ -22,6 +22,9 @@ PC_INPUT = re.compile(r'\b(mouse|click|(shift|ctrl|control|alt|tab|space|esc\w*|
                       r'hold down|key)\b', re.I)
 
 
+LONG = ('(?:menu|mno)_', 'dlga_')
+
+
 def texts(path, prefix):
     """{id: English text, '_' for spaces} of a module text file. An id is followed by numbers and
     then its text; the first token with a letter that is not the bare id is taken."""
@@ -36,7 +39,10 @@ def texts(path, prefix):
             for i, x in enumerate(t):
                 if not is_id.match(x) or x in d:
                     continue
-                for y in t[i + 1:i + 14]:
+                # a menu option or dialog line has its conditions (any number) before the text
+                for y in t[i + 1:] if prefix in LONG else t[i + 1:i + 14]:
+                    if prefix in LONG and (is_id.match(y) or y == 'NO_VOICEOVER'):
+                        break
                     if re.search(r'[^\W\d_]', y) and y != 'none' and not is_id.match(y) and y != strip.sub('', x):
                         d[x] = y
                         break
