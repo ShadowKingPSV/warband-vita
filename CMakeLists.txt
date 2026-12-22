@@ -189,6 +189,7 @@ set(SOURCES
     source/enginefix.c
     source/modsel.c
     source/modui.c
+        source/modflora.c
     source/propbody.c
     source/glslpack.c
     source/bootload.c

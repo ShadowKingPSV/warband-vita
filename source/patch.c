@@ -244,6 +244,7 @@ static int mesh_read_hooked(uint8_t *mesh, void *stream, int ver) {
 
 uintptr_t make_trampoline(uintptr_t fn, uintptr_t hook, const uint32_t expect[2]);
 void visitors_patch(void);
+void modflora_patch(void); /* modflora.c */
 void lang_patch(void);
 void options_patch(void);
 /* source/vtext.c (Vita button names in key lists). Weak: the build works without it. */
@@ -462,6 +463,7 @@ void so_patch(void) {
 	}
 	// Site visitor records are built on first use, not for every scene (visitors.c).
 	visitors_patch();
+	modflora_patch();
 	// English/Turkish: set_language hook + per-frame switch on the engine thread (lang.c).
 	lang_patch();
 	// Options: "Front Touch Screen" and "Türkçe" rows, config saved on close (options_patch.c).

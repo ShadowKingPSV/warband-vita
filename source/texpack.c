@@ -323,6 +323,9 @@ void texstream_stop(const char *why) {
 }
 
 static int pack_read(int fd, void *dst, const texpack_ent_t *e) {
+    uint32_t end;
+    if (fd != texpack_fd(&end)) /* a mod's pack: the stream and tp_next belong to texpack.bin */
+        return sceIoPread(fd, dst, e->stored_len, e->pack_off);
     int r = ps_read(tp_ps, dst, e->pack_off, e->stored_len) ? (int)e->stored_len
                                                              : sceIoPread(fd, dst, e->stored_len, e->pack_off);
     if (r == (int)e->stored_len)

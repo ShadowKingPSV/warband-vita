@@ -222,6 +222,9 @@ static const char *glyph_redirect(const char *name, const char *orig, char *buf,
     return buf;
 }
 
+int port_module_is_native(void); /* modsel.c */
+const char *port_module(void);
+
 /* Listings of data folders, read once at start (texset_init, single thread,
  * before the engine runs; read-only afterwards). A failed lookup in the
  * 700-entry Textures folder costs ~75 ms on the card and the engine asks for
@@ -229,7 +232,7 @@ static const char *glyph_redirect(const char *name, const char *orig, char *buf,
  * Sounds: every effect cost 3 stats + 1 open (redirect check, engine stat,
  * redirect check again), every texture 1 stat in patch/Modules/Native/Textures.
  * Names with a '/' (sub folders) are not covered and go to the card.        */
-static const char *const dir_rel[D_N] = {
+static const char *dir_rel[D_N] = {
     "main/Textures", "vtex", "vsnd", "vmus", "main/Sounds",
     "patch/Modules/Native/Textures", "patch/Modules/Native/Resource",
 };
@@ -238,7 +241,7 @@ static const char *const dir_rel[D_N] = {
  * sounds (names never overlap: .dds vs .ogg/.wav). pk: texpack.bin entry + 1, or
  * SPK_BIT | vsnd.pak entry + 1 (0 = not packed). */
 #define SPK_BIT 0x8000
-static struct texent { char *name; uint32_t size[2]; uint8_t in; int8_t vtex; uint16_t pk; } texset[TEXSET_N];
+static struct texent { char *name; uint32_t size[2], psize; uint8_t in; int8_t vtex; uint16_t pk, mpk; } texset[TEXSET_N];
 static volatile int texset_state; /* 0 not built, 1 building, 2 ready, 3 failed */
 
 static uint32_t texset_hash(const char *s) {
@@ -287,6 +290,8 @@ static void scan_add(struct scan_ctx *c, const char *name, uint32_t size, int is
         t->size[c->d] = size;
     else if ((c->d == D_VSND || c->d == D_SND) && !isdir && !(t->in & ((1u << D_TEX) | (1u << D_VTEX))))
         t->size[c->d == D_VSND ? 0 : 1] = size; /* vsnd.pak stale check */
+    if (c->d == D_PTEX && !isdir)
+        t->psize = size; /* stat_impl answers from it */
     c->n += !isdir;
 }
 static void scan_obb_cb(void *ctx, const char *name, uint32_t size, int isdir) { scan_add(ctx, name, size, isdir); }
@@ -307,7 +312,7 @@ static int scan_card(struct scan_ctx *c, const char *dir) {
  * folders under main/ and patch/ are the union of the card folder and the OBB folder; the
  * source that wins for reads (obbio.c precedence) is listed first and gives the sizes. */
 static int texset_scan(int d, int quiet) {
-    char dir[96];
+    char dir[160];
     snprintf(dir, sizeof(dir), "%s%s", DATA_PATH, dir_rel[d]);
     struct scan_ctx c = { d, 0, 0 };
     int first = obb_list_first(dir_rel[d]), no, nc, n1;
@@ -336,6 +341,7 @@ static int texset_scan(int d, int quiet) {
 }
 
 static void texpack_load(void);
+static void modpack_load(void);
 static void sndpak_load(void);
 static void hgpack_load(void);
 
@@ -348,6 +354,15 @@ void texset_init(void) {
     texset_state = t > 0 && v != 0 ? 2 : 3;
     SceInt64 t0 = sceKernelGetProcessTimeWide();
     int n[D_N];
+    /* A mod: its own Textures and Resource folders instead of Native's (the engine asks there first,
+     * 2 stats per texture, ~28 ms each on the card: 66 s of Gekokujo's start). Off: nomodlist. */
+    if (!port_module_is_native() && !port_flag("nomodlist")) {
+        static char mt[96], mr[96];
+        snprintf(mt, sizeof(mt), "patch/Modules/%s/Textures", port_module());
+        snprintf(mr, sizeof(mr), "patch/Modules/%s/Resource", port_module());
+        dir_rel[D_PTEX] = mt;
+        dir_rel[D_PRES] = mr;
+    }
     for (int d = D_VSND; d < D_N; d++)
         n[d] = texset_scan(d, 1);
     sceClibPrintf("[io] listings in %u ms: vsnd %d, vmus %d, main/Sounds %d, patch Textures %d, patch Resource %d "
@@ -356,6 +371,7 @@ void texset_init(void) {
                   n[D_SND] > 0 ? n[D_SND] - 1 : n[D_SND], n[D_PTEX] > 0 ? n[D_PTEX] - 1 : n[D_PTEX],
                   n[D_PRES] > 0 ? n[D_PRES] - 1 : n[D_PRES]);
     texpack_load();
+    modpack_load();
     sndpak_load();
     hgpack_load();
     boot_mark(BM_LISTS);
@@ -424,6 +440,17 @@ static int listed_absent(const char *path) {
         return 1;
     }
     return 0;
+}
+
+/* Size of a file in the module's Textures folder from the listing, 0 = ask the card. */
+static uint32_t ptex_size(const char *path) {
+    static const size_t dl = sizeof(DATA_PATH) - 1;
+    size_t l = strlen(dir_rel[D_PTEX]);
+    if (texset_busy || !dir_ok[D_PTEX] || strncmp(path, DATA_PATH, dl) || strncmp(path + dl, dir_rel[D_PTEX], l) ||
+        path[dl + l] != '/' || strchr(path + dl + l + 1, '/'))
+        return 0;
+    struct texent *t = texset_find(path + dl + l + 1, 0);
+    return t && (t->in & (1u << D_PTEX)) ? t->psize : 0;
 }
 
 static struct texent *texset_get(const char *path, const char **namep) {
@@ -626,6 +653,56 @@ static void texpack_load(void) {
                   ix ? "ok" : "unusable", n, used, stale, unlisted, bad, io_us_since(t0) / 1000);
 }
 
+/* A mod's own textures in one file, patch/Modules/<module>/texpack.bin (tools/mods/texpack.py, same
+ * layout, every file stored whole). An open in the mod's 767-entry Textures folder costs ~47 ms.
+ * Off: nomodpack (or nomodlist: no listing, nothing to check the sizes against). */
+static SceUID mpk_fd = -1;
+static texpack_ent_t *mpk_ent;
+static void modpack_load(void) {
+    if (port_module_is_native() || !dir_ok[D_PTEX] || port_flag("nomodlist") || port_flag("nomodpack"))
+        return;
+    SceInt64 t0 = sceKernelGetProcessTimeWide();
+    char path[192];
+    snprintf(path, sizeof(path), DATA_PATH "patch/Modules/%s/texpack.bin", port_module());
+    SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
+    if (fd < 0) {
+        sceClibPrintf("[pack] %s: none, the mod's textures one by one\n", path);
+        return;
+    }
+    uint32_t n = 0, used = 0, skipped = 0;
+    SceOff end = 0;
+    uint8_t *ix = pack_index(fd, "WBTP", 80, &n, &end);
+    if (ix)
+        mpk_ent = malloc(n * sizeof(*mpk_ent));
+    for (uint32_t i = 0; mpk_ent && i < n; i++) {
+        const uint8_t *e = ix + i * 80;
+        char name[57];
+        uint32_t v[6];
+        memcpy(name, e, 56);
+        name[56] = 0;
+        memcpy(v, e + 56, sizeof(v));
+        struct texent *x = name[0] ? texset_find(name, 0) : NULL;
+        if (!x || !(x->in & (1u << D_PTEX)) || x->psize != v[0] || x->mpk || v[1] != v[0] || v[1] < 128 ||
+            v[2] != 128 || v[4] != v[1] || (SceOff)v[3] + v[4] > end) {
+            skipped++;
+            continue;
+        }
+        mpk_ent[used] = (texpack_ent_t){ v[1], v[2], v[3], v[4] };
+        x->mpk = (uint16_t)++used;
+    }
+    free(ix);
+    if (used) {
+        mpk_fd = fd;
+    } else {
+        free(mpk_ent);
+        mpk_ent = NULL;
+        sceIoClose(fd);
+    }
+    sceClibPrintf("[pack] %s: %s, %u entries, %u used, %u skipped (size differs, not listed, bad), %u ms\n", path,
+                  ix ? "ok" : "unusable", (unsigned)n, (unsigned)used, (unsigned)skipped,
+                  (unsigned)(io_us_since(t0) / 1000));
+}
+
 static void sndpak_load(void) {
 #ifdef USE_SCELIBC_IO
     return; /* sndpak_open makes newlib fmemopen FILEs; the bridge's stdio cannot read them */
@@ -685,9 +762,19 @@ static void sndpak_load(void) {
 
 int texpack_lookup(const char *path, texpack_ent_t *e, int *fd) {
     char pbuf[256];
-    if (tpk_fd < 0 || !path || texset_state != 2 || texset_busy)
+    if ((tpk_fd < 0 && mpk_fd < 0) || !path || texset_state != 2 || texset_busy)
         return 0;
     path = fix_path(path, pbuf, sizeof(pbuf));
+    if (mpk_fd >= 0 && ptex_size(path)) {
+        struct texent *m = texset_find(strrchr(path, '/') + 1, 0);
+        if (!m || !m->mpk)
+            return 0;
+        *e = mpk_ent[m->mpk - 1];
+        *fd = mpk_fd;
+        return 1;
+    }
+    if (tpk_fd < 0)
+        return 0;
     const char *p = strstr(path, "/main/Textures/");
     if (!p)
         return 0;
@@ -1339,6 +1426,17 @@ static int stat_impl(const char * path, stat64_bionic * buf) {
     if (tex_missing(path) || listed_absent(path)) {
         errno = ENOENT;
         return -1;
+    }
+    uint32_t ps = ptex_size(path);
+    if (ps) {
+        struct stat st;
+        memset(&st, 0, sizeof(st));
+        st.st_mode = S_IFREG | 0444;
+        st.st_nlink = 1;
+        st.st_size = ps;
+        stat_newlib_to_bionic(&st, buf);
+        IO_ADD(list_hit, 1);
+        return 0;
     }
     const struct spk_ent *se = sndpak_find(path);
     if (se) {
