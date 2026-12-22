@@ -40,6 +40,7 @@ static const struct vtext_row vtext_rows[] = {
     /* Options rows repurposed by options_patch.c */
     /* order-menu keys the engine asks for but no language file has ("STR NOT FOUND"); list from MNBTool's
      * language_support_fixes.cpp */
+    { VT_UI, "tr", "ui_paused", "Duraklatıldı" },
     { VT_UI, "tr", "ui_you_dont_have_enough_money", "Yeterli paran yok." },
     { VT_UI, "en", "ui_change_accessories", "Change accessories" },
     { VT_UI, "tr", "ui_change_accessories", "Aksesuarları değiştir" },
