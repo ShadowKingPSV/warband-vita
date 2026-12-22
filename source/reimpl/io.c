@@ -489,14 +489,50 @@ static const char *tex_redirect(const char *path, char *buf, size_t n) {
     return vtex_ok(buf, path) ? buf : path;
 }
 
+/* Paths with a second device name inside ("<a>/ux0:<b>"): no such file can exist (':' is not
+ * allowed in a file name), the engine joined two absolute paths. Device logs show two shapes:
+ * - texture overrides of a module other than Native (modsel.c) after the main/ root:
+ *   "ux0:data/warband/main/ux0:data/warband/patch/Modules/X/Textures/a.dds" -> the second path;
+ * - the module's own copy of a Data file (rglFont::read_font_data 0x251c9c, rglSkel_body_manager
+ *   ::read_data 0x2598d0: module folder + the generic path, the generic path alone if that
+ *   fails): "ux0:data/warband/patch/Modules/X/ux0:data/warband/patch/Data/font_data.xml" ->
+ *   "ux0:data/warband/patch/Modules/X/Data/font_data.xml", as the PC game looks it up. Taking
+ *   the second path here would load the generic file for the module's: a mod that ships its
+ *   own Textures/font.dds (loaded through the first shape) would get Native's glyph table.
+ *   Native has no Modules/Native/Data/ files, the open fails and the engine reads the generic
+ *   file as before.
+ * Off: ux0:data/warband/nofix_modpath (both shapes left as they are, the open fails as before
+ * this fix); nofix_modjoin (second shape also takes the second path). */
+static int dbl_mode = -1; /* 0 off, 1 second path only, 2 module join */
+
+static const char *fix_dbl(const char *path, const char *dbl, char *buf, size_t n) {
+    static const char root[] = DATA_PATH "patch/";
+    if (dbl_mode < 0)
+        dbl_mode = port_flag("nofix_modpath") ? 0 : port_flag("nofix_modjoin") ? 1 : 2;
+    if (!dbl_mode)
+        return path;
+    const char *rest = dbl + 1, *mod = NULL;
+    if (dbl_mode == 2 && !strncmp(rest, root, sizeof(root) - 1) && strncmp(rest + sizeof(root) - 1, "Modules/", 8)) {
+        for (const char *m = strstr(path, "/Modules/"); m && m < dbl; m = strstr(m + 1, "/Modules/"))
+            mod = m + 9;
+        /* the part before "/ux0:" ends in Modules/<name> */
+        if (mod && (mod >= dbl || memchr(mod, '/', dbl - mod)))
+            mod = NULL;
+    }
+    if (mod) {
+        int len = snprintf(buf, n, "%.*s/%s", (int)(dbl - path), path, rest + sizeof(root) - 1);
+        if (len > 0 && (size_t)len < n)
+            return buf;
+    }
+    return rest;
+}
+
 /* The engine builds some paths with Windows separators ("%s%s\\sg%d%d.sav",
  * "Sounds\\Voiceovers\\..."): turn them into '/'. */
 const char *fix_path(const char *path, char *buf, size_t n) {
-    /* A module other than Native (modsel.c) has an absolute folder; the engine puts its texture
-     * paths after the data root ("ux0:data/warband/main/ux0:data/warband/patch/Modules/X/..."). */
     const char *dbl = path ? strstr(path, "/ux0:") : NULL;
     if (dbl)
-        path = dbl + 1;
+        path = fix_dbl(path, dbl, buf, n);
     if (!path || !strchr(path, '\\'))
         return path;
     size_t i = 0;
