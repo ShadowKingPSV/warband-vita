@@ -36,6 +36,10 @@ def texts(path, prefix):
     with open(path, encoding='utf-8', errors='replace') as f:
         for line in f:
             t = line.split()
+            if prefix == 'qstr_':       # id text; the id is made from the text, often the same
+                if len(t) > 1 and is_id.match(t[0]):
+                    d.setdefault(t[0], t[1])
+                continue
             for i, x in enumerate(t):
                 if not is_id.match(x) or x in d:
                     continue
