@@ -2317,7 +2317,14 @@ static void sh_forget(uint8_t *mesh) {
         sh_del(r);
 }
 
+#ifndef WARBAND_RELEASE
+static void mg_print(void);
+#endif
 void lazymesh_shade_stats(const char *why) {
+#ifndef WARBAND_RELEASE
+    if (!strcmp(why, "setup done"))
+        mg_print();
+#endif
     if (!sh_on || (!sh_made_n && !sh_ref_n && !sh_skip_n[SK_BASE] && !sh_skip_n[SK_DIFF] && !sh_skip_n[SK_SKIN]))
         return;
     sceClibPrintf("[shadeout] %s: same as the base again %u (%u KB); live %u copies, %u KB out of RAM, colours %u KB; so far compacted %u (%u KB), buffers "
@@ -3435,16 +3442,66 @@ static void *get_ref_meta_hook(void *mgr, void *name) {
     return mm;
 }
 
+#ifndef WARBAND_RELEASE
+/* what the scene's plant batches are made of (gov_sites) */
+static struct { uint8_t *s; char name[28]; uint32_t n, c, v; } mg_t[256];
+static void mg_add(uint8_t *s) {
+    static int on = -1;
+    if (on < 0)
+        on = port_flag("gov_sites");
+    if (!on || !s)
+        return;
+    unsigned i = ((uint32_t)(uintptr_t)s >> 5) * 2654435761u >> 24, k;
+    for (k = 0; k < 256 && mg_t[i].s && mg_t[i].s != s; k++)
+        i = (i + 1) & 255;
+    if (k == 256)
+        return;
+    if (!mg_t[i].s) {
+        const char *nm = *(const char *const *)(s + 8);
+        mg_t[i].s = s;
+        sceClibStrncpy(mg_t[i].name, nm ? nm : "?", sizeof(mg_t[i].name) - 1);
+        mg_t[i].c = (*(uint32_t *)(s + 0x158) - *(uint32_t *)(s + 0x154)) / 72;
+        mg_t[i].v = (*(uint32_t *)(s + 0x170) - *(uint32_t *)(s + 0x16c)) / 24;
+    }
+    mg_t[i].n++;
+}
+static void mg_print(void) {
+    uint32_t tc = 0, tv = 0;
+    for (int i = 0; i < 256; i++)
+        tc += mg_t[i].n * mg_t[i].c, tv += mg_t[i].n * mg_t[i].v;
+    if (!tc)
+        return;
+    sceClibPrintf("[merge] since the last scene: %u corners (%u KB), %u vertices (%u KB)\n", tc, tc * 72 >> 10, tv, tv * 24 >> 10);
+    for (int r = 0; r < 30; r++) {
+        int b = 0;
+        for (int i = 1; i < 256; i++)
+            if (mg_t[i].n * mg_t[i].c > mg_t[b].n * mg_t[b].c)
+                b = i;
+        if (mg_t[b].n * mg_t[b].c * 72 < 40000)
+            break;
+        sceClibPrintf("[merge] %s: %u x %u corners = %u KB\n", mg_t[b].name, mg_t[b].n, mg_t[b].c, mg_t[b].n * mg_t[b].c * 72 >> 10);
+        mg_t[b].n = 0;
+    }
+    memset(mg_t, 0, sizeof(mg_t));
+}
+#endif
+
 /* Merges read the source mesh directly (equipment pieces, flora, grass). */
 static void (*add_mesh_aux_orig)(void *d, uint8_t *s, void *f, int b, unsigned fl, int x);
 static void add_mesh_aux_hook(void *d, uint8_t *s, void *f, int b, unsigned fl, int x) {
     lazymesh_need(s);
+#ifndef WARBAND_RELEASE
+    mg_add(s);
+#endif
     add_mesh_aux_orig(d, s, f, b, fl, x);
 }
 
 static void (*add_point_up_orig)(void *d, uint8_t *s, void *f, unsigned fl);
 static void add_point_up_hook(void *d, uint8_t *s, void *f, unsigned fl) {
     lazymesh_need(s);
+#ifndef WARBAND_RELEASE
+    mg_add(s);
+#endif
     add_point_up_orig(d, s, f, fl);
 }
 
