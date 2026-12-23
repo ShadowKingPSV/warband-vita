@@ -739,6 +739,10 @@ def main(argv):
         print('      ' + skin)
     common_brfs, _ = loaded_brfs(out, common)
     rep['materials'] = materials.run(out, common, os.path.join(game, 'main', 'Textures'), data_fallback, common_brfs)
+    skies = materials.sky(out, common, data_fallback)
+    if skies:
+        tx.KEEP_SKY.update(n.lower() + ('' if n.lower().endswith('.dds') else '.dds') for n in skies)
+        rep['warnings'].append('%d sky materials given the Android sky shader (they were drawn as flat fog)' % len(skies))
     if rep['materials']['made']:
         rep['warnings'].append('materials the Android game lacks, made from a similar one (vita_materials.brf): ' +
                                ', '.join('%s (like %s, %d meshes)' % m for m in rep['materials']['made']))

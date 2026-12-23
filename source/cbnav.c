@@ -139,6 +139,8 @@ static void clear_all_hook(uint8_t *c) {
     clear_all_orig(c);
 }
 
+void prsnav_qb(uint8_t *w, int after);     /* prsnav.c */
+
 static void qb_check_hook(uint8_t *w, float dt) {
     uint8_t *pop = *(uint8_t **)(w + QB_POPUP), *c0 = *(uint8_t **)(w + QB_PCONT);
 
@@ -149,8 +151,11 @@ static void qb_check_hook(uint8_t *w, float dt) {
             scroll = *(void **)(b[i] + 0x73c);
     *(void **)(w + QB_SCROLL) = scroll;
     qb_cur = clear_all_orig ? w : NULL;
+    prsnav_qb(w, 0);
     qb_check_orig(w, dt);
     qb_cur = NULL;
+    if (*(uint8_t **)(w + QB_POPUP) == pop)
+        prsnav_qb(w, 1);
 
     if (!stash[0] && !stash[1])
         return;

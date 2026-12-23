@@ -19,6 +19,11 @@
  * widgets get two marker widgets as left/right neighbours: prsnav_step, called right after update()
  * (focusscroll.c), sees which one the focus went to, puts it back and changes the value.
  *
+ * Custom Battle (Quick_battle_window, cbnav.c): a mod with its own designer (Floris, 1257AD) has none
+ * of the Android gamepad operations modui.c copies for the others, so the screen has no links at all.
+ * prsnav_qb, called around that window's check(), links it when the controller is empty (first build
+ * and after every restart) in the three layers of the Android screen: middle, right (R), left (L).
+ *
  * Window: +4 presentation id, +0x140 controller, +0x1c0/+0x1c4 widget vector. Controller and widget
  * offsets: see cbnav.c. activate (0x27ff44) is the only caller of create_window (0x27ff68).
  */
@@ -98,12 +103,13 @@ void prsnav_step(uint8_t *ctl, uint8_t *was) {
     ((void (*)(void *, int))(*(void ***)was)[0x60 / 4])(was, 0x10000); /* value changed */
 }
 
-static void link_all(uint8_t *ctl, uint8_t **all, int n) {
+/* Links use[from..nuse) in the given layer. */
+static void link_all(uint8_t *ctl, uint8_t **all, int n, int layer, int from) {
     nav_ctl = ctl;
-    for (int i = 0; i < nuse; i++) {
+    for (int i = from; i < nuse; i++) {
         uint8_t *a = use[i], *best[4] = { 0 };          /* left, right, up, down */
         float score[4] = { 1e9f, 1e9f, 1e9f, 1e9f }, ax = cx(a), ay = cy(a);
-        for (int j = 0; j < nuse; j++) {
+        for (int j = from; j < nuse; j++) {
             float dx = cx(use[j]) - ax, dy = cy(use[j]) - ay, adx = fabs_(dx), ady = fabs_(dy);
             if (j == i)
                 continue;
@@ -134,7 +140,7 @@ static void link_all(uint8_t *ctl, uint8_t **all, int n) {
         }
         void *key = a, *ktuple = &key;
         uint32_t dummy = 0;
-        uint8_t *node = map_emplace(ctl + 4, ctl + 8, &dummy, &ktuple, &dummy);
+        uint8_t *node = map_emplace(ctl + 4 + 24 * layer, ctl + 8 + 24 * layer, &dummy, &ktuple, &dummy);
         if (node && P(node, 16) == a)
             for (int k = 0; k < 4; k++)
                 P(node, 20 + 4 * k) = best[k];
@@ -170,7 +176,7 @@ static void cw_hook(uint8_t *w) {
     logged++;
     if (nuse) {
         ctl_clear(ctl);
-        link_all(ctl, b, n);
+        link_all(ctl, b, n, 0, 0);
         uint8_t *cur = keep >= 0 && keep < n && b[keep] && usable(b[keep]) ? b[keep] : top;
         P(ctl, 0) = cur;
         P(ctl, 0x4c) = cur;
@@ -178,6 +184,51 @@ static void cw_hook(uint8_t *w) {
     }
     if (logged < 40)
         sceClibPrintf("[prsnav] presentation %d: %d widgets, %d usable, focus kept %d\n", id, n, nuse, keep);
+}
+
+void prsnav_qb(uint8_t *w, int after) {
+    static int idx = -1, lay;
+    uint8_t *ctl = w + 0x140, **b;
+    if (!cw_orig)
+        return;
+    int n = vec(w, &b);
+    if (!after) {
+        uint8_t *cur = P(ctl, 0);
+        idx = -1;
+        lay = *(int *)(ctl + 0x58);
+        for (int i = 0; cur && i < n; i++)
+            if (b[i] == cur)
+                idx = i;
+        return;
+    }
+    if (!n || n > MAXW || *(int *)(ctl + 24) || *(int *)(ctl + 48) || *(int *)(ctl + 72)) /* map sizes */
+        return;
+    nuse = 0;
+    for (int l = 0; l < 3; l++) {
+        int from = nuse;
+        uint8_t *top = NULL;
+        for (int i = 0; i < n; i++) {
+            if (!b[i] || !usable(b[i]) || (cx(b[i]) < 0.33f ? 2 : cx(b[i]) > 0.67f ? 1 : 0) != l)
+                continue;
+            use[nuse++] = b[i];
+            if (!top || cy(b[i]) > cy(top) + 0.01f)
+                top = b[i];
+        }
+        if (!top)
+            continue;
+        link_all(ctl, b, n, l, from);
+        P(ctl, 0x4c + 4 * l) = top;
+        if (l == 0)
+            P(ctl, 0) = top, *(int *)(ctl + 0x58) = 0;
+    }
+    if (idx >= 0 && idx < n && lay >= 0 && lay < 3 && b[idx] && usable(b[idx]) &&
+        (cx(b[idx]) < 0.33f ? 2 : cx(b[idx]) > 0.67f ? 1 : 0) == lay)
+        P(ctl, 0) = b[idx], *(int *)(ctl + 0x58) = lay;
+    static int said;
+    if (said < 4) {
+        said++;
+        sceClibPrintf("[prsnav] custom battle: %d widgets, %d linked, focus kept %d in layer %d\n", n, nuse, idx, lay);
+    }
 }
 
 /* The window is deactivated (controller cleared) before a restart: remember the focus by its index. */
