@@ -572,7 +572,7 @@ static int wd_thread(SceSize args, void *argp) {
                           (unsigned)((t - rep_at) / TICKS_PER_S), (unsigned)(mi.uordblks >> 10), (unsigned)g,
                           (unsigned)o);
         }
-        if (reported && core_on && !crashed && t - rep_at >= 90 * TICKS_PER_S) { /* TEMP: late core for long stalls */
+        if (reported && core_on && !crashed && t - rep_at >= 90 * TICKS_PER_S) { /* not earlier: a mod's first new game can stop for a minute */
             crashed = 1;
             log_flush_ex(300, 0);
             *(volatile int *)0 = 0x5747A11; /* stallcore: core dump with every thread's registers */

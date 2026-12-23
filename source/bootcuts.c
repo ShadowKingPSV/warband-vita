@@ -163,27 +163,25 @@ static int interesting(const char *n) {
 }
 
 #ifdef WARBAND_RELEASE
-/* Release: no listing and no card access. Every switch reads as "no file" (the
- * default tried on the device), except:
- *   install_repair  the user's installer repair (same as holding L+R), one getstat when asked;
+/* Release: no listing. Every switch reads as "no file" (the default tried on the device) without card
+ * access, except the names below, one getstat each time they are asked (all at start):
+ *   install_repair  the user's installer repair (same as holding L+R);
  *   gov_mpbss_broken  not a switch but state: written by the game itself when an mpbss canary
  *                   changed (warband.c mpb_mark_broken), keeps that spill tier off on later boots;
- *   noloadprof, nohitch, nostrigprof  measurement-only parts, off in release: their tested off path;
- *   noshadowauto  the player's "shadows never on" switch (README), one getstat at start;
- *   reartouch     the player's rear touch weapon switch (README), one getstat at start;
- *   nofarcull     the player's "draw everything" switch (farcull.c), one getstat at start. */
+ *   noshadowauto, reartouch, nofarcull, nofastscr  the player's switches (README);
+ *   the others      turn one of the memory savers off, to find the cause of a reported problem.
+ * noloadprof, nohitch and nostrigprof always read as set: measurement-only parts, their tested off path. */
 int port_flag(const char *name) {
-    SceIoStat st;
-    if (!strcasecmp(name, "install_repair"))
-        return sceIoGetstat(DIR_PATH "/install_repair", &st) >= 0;
-    if (!strcasecmp(name, "nofarcull"))
-        return sceIoGetstat(DIR_PATH "/nofarcull", &st) >= 0;
-    if (!strcasecmp(name, "gov_mpbss_broken"))
-        return sceIoGetstat(DIR_PATH "/gov_mpbss_broken", &st) >= 0;
-    if (!strcasecmp(name, "noshadowauto"))
-        return sceIoGetstat(DIR_PATH "/noshadowauto", &st) >= 0;
-    if (!strcasecmp(name, "reartouch"))
-        return sceIoGetstat(DIR_PATH "/reartouch", &st) >= 0;
+    static const char *const asked[] = { "install_repair", "gov_mpbss_broken", "noshadowauto", "reartouch", "nofarcull",
+                                         "nofastscr",      "noopwidth",        "novisout",     "noskinout", "noshadeout",
+                                         "nofacekeys",     "nopartypath" };
+    for (unsigned i = 0; i < sizeof(asked) / sizeof(asked[0]); i++)
+        if (!strcasecmp(name, asked[i])) {
+            char p[96];
+            SceIoStat st;
+            sceClibSnprintf(p, sizeof(p), DIR_PATH "/%s", asked[i]);
+            return sceIoGetstat(p, &st) >= 0;
+        }
     return !strcasecmp(name, "noloadprof") || !strcasecmp(name, "nohitch") || !strcasecmp(name, "nostrigprof");
 }
 #else
