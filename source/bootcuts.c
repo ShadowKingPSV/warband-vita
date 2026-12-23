@@ -100,7 +100,7 @@ static int interesting(const char *n) {
            !strcasecmp(n, "nohitch") || !strcasecmp(n, "noctlcheat") || !strcasecmp(n, "nopropbody") ||
            /* modui.c: a module keeps its own game_variables.txt (nomodgv) / presentations.txt (nomodprsnt) */
            !strcasecmp(n, "nomodpack") || !strcasecmp(n, "nomodlist") || /* reimpl/io.c: a mod's folders not listed */
-            !strcasecmp(n, "nomodflora") || /* patch.c: a mod's plant LODs dropped as before */
+            !strcasecmp(n, "nomodmip") || !strcasecmp(n, "nomodflora") || /* patch.c: a mod's plant LODs dropped as before */
             !strcasecmp(n, "nomodgv") || !strcasecmp(n, "nomodprsnt") ||
             /* modsel.c: a mod's vita_fullres.txt not read (backdrops at the old caps); menutex.c reads
             * main/Textures even when the mod has its own escape_menu / main_menu_nord */
@@ -259,6 +259,9 @@ extern volatile uint32_t hgp_served, hgp_stream, hgp_kb, hgp_us, hgp_no_ent, hgp
 
 void boot_summary(void) {
     char line[400];
+    unsigned modtex_fixed(void); /* modflora.c */
+    if (modtex_fixed())
+        sceClibPrintf("[modtex] %u textures kept a level the engine would have dropped\n", modtex_fixed());
     int o = sceClibSnprintf(line, sizeof(line), "[boot] phases ms:");
     for (int i = 0; i < BM_N && o < (int)sizeof(line) - 24; i++)
         if (marks[i])

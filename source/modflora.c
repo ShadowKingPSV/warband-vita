@@ -21,30 +21,66 @@ static int flora_shader_eq(const void *s, const char *lit) {
     return str_eq(s, lit) || str_eq(s, "flora_shader_nobias");
 }
 
-void modflora_patch(void) {
-    if (port_module_is_native() || port_flag("nomodflora"))
-        return;
-    const uint32_t site = 0x113bc4, target = 0x20e270;
+/* Sends the engine's `bl target` at site to fn, through a veneer in the patch arena. */
+static int patch_call(uint32_t site, uint32_t target, void *fn) {
     uint32_t *p = (uint32_t *)(so_mod.text_base + site);
-    uint32_t want = 0xEB000000u | (((target - site - 8) >> 2) & 0xFFFFFFu);
-    if (*p != want) {
-        sceClibPrintf("[modflora] site mismatch (%08X), distant plants as in the engine\n", (unsigned)*p);
-        return;
-    }
-    str_eq = (void *)(so_mod.text_base + target);
-    /* veneer in the patch arena (ldr pc, [pc, #-4]; address), then the call goes there */
-    uint32_t *vn = (uint32_t *)so_mod.patch_head;
+    if (*p != (0xEB000000u | (((target - site - 8) >> 2) & 0xFFFFFFu)))
+        return 0;
+    uint32_t *vn = (uint32_t *)so_mod.patch_head; /* ldr pc, [pc, #-4]; address */
     int32_t off = (int32_t)((uintptr_t)vn - (uintptr_t)p - 8);
-    if (so_mod.patch_head + 8 > so_mod.patch_base + so_mod.patch_size || off >= 0x2000000 || off < -0x2000000) {
-        sceClibPrintf("[modflora] no room for the call patch\n");
-        return;
-    }
+    if (so_mod.patch_head + 8 > so_mod.patch_base + so_mod.patch_size || off >= 0x2000000 || off < -0x2000000)
+        return 0;
     so_mod.patch_head += 8;
     vn[0] = 0xE51FF004;
-    vn[1] = (uint32_t)(uintptr_t)&flora_shader_eq;
+    vn[1] = (uint32_t)(uintptr_t)fn;
     kuKernelFlushCaches(vn, 8);
     uint32_t w = 0xEB000000u | (((uint32_t)off >> 2) & 0xFFFFFFu);
     kuKernelCpuUnrestrictedMemcpy(p, &w, 4);
     kuKernelFlushCaches(p, 4);
-    sceClibPrintf("[modflora] distant plants: flora_shader_nobias batched like flora_shader\n");
+    return 1;
+}
+
+/* Textures with fewer levels than the engine drops.
+ *
+ * rglTexture::init_Imp (0x2122e0) drops the top 0..2 levels of a texture whose BRF flags have
+ * neither bit 0 nor 1 (0x21247c), and the upload loop of d3dx_create_texture_from_file (0x1dc32c)
+ * does not look at how many levels the file has. With one level nothing is uploaded and the texture
+ * is black: Floris's sky, horses and weapons of Nordlar. Native's one-level files have the bit.
+ * At the get_mipmap_levels call after the file is read, the drop count (the caller's stack
+ * argument, [sp, #676]) is limited to the file's levels - 1. */
+extern int last_dds_levels;             /* warband.c: of the file just read, 0 = not a DDS */
+static int (*mip_levels)(void *ldr);
+static unsigned mip_fixed;
+
+__attribute__((used)) int mip_clamp(void *ldr, unsigned *skip) {
+    if (last_dds_levels > 0 && *skip < 16 && *skip >= (unsigned)last_dds_levels) {
+        *skip = (unsigned)last_dds_levels - 1;
+        mip_fixed++;
+    }
+    return mip_levels(ldr);
+}
+
+__attribute__((naked, target("arm"))) static void mip_stub(void) {
+    __asm__ volatile(
+        "add r1, sp, #676\n\t"
+        "ldr ip, 1f\n\t"
+        "bx ip\n\t"
+        "1: .word mip_clamp\n\t");
+}
+
+unsigned modtex_fixed(void) { return mip_fixed; }
+
+void modflora_patch(void) {
+    if (port_module_is_native())
+        return;
+    if (!port_flag("nomodmip")) {
+        mip_levels = (void *)(so_mod.text_base + 0x1d70d0);
+        sceClibPrintf("[modtex] textures with few levels: %s\n",
+                      patch_call(0x1dc1d4, 0x1d70d0, (void *)&mip_stub) ? "kept" : "site mismatch, as in the engine");
+    }
+    if (port_flag("nomodflora"))
+        return;
+    str_eq = (void *)(so_mod.text_base + 0x20e270);
+    sceClibPrintf("[modflora] distant plants: %s\n", patch_call(0x113bc4, 0x20e270, (void *)&flora_shader_eq)
+                  ? "flora_shader_nobias batched like flora_shader" : "site mismatch, as in the engine");
 }
