@@ -28,7 +28,8 @@ def read_props(path):
     return lines, props
 
 
-def sco_objects(path):
+def sco_objects(path, want=0):
+    """(index, name) of a scene's objects of one kind: 0 scene props, 4 plants."""
     with open(path, 'rb') as f:
         d = f.read()
     magic, version, count = struct.unpack_from('<iII', d)
@@ -47,7 +48,7 @@ def sco_objects(path):
         pos += length + 8 + (12 if version >= 3 else 0)
         if pos > len(d) or kind > 5:
             raise ValueError('bad SCO record')
-        if kind == 0:
+        if kind == want:
             yield index, name.decode('latin1').lower()
 
 

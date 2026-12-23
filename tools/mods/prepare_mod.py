@@ -31,7 +31,8 @@ Steps (each one listed in <out dir>/REPORT.md):
  2. module.ini: the load_resource lines of the Android gamepad art.
  3. Operations the Android engine lacks (opscan.py).
  4. World map trees (trees.py).
- 5. Mesh trim (meshtrim.py), optional prop collision trim (props.py).
+ 5. Mesh trim (meshtrim.py), optional prop collision trim (props.py), simpler collision
+    bodies for rocks and trees above 100 faces (bodies.py).
  6. Textures (textures.py): backdrops at full size, the port's shrink rules, budget.
     Texture files no loaded BRF names are left out (the engine never reads them).
  7. Audio: Music -> 22050 Hz IMA ADPCM WAV, stereo up to 3 MB, longer tracks mono and at
@@ -53,6 +54,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import bodies       # noqa: E402
 import brf          # noqa: E402
 import decimate     # noqa: E402
 import materials
@@ -644,6 +646,18 @@ def face_list(out, brfs):
             if a and a[0].startswith('spr_'):
                 order.append((a[0].lower(), size.get(a[4].lower(), (0, 0))))
     named = dict(reversed(order))
+    plants = {}                          # kind -> the most faces and corners a variation has
+    kinds = os.path.join(out, 'Data', 'flora_kinds.txt')
+    if os.path.exists(kinds):
+        with open(kinds, encoding='latin1') as f:
+            cur = None
+            for l in f:
+                a = l.split()
+                if l[:1] not in (' ', '\t') and len(a) == 3:
+                    cur = a[0].lower()
+                    plants[cur] = (0, 0)
+                elif cur and len(a) >= 2:
+                    plants[cur] = max(plants[cur], size.get(a[1].lower(), (0, 0)))
     folder = os.path.join(out, 'SceneObj')
     rows = []
     for f in sorted(os.listdir(folder)) if os.path.isdir(folder) else ():
@@ -653,6 +667,10 @@ def face_list(out, brfs):
         try:
             for i, n in props.sco_objects(os.path.join(folder, f)):
                 s = named.get(n) or (order[i][1] if not n and i < len(order) else (0, 0))
+                faces += s[0]
+                corners += s[1]
+            for _, n in props.sco_objects(os.path.join(folder, f), 4):
+                s = plants.get(n, (0, 0))
                 faces += s[0]
                 corners += s[1]
         except (ValueError, struct.error):
@@ -946,6 +964,11 @@ def main(argv):
     lod_list(out, common_brfs)
     for spec in sorted(f[8:] for f in flags if f.startswith('--scene ')):
         print('      scenes with the layout of %s: %s' % (spec.partition('=')[0], ', '.join(same_scene(out, spec))))
+    plants = bodies.run(out, common_brfs)
+    if plants:
+        print('      %d plant collision bodies simplified (%d -> %d faces)' % (
+            len(plants), sum(x[1] for x in plants), sum(x[2] for x in plants)))
+        common_brfs, _ = loaded_brfs(out, common)
     face_list(out, common_brfs)
     rep['materials'] = materials.run(out, common, os.path.join(game, 'main', 'Textures'), data_fallback, common_brfs)
     skies = materials.sky(out, common, data_fallback)
