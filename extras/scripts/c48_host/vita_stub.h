@@ -30,6 +30,7 @@ typedef int (*SceKernelThreadEntry)(SceSize args, void *argp);
 #define SCE_SEEK_END SEEK_END
 #define SCE_KERNEL_MUTEX_ATTR_RECURSIVE 2
 
+#define sceClibSnprintf snprintf
 static inline int sceClibPrintf(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);

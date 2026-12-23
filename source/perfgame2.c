@@ -477,7 +477,16 @@ static void (*def_o)(uint8_t *skel, uint8_t *mesh);
 static int pal_try(uint8_t *s, uint8_t *mesh);  /* palette cache, below */
 static volatile int pal_active;
 static int pal_on; /* below */
+#ifndef WARBAND_RELEASE
+/* lazymesh.c skinout_chk */
+extern int lz_xt_chk;
+void lazymesh_chk(uint8_t *mesh, int what, uintptr_t ra);
+#endif
 static void def_h(uint8_t *skel, uint8_t *mesh) {
+#ifndef WARBAND_RELEASE
+    if (lz_xt_chk)
+        lazymesh_chk(mesh, 0, (uintptr_t)__builtin_return_address(0));
+#endif
     /* the engine's own test (0x20a6e8): material +0x134 -> shader +0x14c -> flags +0xa0 < 0 */
     const uint8_t *mat = *(uint8_t **)(mesh + 0x134);
     const uint8_t *sh = mat ? *(uint8_t **)(mat + 0x14c) : 0;

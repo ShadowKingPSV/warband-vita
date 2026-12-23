@@ -25,6 +25,8 @@
  *   inside the committed size, data tag) or starts fresh. Every reload hashes the data
  *   again; on a mismatch the mesh stays empty and the index is deleted, so
  *   wrong data is never installed.
+ * - An entry also holds the mesh's skin weights, morph keys and vertex groups (see "skin weights,
+ *   morph keys, vertex groups"; off: noskinout).
  */
 #include <kubridge.h>
 #include "devflag.h" /* release build: switch files */
@@ -72,7 +74,7 @@ static const char *cache_path(int i);
 #define ENT_LOAD_MAX (ENT_MAX / 6 * 5) /* bigger index on disk: start fresh. A module over it writes its whole cache at every start */
 #define EMAP_SIZE   16384         /* power of two, > ENT_MAX */
 #define IDX_MAGIC   0x58495A4Cu   /* "LZIX" */
-#define IDX_VER     2
+#define IDX_VER     3
 #define DATA_MAGIC  0x54445A4Cu   /* "LZDT": meshcache.bin header */
 #define QUIET_TICKS 3             /* commit after 3 commit calls with no evict */
 
@@ -83,6 +85,10 @@ static const char *cache_path(int i);
 #define OFF_VEC2    0x184         /* faces    */
 #define OFF_OWN_F   0x190
 #define OFF_OWN_C   0x191
+#define OFF_SKIN    0x160         /* vector<rglCorner_skin_data>, 20 B per corner */
+#define OFF_GRP     0x178         /* vector<rglVertex_group> */
+#define OFF_IPO     0x1B0         /* rglIpo<rglVertex_key>: keys, times, count */
+#define OFF_IPON    0x1B8
 #endif
 
 typedef struct {
@@ -93,10 +99,20 @@ typedef struct {
 } lazy_rec;
 
 typedef struct {                  /* on disk as is */
-    uint64_t lo, hi;              /* XXH3_128 of the three vectors in order */
+    uint64_t lo, hi;              /* XXH3_128 of the three vectors in order, then the ext part */
     uint32_t sz[3];
     uint32_t off;
+    uint64_t ext4 : 22;           /* ext part (skin weights, morph keys), bytes / 4; 0: none */
+    uint64_t cold4 : 20;          /* cold part (vertex groups) after it, bytes / 4; 0: none */
+    uint64_t gh : 22;             /* key of the cold part */
 } cache_ent;
+
+static inline uint32_t ent_hot(const cache_ent *c) { /* bytes a reload reads */
+    return c->sz[0] + c->sz[1] + c->sz[2] + ((uint32_t)c->ext4 << 2);
+}
+static inline uint32_t ent_cold(const cache_ent *c) {
+    return (uint32_t)c->cold4 << 2;
+}
 
 typedef struct {                  /* meshcache.idx header, then n cache_ent */
     uint32_t magic, ver, n;
@@ -113,7 +129,7 @@ typedef struct {                  /* first bytes of meshcache.bin */
 #ifndef LZ_HOST_LAYOUT
 _Static_assert(sizeof(lazy_rec) == 8, "lazy_rec size");
 #endif
-_Static_assert(sizeof(cache_ent) == 32, "cache_ent size");
+_Static_assert(sizeof(cache_ent) == 40, "cache_ent size");
 _Static_assert(sizeof(idx_hdr) == 32, "idx_hdr size");
 
 static void lz_gen_bump(void); /* pre-scan memo */
@@ -222,24 +238,376 @@ static lazy_rec *find(uint8_t *mesh, int insert) {
     return insert ? tomb : NULL;
 }
 
-static void hash_vecs(void *const p[3], const uint32_t sz[3], XXH128_hash_t *out) {
+/* n parts, in order */
+static void hash_vecs(void *const *p, const uint32_t *sz, int n, XXH128_hash_t *out) {
     XXH3_state_t st;
     XXH3_128bits_reset(&st);
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < n; i++)
         if (sz[i])
             XXH3_128bits_update(&st, p[i], sz[i]);
     *out = XXH3_128bits_digest(&st);
 }
 
+/* ---- skin weights, morph keys, vertex groups ------------------------------------------------
+ * A mesh holds three more kinds of data, which used to stay in RAM while its corners, vertices and
+ * faces were on the card (1257 AD: 25.4 + 13.3 + 13.9 MB):
+ *  - skin weights (+0x160, 20 B per corner). Read next to the corners only (VB fill, CPU skinning,
+ *    merges, copies), so they go and come back with them: "ext" part of the entry.
+ *  - morph keys (+0x1b0: rglVertex_key array, times, count). Every reader runs over the vertex or
+ *    corner count, or over the sizes of the key's own two vectors, so those two vectors per key are
+ *    in the ext part as well. The key array, the times and the count stay: party icons, item models,
+ *    faces and presentations ask the count to know whether a mesh is animated.
+ *  - vertex groups (+0x178: per bone a vector of vertex/weight pairs). Only generate_skin_data reads
+ *    them, and rglMesh::read has already run it for every mesh with groups. It runs again when a mesh
+ *    has more corners than weights (a skinned piece merged after an unskinned one). So they are the
+ *    "cold" part of the entry: a reload does not bring them back, gen_skin_hook reads them for the
+ *    one call that needs them. The outer array (16 B per bone, pairs empty) stays; copies take it
+ *    over from their base mesh, so a mesh with empty pairs finds its entry by the base chain. A mesh
+ *    whose vectors the engine cleared has no outer array and gets nothing.
+ * Ext part: weights, the key vectors (positions, normals per key), their byte sizes, ext_tail. It is
+ * covered by the entry's key; ext_tail holds the key of the cold part, so equal keys mean equal
+ * groups. Cold part: XXH3_64 of the rest, group count, pair count, pairs per group, pairs.
+ * Order: at a reload the ext data is in place before the corners, and the faces come last; at an
+ * eviction the other way round. Off: ux0:data/warband/noskinout. */
+typedef struct {
+    uint8_t *b, *e, *c;           /* std::vector */
+} evec;
+typedef struct {
+    int32_t bone;
+    evec w;                       /* pairs: int vertex, float weight */
+} egroup;
+typedef struct {
+    evec v[2];                    /* positions (per vertex), normals (per corner), 12 B each */
+} ekey;
+#ifndef LZ_HOST_LAYOUT
+_Static_assert(sizeof(egroup) == 16 && sizeof(ekey) == 24, "engine structures");
+#endif
+typedef struct {
+    uint32_t skin, nkeys, cold, gh;
+} ext_tail;
+#define EXT_MAX  ((1u << 24) - 4) /* cache_ent ext4 */
+#define COLD_MAX ((1u << 22) - 4) /* cache_ent cold4 */
+#define COLD_HDR 16
+
+static int xt_on;                 /* noskinout: 0 */
+/* bytes and meshes evicted at load by kind; on the card now: ext part, groups (these stay there) */
+static uint32_t xt_skin_b, xt_skin_n, xt_key_b, xt_key_n, xt_grp_b, xt_grp_n, xt_ext_live, xt_cold_live;
+static uint32_t xt_drop_b, xt_drop_n;      /* freed with dropped LOD meshes */
+static uint32_t xt_gen_n, xt_gen_fail, xt_gen_skip; /* generate_skin_data with groups from the card */
+int lz_xt_chk;                    /* skinout_chk (development): perfgame2.c, perfgame3.c */
+static uint32_t xt_chk_n, xt_chk_hit;
+
+typedef struct {
+    const uint8_t *p[3];
+    uint32_t sz[3];
+    const uint8_t *skin;
+    const ekey *keys;
+    const egroup *grp;
+    uint32_t ngrp, npair;
+    uint32_t base, ext, hot;      /* bytes: three vectors, ext part, both */
+    uint32_t keyb;
+    ext_tail t;
+    uint32_t cchk[2];
+} mesh_img;
+typedef int (*img_put)(void *ctx, const void *p, uint32_t n); /* 0 ok */
+
+static inline uint32_t evec_len(const evec *v) {
+    return (uint32_t)((uintptr_t)v->e - (uintptr_t)v->b);
+}
+
+static int img_hot(const mesh_img *im, img_put f, void *ctx) {
+    for (int i = 0; i < 3; i++)
+        if (im->sz[i] && f(ctx, im->p[i], im->sz[i]))
+            return -1;
+    if (!im->ext)
+        return 0;
+    if (im->t.skin && f(ctx, im->skin, im->t.skin))
+        return -1;
+    for (uint32_t k = 0; k < im->t.nkeys; k++)
+        for (int j = 0; j < 2; j++) {
+            uint32_t n = evec_len(&im->keys[k].v[j]);
+            if (n && f(ctx, im->keys[k].v[j].b, n))
+                return -1;
+        }
+    for (uint32_t k = 0; k < im->t.nkeys; k++) {
+        uint32_t z[2] = { evec_len(&im->keys[k].v[0]), evec_len(&im->keys[k].v[1]) };
+        if (f(ctx, z, sizeof(z)))
+            return -1;
+    }
+    return f(ctx, &im->t, sizeof(im->t));
+}
+
+/* the cold part behind its check */
+static int img_cold(const mesh_img *im, img_put f, void *ctx) {
+    uint32_t h[2] = { im->ngrp, im->npair };
+    if (f(ctx, h, sizeof(h)))
+        return -1;
+    for (uint32_t g = 0; g < im->ngrp; g++) {
+        uint32_t n = evec_len(&im->grp[g].w) / 8;
+        if (f(ctx, &n, sizeof(n)))
+            return -1;
+    }
+    for (uint32_t g = 0; g < im->ngrp; g++) {
+        uint32_t n = evec_len(&im->grp[g].w);
+        if (n && f(ctx, im->grp[g].w.b, n))
+            return -1;
+    }
+    return 0;
+}
+
+static int put_h128(void *ctx, const void *p, uint32_t n) {
+    XXH3_128bits_update(ctx, p, n);
+    return 0;
+}
+static int put_h64(void *ctx, const void *p, uint32_t n) {
+    XXH3_64bits_update(ctx, p, n);
+    return 0;
+}
+static int put_mem(void *ctx, const void *p, uint32_t n) {
+    uint8_t **d = ctx;
+    memcpy(*d, p, n);
+    *d += n;
+    return 0;
+}
+static int put_card(void *ctx, const void *p, uint32_t n) {
+    uint32_t *off = ctx;
+    if (sceIoPwrite(cache_fd, p, n, *off) != (int)n)
+        return -1;
+    *off += n;
+    return 0;
+}
+
+static void img_hash(const mesh_img *im, XXH128_hash_t *out) {
+    XXH3_state_t st;
+    XXH3_128bits_reset(&st);
+    img_hot(im, put_h128, &st);
+    *out = XXH3_128bits_digest(&st);
+}
+
+/* What the mesh holds now. known: the entry it was reloaded from (its groups are on the card, the
+ * ext part is as that entry has it); NULL: a mesh as rglMesh::read left it. Data of an unexpected
+ * shape is left alone (ext 0: only the three vectors go). */
+static void img_get(uint8_t *mesh, mesh_img *im, const cache_ent *known) {
+    memset(im, 0, sizeof(*im));
+    for (int i = 0; i < 3; i++) {
+        void **v = (void **)(mesh + vec_off[i]);
+        im->p[i] = v[0];
+        im->sz[i] = (uint32_t)((uintptr_t)v[1] - (uintptr_t)v[0]);
+    }
+    im->base = im->sz[0] + im->sz[1] + im->sz[2];
+    im->hot = im->base;
+    if (known ? !known->ext4 : !xt_on)
+        return;
+    const evec *s = (const evec *)(mesh + OFF_SKIN), *g = (const evec *)(mesh + OFF_GRP);
+    uint32_t skin = evec_len(s), nk = *(const uint32_t *)(mesh + OFF_IPON);
+    const ekey *keys = *(const ekey *const *)(mesh + OFF_IPO);
+    if (skin % 20 || skin > EXT_MAX || nk > 4096 || (nk && !keys))
+        return;
+    uint64_t kb = 0;
+    for (uint32_t k = 0; k < nk; k++)
+        for (int j = 0; j < 2; j++) {
+            uint32_t n = evec_len(&keys[k].v[j]);
+            if (n % 12)
+                return;
+            kb += n;
+        }
+    uint64_t ext = (uint64_t)skin + kb + (kb ? nk * 8 : 0) + sizeof(ext_tail);
+    if (ext > EXT_MAX)
+        return;
+    if (known) {
+        im->t.cold = ent_cold(known);
+        im->t.gh = (uint32_t)known->gh;
+    } else if (g->b && evec_len(g) % sizeof(egroup) == 0 && evec_len(g) / sizeof(egroup) <= 4096) {
+        const egroup *grp = (const egroup *)g->b;
+        uint32_t ng = evec_len(g) / sizeof(egroup);
+        uint64_t np = 0;
+        int ok = 1;
+        for (uint32_t i = 0; i < ng && ok; i++) {
+            uint32_t n = evec_len(&grp[i].w);
+            ok = n % 8 == 0;
+            np += n / 8;
+        }
+        if (ok && np && COLD_HDR + 4 * (uint64_t)ng + 8 * np <= COLD_MAX) {
+            im->grp = grp;
+            im->ngrp = ng;
+            im->npair = (uint32_t)np;
+            XXH3_state_t st;
+            XXH3_64bits_reset(&st);
+            img_cold(im, put_h64, &st);
+            uint64_t h = XXH3_64bits_digest(&st);
+            im->cchk[0] = (uint32_t)h;
+            im->cchk[1] = (uint32_t)(h >> 32);
+            im->t.cold = COLD_HDR + 4 * ng + 8 * (uint32_t)np;
+            im->t.gh = im->cchk[0] & 0x3FFFFF;
+        }
+    }
+    if (!skin && !kb && !im->t.cold) {
+        memset(&im->t, 0, sizeof(im->t));
+        return;
+    }
+    im->skin = s->b;
+    im->keys = keys;
+    im->keyb = (uint32_t)kb;
+    im->t.skin = skin;
+    im->t.nkeys = kb ? nk : 0;
+    im->ext = (uint32_t)ext;
+    im->hot = im->base + im->ext;
+}
+
+/* Empties what img describes (its blocks are freed). */
+static void mesh_strip(uint8_t *mesh, const mesh_img *im) {
+    void *old[3];
+    for (int i = 2; i >= 0; i--) {
+        void **v = (void **)(mesh + vec_off[i]);
+        old[i] = v[0];
+        v[0] = v[1] = v[2] = NULL;
+        if (i == 2)
+            __sync_synchronize();
+    }
+    __sync_synchronize();
+    for (int i = 0; i < 3; i++)
+        if (old[i])
+            free_warband(old[i]);
+    if (!im->ext)
+        return;
+    evec *s = (evec *)(mesh + OFF_SKIN);
+    uint8_t *q = s->b;
+    s->b = s->e = s->c = NULL;
+    if (q)
+        free_warband(q);
+    ekey *keys = *(ekey **)(mesh + OFF_IPO);
+    for (uint32_t k = 0; k < im->t.nkeys; k++)
+        for (int j = 0; j < 2; j++) {
+            evec *v = &keys[k].v[j];
+            q = v->b;
+            v->b = v->e = v->c = NULL;
+            if (q)
+                free_warband(q);
+        }
+    for (uint32_t g = 0; g < im->ngrp; g++) { /* at load only */
+        evec *v = &((egroup *)((evec *)(mesh + OFF_GRP))->b)[g].w;
+        q = v->b;
+        v->b = v->e = v->c = NULL;
+        if (q)
+            free_warband(q);
+    }
+}
+
+/* the ext part of an entry as blocks for the mesh */
+typedef struct {
+    uint8_t *skin;                /* the blob itself, shrunk; or NULL */
+    uint32_t skin_n, nk;
+    uint8_t **kp;                 /* nk * 2 blocks (NULL for an empty vector), then as many sizes */
+    uint32_t *kz;
+} ext_set;
+
+static void ext_free(ext_set *s) {
+    for (uint32_t i = 0; s->kp && i < s->nk * 2; i++)
+        if (s->kp[i])
+            free_warband(s->kp[i]);
+    if (s->kp)
+        free_warband(s->kp);
+    if (s->skin)
+        free_warband(s->skin);
+    memset(s, 0, sizeof(*s));
+}
+
+/* Splits blob (n bytes, checked with the entry's key) and takes it over. 1 ok, 0 no memory or not
+ * this mesh's shape; nothing stays allocated then. */
+static int ext_open(const uint8_t *mesh, uint8_t *blob, uint32_t n, ext_set *s) {
+    memset(s, 0, sizeof(*s));
+    ext_tail t;
+    int ok = n >= sizeof(t);
+    if (ok) {
+        memcpy(&t, blob + n - sizeof(t), sizeof(t));
+        ok = t.nkeys <= 4096 && t.skin <= n - sizeof(t) && t.nkeys * 8 <= n - sizeof(t) - t.skin;
+    }
+    if (ok && t.nkeys) {
+        const uint32_t *z = (const uint32_t *)(blob + n - sizeof(t) - t.nkeys * 8);
+        uint64_t sum = 0;
+        for (uint32_t i = 0; i < t.nkeys * 2; i++)
+            sum += z[i];
+        ok = t.skin + sum + t.nkeys * 8 + sizeof(t) == n && *(const uint32_t *)(mesh + OFF_IPON) == t.nkeys &&
+             *(void *const *)(mesh + OFF_IPO);
+        if (ok)
+            s->kp = malloc_warband(t.nkeys * 2 * (sizeof(uint8_t *) + 4));
+        ok = ok && s->kp;
+        if (ok) {
+            s->nk = t.nkeys;
+            s->kz = (uint32_t *)(s->kp + t.nkeys * 2);
+            memset(s->kp, 0, t.nkeys * 2 * sizeof(uint8_t *));
+            memcpy(s->kz, z, t.nkeys * 8);
+            const uint8_t *p = blob + t.skin;
+            for (uint32_t i = 0; ok && i < t.nkeys * 2; i++) {
+                if (!z[i])
+                    continue;
+                s->kp[i] = malloc_warband(z[i]);
+                ok = s->kp[i] != NULL;
+                if (ok)
+                    memcpy(s->kp[i], p, z[i]);
+                p += z[i];
+            }
+        }
+    } else if (ok) {
+        ok = t.skin + sizeof(t) == n;
+    }
+    if (!ok) {
+        free_warband(blob);
+        ext_free(s);
+        return 0;
+    }
+    if (t.skin) {
+        uint8_t *q = realloc_warband(blob, t.skin);
+        s->skin = q ? q : blob; /* NULL (spill mode, no room for the copy): the block keeps its slack */
+        s->skin_n = t.skin;
+    } else {
+        free_warband(blob);
+    }
+    return 1;
+}
+
+/* Hands the blocks to the mesh, before its corners and vertices are set. */
+static void ext_install(uint8_t *mesh, ext_set *s) {
+    ekey *keys = *(ekey **)(mesh + OFF_IPO);
+    for (uint32_t i = 0; i < s->nk * 2; i++) {
+        evec *v = &keys[i / 2].v[i & 1];
+        v->b = s->kp[i];
+        v->e = v->c = s->kp[i] ? s->kp[i] + s->kz[i] : NULL;
+    }
+    if (s->kp)
+        free_warband(s->kp);
+    if (s->skin) {
+        evec *v = (evec *)(mesh + OFF_SKIN);
+        v->b = s->skin;
+        v->e = v->c = s->skin + s->skin_n;
+    }
+}
+
+/* patch.c: a LOD mesh dropped for good (its corners, vertices and faces are freed already) keeps no
+ * weights, keys and pairs either. */
+void lazymesh_drop_ext(uint8_t *mesh) {
+    if (!xt_on || !mesh[OFF_OWN_F] || !mesh[OFF_OWN_C])
+        return;
+    mesh_img im;
+    img_get(mesh, &im, NULL);
+    if (im.base || !im.ext)
+        return;
+    mesh_strip(mesh, &im);
+    xt_drop_b += im.t.skin + im.keyb + im.npair * 8;
+    xt_drop_n++;
+}
+
 /* Entry with this key, skipping entries that failed a reload; -1 if none. */
-static int ent_find(const XXH128_hash_t *h, const uint32_t sz[3]) {
+static int ent_find(const XXH128_hash_t *h, const mesh_img *im) {
+    const uint32_t *sz = im->sz;
     for (unsigned i = 0; i < EMAP_SIZE; i++) {
         unsigned k = emap[((uint32_t)h->low64 + i) & (EMAP_SIZE - 1)];
         if (!k)
             return -1;
         const cache_ent *e = &ents[k - 1];
         if (e->lo == h->low64 && e->hi == h->high64 && e->sz[0] == sz[0] &&
-            e->sz[1] == sz[1] && e->sz[2] == sz[2] && !BIT_GET(ent_bad, k - 1))
+            e->sz[1] == sz[1] && e->sz[2] == sz[2] && (uint32_t)e->ext4 << 2 == im->ext && ent_cold(e) == im->t.cold &&
+            !BIT_GET(ent_bad, k - 1))
             return k - 1;
     }
     return -1;
@@ -291,7 +659,7 @@ static int index_load(const char *path, uint32_t data_size, idx_hdr *out, const 
     if (index_chk(&h, ents, h.n) != h.chk)
         return -1;
     for (uint32_t i = 0; i < h.n; i++) {
-        uint64_t end = ents[i].off;
+        uint64_t end = (uint64_t)ents[i].off + ((uint32_t)ents[i].ext4 << 2) + ent_cold(&ents[i]);
         for (int j = 0; j < 3; j++)
             end += ents[i].sz[j];
         if (ents[i].off < sizeof(data_hdr) || end > h.committed)
@@ -386,6 +754,14 @@ static void log_stats(const char *why) {
                   why, lazy_count, stat_evicted, stat_reloaded, stat_live,
                   stat_lod_n, stat_lod_bytes >> 10, stat_lod_rel_n, stat_lod_rel_bytes >> 10, ent_n, rel_kb,
                   stat_reevicted);
+    if (!xt_on)
+        return;
+    sceClibPrintf("[skinout] %s: at load skin %u KB (%u meshes), keys %u KB (%u), groups %u KB (%u), dropped LODs %u KB "
+                  "(%u); out of RAM now skin+keys %u KB, groups %u KB; skin rebuilt from card %u, failed %u, skipped %u\n",
+                  why, xt_skin_b >> 10, xt_skin_n, xt_key_b >> 10, xt_key_n, xt_grp_b >> 10, xt_grp_n, xt_drop_b >> 10,
+                  xt_drop_n, xt_ext_live >> 10, xt_cold_live >> 10, xt_gen_n, xt_gen_fail, xt_gen_skip);
+    if (lz_xt_chk)
+        sceClibPrintf("[skinout] chk: %u reads checked, %u of evicted data\n", xt_chk_n, xt_chk_hit);
 }
 
 /* For the mission hooks in warband.c (reads without the lock: a log line only). */
@@ -632,21 +1008,16 @@ static int cache_pread(void *dst, uint32_t len, uint32_t off, int wait) {
 void lazymesh_evict_ex(uint8_t *mesh, uint32_t min, int lod) {
     if (!lz_ready || !mesh[OFF_OWN_F] || !mesh[OFF_OWN_C])
         return;
-    uint32_t sz[3], total = 0;
-    void *p[3];
-    for (int i = 0; i < 3; i++) {
-        void **v = (void **)(mesh + vec_off[i]);
-        p[i] = v[0];
-        sz[i] = (uintptr_t)v[1] - (uintptr_t)v[0];
-        total += sz[i];
-    }
-    if (total < min || !total)
+    mesh_img im;
+    img_get(mesh, &im, NULL);
+    uint32_t hot = im.hot, total = im.hot + im.t.cold;
+    if (total < min || !im.base)
         return;
     if (wb_buf && port_boot_done)
         wb_boot_done();
     /* Only this thread touches the mesh now; hash without the lock. */
     XXH128_hash_t h;
-    hash_vecs(p, sz, &h);
+    img_hash(&im, &h);
     plk_lock(&lz_mutex, PLK_LZ);
     if (wb_fly)
         wb_reap(0); /* the writer's buffer back if written (a failed write stops eviction here) */
@@ -655,7 +1026,7 @@ void lazymesh_evict_ex(uint8_t *mesh, uint32_t min, int lod) {
         plk_unlock(&lz_mutex, PLK_LZ);
         return;
     }
-    int e = ent_find(&h, sz);
+    int e = ent_find(&h, &im);
     if (e < 0) {
         if (ent_n >= ENT_MAX) {
             static int warned;
@@ -679,10 +1050,10 @@ void lazymesh_evict_ex(uint8_t *mesh, uint32_t min, int lod) {
                 err = wb_next() < 0;
             if (!err) {
                 uint8_t *d = wb_buf + wb_len;
-                for (int i = 0; i < 3; i++) {
-                    if (sz[i])
-                        memcpy(d, p[i], sz[i]);
-                    d += sz[i];
+                img_hot(&im, put_mem, &d);
+                if (im.t.cold) {
+                    put_mem(&d, im.cchk, sizeof(im.cchk));
+                    img_cold(&im, put_mem, &d);
                 }
                 wb_len += total;
                 off += total;
@@ -690,11 +1061,9 @@ void lazymesh_evict_ex(uint8_t *mesh, uint32_t min, int lod) {
         } else if (!err) {
             if (wb_buf) /* entries below wb_base must be on the card (waits for the writer) */
                 err = wb_flush() < 0;
-            for (int i = 0; i < 3 && !err; i++) {
-                if (sz[i] && sceIoPwrite(cache_fd, p[i], sz[i], off) != (int)sz[i])
-                    err = 1;
-                off += sz[i];
-            }
+            if (!err)
+                err = img_hot(&im, put_card, &off) < 0 ||
+                      (im.t.cold && (put_card(&off, im.cchk, sizeof(im.cchk)) < 0 || img_cold(&im, put_card, &off) < 0));
             if (!err && wb_buf) {
                 wb_base = wb_abase = off;
                 wb_ent0 = ent_n + 1; /* this entry, added below */
@@ -710,7 +1079,10 @@ void lazymesh_evict_ex(uint8_t *mesh, uint32_t min, int lod) {
         cache_ent *c = &ents[e];
         c->lo = h.low64;
         c->hi = h.high64;
-        c->sz[0] = sz[0]; c->sz[1] = sz[1]; c->sz[2] = sz[2];
+        c->sz[0] = im.sz[0]; c->sz[1] = im.sz[1]; c->sz[2] = im.sz[2];
+        c->ext4 = im.ext >> 2;
+        c->cold4 = im.t.cold >> 2;
+        c->gh = im.t.gh;
         c->off = cache_end;
         ent_map_add(e);
         ent_n++;
@@ -730,19 +1102,24 @@ void lazymesh_evict_ex(uint8_t *mesh, uint32_t min, int lod) {
     r->lod = lod ? 1 : 0;
     if (lod) {
         stat_lod_n++;
-        stat_lod_bytes += total;
+        stat_lod_bytes += hot;
     }
-    for (int i = 0; i < 3; i++) {
-        void **v = (void **)(mesh + vec_off[i]);
-        if (v[0])
-            free_warband(v[0]);
-        v[0] = v[1] = v[2] = NULL;
-    }
+    mesh_strip(mesh, &im);
     lazy_count++;
     evict_seq++;
     lz_gen_bump();
-    stat_evicted += total >> 10;
-    stat_live += total >> 10;
+    stat_evicted += hot >> 10;
+    stat_live += hot >> 10;
+    if (im.ext) {
+        xt_skin_b += im.t.skin;
+        xt_skin_n += im.t.skin != 0;
+        xt_key_b += im.keyb;
+        xt_key_n += im.t.nkeys != 0;
+        xt_grp_b += im.npair * 8;
+        xt_grp_n += im.t.cold != 0;
+        xt_ext_live += im.ext;
+        xt_cold_live += im.t.cold;
+    }
     if ((lazy_count & 511) == 1)
         log_stats("evict");
     plk_unlock(&lz_mutex, PLK_LZ);
@@ -958,12 +1335,11 @@ static inline uint32_t gh_key(const XXH128_hash_t *h) {
     uint32_t k = (uint32_t)h->low64 ^ (uint32_t)(h->high64 >> 32);
     return k ? k : 1;
 }
-static uint32_t gamma_key_now(uint8_t *mesh, const uint32_t sz[3]) {
-    void *p[3];
-    for (int k = 0; k < 3; k++)
-        p[k] = *(void **)(mesh + vec_off[k]);
+static uint32_t gamma_key_now(uint8_t *mesh, const cache_ent *c) {
+    mesh_img im;
+    img_get(mesh, &im, c);
     XXH128_hash_t h;
-    hash_vecs(p, sz, &h);
+    img_hash(&im, &h);
     return gh_key(&h);
 }
 
@@ -986,7 +1362,7 @@ static rel_rec *rel_find(uint8_t *mesh, int insert) {
 
 static void rel_drop(rel_rec *x) {
     const cache_ent *c = &ents[x->ent];
-    uint32_t kb = (c->sz[0] + c->sz[1] + c->sz[2]) >> 10;
+    uint32_t kb = ent_hot(c) >> 10;
     rel_kb = rel_kb > kb ? rel_kb - kb : 0;
     if (rel_n)
         rel_n--;
@@ -995,8 +1371,8 @@ static void rel_drop(rel_rec *x) {
 }
 
 /* ---- one pread per mesh ------------------------------------------------------------------
- * An entry's three vectors lie back to back on the card (corners, vertices, faces, written in that
- * order at evict time). Measured: 732 preads for 244 meshes in a field load, 1.78 ms each, about
+ * An entry's three vectors lie back to back on the card (corners, vertices, faces, then the ext part,
+ * written in that order at evict time). Measured: 732 preads for 244 meshes in a field load, 1.78 ms each, about
  * 0.75 ms of it per call whatever the size (fit over the size classes: ~0.75 ms + ~0.11 ms/KB).
  * Here the whole entry is read with one pread into one buffer, the same XXH3_128 key is checked over
  * it (XXH3 over the concatenation = the streamed hash of the three vectors, host test c48_test.c),
@@ -1009,18 +1385,19 @@ typedef struct {
 } lzr_t;
 #define LZ_NOW() sceKernelGetProcessTimeLow()
 
-/* Reads cache entry c into buf[3] (NULL for an empty vector) and checks its key. soft: blocks from
- * warband_alloc_soft (prefetch worker), else malloc_warband. timed: fills t. Returns 1 ok, 0 no
- * memory or read failed, -1 hash mismatch; on failure nothing stays allocated. Takes no lock (but
- * cache_pread takes lz_mutex for an entry still in the write buffer). */
-static int entry_read(const cache_ent *c, void *buf[3], int soft, int timed, lzr_t *t) {
-    buf[0] = buf[1] = buf[2] = NULL;
-    uint32_t total = c->sz[0] + c->sz[1] + c->sz[2];
+/* Reads cache entry c into buf[4] (corners, vertices, faces, ext part; NULL for an empty one) and
+ * checks its key. soft: blocks from warband_alloc_soft (prefetch worker), else malloc_warband. timed:
+ * fills t. Returns 1 ok, 0 no memory or read failed, -1 hash mismatch; on failure nothing stays
+ * allocated. Takes no lock (but cache_pread takes lz_mutex for an entry still in the write buffer). */
+static int entry_read(const cache_ent *c, void *buf[4], int soft, int timed, lzr_t *t) {
+    buf[0] = buf[1] = buf[2] = buf[3] = NULL;
+    const uint32_t sz[4] = { c->sz[0], c->sz[1], c->sz[2], (uint32_t)c->ext4 << 2 };
+    uint32_t total = ent_hot(c);
     if (!total)
         return 0;
     XXH128_hash_t h;
     if (lz_one_on) {
-        int k = c->sz[0] ? 0 : c->sz[1] ? 1 : 2; /* first non-empty vector: its data starts the buffer */
+        int k = sz[0] ? 0 : sz[1] ? 1 : sz[2] ? 2 : 3; /* first non-empty vector: its data starts the buffer */
         uint32_t a = timed ? LZ_NOW() : 0;
         uint8_t *big = soft ? warband_alloc_soft(total) : malloc_warband(total);
         uint32_t b = timed ? LZ_NOW() : 0;
@@ -1043,27 +1420,27 @@ static int entry_read(const cache_ent *c, void *buf[3], int soft, int timed, lzr
             free_warband(big);
             return -1;
         }
-        uint32_t off = c->sz[k];
-        for (int i = k + 1; i < 3; i++) {
-            if (!c->sz[i])
+        uint32_t off = sz[k];
+        for (int i = k + 1; i < 4; i++) {
+            if (!sz[i])
                 continue;
-            buf[i] = soft ? warband_alloc_soft(c->sz[i]) : malloc_warband(c->sz[i]);
+            buf[i] = soft ? warband_alloc_soft(sz[i]) : malloc_warband(sz[i]);
             if (!buf[i]) {
-                for (int j = 0; j < 3; j++)
+                for (int j = 0; j < 4; j++)
                     if (buf[j])
                         free_warband(buf[j]);
                 free_warband(big);
-                buf[0] = buf[1] = buf[2] = NULL;
+                buf[0] = buf[1] = buf[2] = buf[3] = NULL;
                 return 0;
             }
-            memcpy(buf[i], big + off, c->sz[i]);
-            off += c->sz[i];
+            memcpy(buf[i], big + off, sz[i]);
+            off += sz[i];
         }
-        if (total > c->sz[k]) {
+        if (total > sz[k]) {
             if (soft) {
-                big = warband_shrink_soft(big, c->sz[k]);
+                big = warband_shrink_soft(big, sz[k]);
             } else {
-                void *q = realloc_warband(big, c->sz[k]);
+                void *q = realloc_warband(big, sz[k]);
                 if (q) /* NULL (spill mode, no room for the copy): the block keeps its slack */
                     big = q;
             }
@@ -1072,43 +1449,43 @@ static int entry_read(const cache_ent *c, void *buf[3], int soft, int timed, lzr
         return 1;
     }
     uint32_t off = c->off;
-    for (int i = 0; i < 3; i++) {
-        if (!c->sz[i])
+    for (int i = 0; i < 4; i++) {
+        if (!sz[i])
             continue;
         uint32_t a = timed ? LZ_NOW() : 0;
-        buf[i] = soft ? warband_alloc_soft(c->sz[i]) : malloc_warband(c->sz[i]);
+        buf[i] = soft ? warband_alloc_soft(sz[i]) : malloc_warband(sz[i]);
         uint32_t b = timed ? LZ_NOW() : 0;
-        int got = buf[i] ? cache_pread(buf[i], c->sz[i], off, !soft) : -1;
+        int got = buf[i] ? cache_pread(buf[i], sz[i], off, !soft) : -1;
         if (timed) {
             t->us_m += b - a;
             t->us_p += LZ_NOW() - b;
             t->n_p++;
         }
-        if (!buf[i] || got != (int)c->sz[i]) {
+        if (!buf[i] || got != (int)sz[i]) {
             for (int j = 0; j <= i; j++)
                 if (buf[j])
                     free_warband(buf[j]);
-            buf[0] = buf[1] = buf[2] = NULL;
+            buf[0] = buf[1] = buf[2] = buf[3] = NULL;
             return 0;
         }
-        off += c->sz[i];
+        off += sz[i];
     }
     uint32_t h0 = timed ? LZ_NOW() : 0;
-    hash_vecs(buf, c->sz, &h);
+    hash_vecs(buf, sz, 4, &h);
     if (timed)
         t->us_h += LZ_NOW() - h0;
     if (h.low64 != c->lo || h.high64 != c->hi) {
-        for (int j = 0; j < 3; j++)
+        for (int j = 0; j < 4; j++)
             if (buf[j])
                 free_warband(buf[j]);
-        buf[0] = buf[1] = buf[2] = NULL;
+        buf[0] = buf[1] = buf[2] = buf[3] = NULL;
         return -1;
     }
     return 1;
 }
 
 /* prefetch (below): a buffer set the worker read and checked for this entry, or 0 */
-static int pf_take(unsigned ent, void *buf[3]);
+static int pf_take(unsigned ent, void *buf[4]);
 static void hot_note(unsigned ent);
 static volatile int hot_rec_on;
 static volatile uint32_t pfs_hit, pfs_hit_b;
@@ -1125,8 +1502,8 @@ static int reload_one(uint8_t *mesh) {
     const cache_ent *c = &ents[r->ent];
     if (BIT_GET(ent_bad, r->ent))  /* failed its check before: stays empty */
         return 0;
-    uint32_t total = c->sz[0] + c->sz[1] + c->sz[2];
-    void *buf[3] = { NULL, NULL, NULL };
+    uint32_t total = ent_hot(c);
+    void *buf[4] = { NULL, NULL, NULL, NULL };
     /* [loadprof]: inside the load window malloc, pread and hash are timed apart */
     int lpw = lp_win;
     lzr_t lt = { 0, 0, 0, 0 };
@@ -1150,12 +1527,32 @@ static int reload_one(uint8_t *mesh) {
             return 0;
         }
     }
+    ext_set xs;
+    memset(&xs, 0, sizeof(xs));
+    if (buf[3] && !ext_open(mesh, buf[3], (uint32_t)c->ext4 << 2, &xs)) {
+        lz_reload_fail_n++;
+        sceClibPrintf("[lazy] skin/key data not restored (%u bytes), mesh %p stays empty\n",
+                      (unsigned)c->ext4 << 2, mesh);
+        for (int i = 0; i < 3; i++)
+            if (buf[i])
+                free_warband(buf[i]);
+        return 0;
+    }
     pg3_m2m_barrier(); /* no queued merge may be reading this mesh's vectors */
-    for (int i = 0; i < 3; i++) {
+    /* skin weights and keys first, faces last: deform_mesh_Imp compares corners with weights, and
+     * rglMesh::render takes a mesh with faces as resident, both without the lock */
+    ext_install(mesh, &xs);
+    __sync_synchronize();
+    static const uint8_t order[3] = { 1, 0, 2 };
+    for (int k = 0; k < 3; k++) {
+        int i = order[k];
         void **v = (void **)(mesh + vec_off[i]);
+        if (i == 2)
+            __sync_synchronize();
         v[0] = buf[i];
         v[1] = v[2] = buf[i] ? (uint8_t *)buf[i] + c->sz[i] : NULL;
     }
+    xt_ext_live -= (uint32_t)c->ext4 << 2;
     int gamma = r->gamma;
     if (r->lod) {
         stat_lod_rel_n++;
@@ -1170,7 +1567,7 @@ static int reload_one(uint8_t *mesh) {
     if (gamma && remove_gamma_orig) {
         remove_gamma_orig(mesh);
         if (gamma_re_on()) /* the key of the data right after the pass */
-            gk = gamma_key_now(mesh, c->sz);
+            gk = gamma_key_now(mesh, c);
     }
     {
         rel_rec *x = rel_find(mesh, 1);
@@ -1261,21 +1658,18 @@ int lazymesh_reevict(lazy_reevict_t *o, int flags) {
             o->changed++;
             continue;
         }
-        uint32_t sz[3];
-        void *p[3];
-        for (int k = 0; k < 3; k++) {
-            void **v = (void **)(mesh + vec_off[k]);
-            p[k] = v[0];
-            sz[k] = (uintptr_t)v[1] - (uintptr_t)v[0];
-        }
-        if (sz[0] != c->sz[0] || sz[1] != c->sz[1] || sz[2] != c->sz[2] || !(sz[0] | sz[1] | sz[2])) {
+        mesh_img im;
+        img_get(mesh, &im, c);
+        const uint32_t *sz = im.sz;
+        if (sz[0] != c->sz[0] || sz[1] != c->sz[1] || sz[2] != c->sz[2] || !(sz[0] | sz[1] | sz[2]) ||
+            im.ext != (uint32_t)c->ext4 << 2) {
             o->changed++;
             o->ch_size++;
-            o->ch_kb += (sz[0] + sz[1] + sz[2]) >> 10;
+            o->ch_kb += im.hot >> 10;
             continue;
         }
         XXH128_hash_t h;
-        hash_vecs(p, sz, &h);
+        img_hash(&im, &h);
         int regamma = 0;
         if (h.low64 != c->lo || h.high64 != c->hi) {
             /* changed only by the gamma pass at its reload: emptied, the next reload redoes it */
@@ -1283,7 +1677,7 @@ int lazymesh_reevict(lazy_reevict_t *o, int flags) {
             if (!gk || !gamma_re_on() || gh_key(&h) != gk) {
                 o->changed++; /* changed since the reload (vertex colours...): stays in RAM */
                 o->ch_gamma += gk != 0;
-                o->ch_kb += (sz[0] + sz[1] + sz[2]) >> 10;
+                o->ch_kb += im.hot >> 10;
                 continue;
             }
             regamma = 1;
@@ -1295,13 +1689,9 @@ int lazymesh_reevict(lazy_reevict_t *o, int flags) {
         r->ent = x->ent;
         r->gamma = (uint8_t)regamma;
         r->lod = x->lod;
-        for (int k = 0; k < 3; k++) {
-            void **v = (void **)(mesh + vec_off[k]);
-            if (v[0])
-                free_warband(v[0]);
-            v[0] = v[1] = v[2] = NULL;
-        }
-        uint32_t kb = (sz[0] + sz[1] + sz[2]) >> 10;
+        mesh_strip(mesh, &im);
+        xt_ext_live += im.ext;
+        uint32_t kb = im.hot >> 10;
         lazy_count++;
         stat_live += kb;
         stat_reevicted += kb;
@@ -1340,7 +1730,7 @@ void lazymesh_split_kb(uint32_t *map_kb, uint32_t *mis_kb, uint32_t *map_n, uint
             if (!x->mesh || x->mesh == (uint8_t *)1)
                 continue;
             const cache_ent *c = &ents[x->ent];
-            uint32_t b = c->sz[0] + c->sz[1] + c->sz[2];
+            uint32_t b = ent_hot(c);
             if (x->map_used)
                 mk += b, mn++;
             else
@@ -1499,15 +1889,171 @@ void lazymesh_forget(uint8_t *mesh) {
     lazy_rec *r = find(mesh, 0);
     if (r) {
         const cache_ent *c = &ents[r->ent];
-        stat_live -= (c->sz[0] + c->sz[1] + c->sz[2]) >> 10;
+        stat_live -= ent_hot(c) >> 10;
+        xt_ext_live -= (uint32_t)c->ext4 << 2;
+        xt_cold_live -= ent_cold(c);
         r->mesh = (uint8_t *)1;
         lazy_count--;
     }
     rel_rec *x = rel_find(mesh, 0); /* a destroyed mesh is no re-eviction candidate */
-    if (x)
+    if (x) {
+        xt_cold_live -= ent_cold(&ents[x->ent]);
         rel_drop(x);
+    }
     plk_unlock(&lz_mutex, PLK_LZ);
 }
+
+/* ---- vertex groups for generate_skin_data ---- */
+
+/* Entry that holds the groups of this mesh (pairs empty): its own, or that of the mesh it was copied
+ * from. Only base pointers read from the live mesh and its direct base are looked up, none is
+ * followed further (a base may be gone once the copy owns its data). Under lz_mutex. */
+static const cache_ent *grp_entry(uint8_t *mesh, const egroup *g, uint32_t ng) {
+    uint8_t *m = mesh;
+    for (int d = 0; d < 3 && m && m != (uint8_t *)1 && !((uintptr_t)m & 3); d++) {
+        lazy_rec *r = find(m, 0);
+        rel_rec *x = r ? NULL : rel_find(m, 0);
+        if (r || x) {
+            const cache_ent *c = &ents[r ? r->ent : x->ent];
+            const evec *o = (const evec *)(m + OFF_GRP);
+            if (!c->cold4 || !o->b || evec_len(o) != ng * sizeof(egroup))
+                return NULL;
+            for (uint32_t i = 0; i < ng; i++)
+                if (((const egroup *)o->b)[i].bone != g[i].bone)
+                    return NULL;
+            return c;
+        }
+        if (d < 2)
+            m = *(uint8_t **)(m + OFF_BASE);
+    }
+    return NULL;
+}
+
+/* Group array with its pairs behind it, one block; NULL: no memory, read failed or not these groups. */
+static egroup *grp_load(const cache_ent *c, const egroup *g, uint32_t ng) {
+    uint32_t n = ent_cold(c), head = ng * sizeof(egroup);
+    if (n < COLD_HDR + 4 * ng)
+        return NULL;
+    uint8_t *b = malloc_warband(head + n);
+    if (!b)
+        return NULL;
+    uint8_t *p = b + head;
+    uint32_t h[4];
+    int ok = cache_pread(p, n, c->off + ent_hot(c), 1) == (int)n;
+    if (ok) {
+        memcpy(h, p, sizeof(h));
+        uint64_t x = XXH3_64bits(p + 8, n - 8);
+        ok = h[0] == (uint32_t)x && h[1] == (uint32_t)(x >> 32) && (h[0] & 0x3FFFFF) == c->gh && h[2] == ng &&
+             COLD_HDR + 4 * (uint64_t)ng + 8 * (uint64_t)h[3] == n;
+    }
+    const uint32_t *cnt = (const uint32_t *)(p + COLD_HDR);
+    uint8_t *q = p + COLD_HDR + 4 * ng;
+    egroup *o = (egroup *)b;
+    for (uint32_t i = 0; ok && i < ng; i++) {
+        if (cnt[i] > (uint32_t)(p + n - q) / 8) {
+            ok = 0;
+            break;
+        }
+        o[i].bone = g[i].bone;
+        o[i].w.b = q;
+        q += cnt[i] * 8;
+        o[i].w.e = o[i].w.c = q;
+    }
+    if (!ok) {
+        free_warband(b);
+        return NULL;
+    }
+    return o;
+}
+
+static void (*gen_skin_orig)(uint8_t *mesh);
+static void gen_skin_hook(uint8_t *mesh) {
+    evec *gv = (evec *)(mesh + OFF_GRP);
+    const egroup *g = (const egroup *)gv->b;
+    uint32_t ng = evec_len(gv) / sizeof(egroup), i = 0;
+    while (i < ng && g[i].w.b == g[i].w.e)
+        i++;
+    if (!xt_on || i < ng || !ng) { /* no groups, or pairs in place (rglMesh::read) */
+        gen_skin_orig(mesh);
+        return;
+    }
+    plk_lock(&lz_mutex, PLK_LZ);
+    const evec *co = (const evec *)(mesh + vec_off[0]), *sk = (const evec *)(mesh + OFF_SKIN);
+    if (find(mesh, 0) || (rel_find(mesh, 0) && evec_len(sk) / 20 >= evec_len(co) / 72)) {
+        xt_gen_skip++; /* evicted, or a reload was putting the data in place while the caller compared */
+        plk_unlock(&lz_mutex, PLK_LZ);
+        return;
+    }
+    const cache_ent *c = grp_entry(mesh, g, ng);
+    egroup *t = c ? grp_load(c, g, ng) : NULL;
+    if (t) {
+        evec keep = *gv;
+        gv->b = (uint8_t *)t;
+        gv->e = gv->c = (uint8_t *)(t + ng);
+        gen_skin_orig(mesh);
+        *gv = keep;
+        free_warband(t);
+        xt_gen_n++;
+    } else {
+        /* the engine's result for a mesh with bones and no pairs: all weights 0 */
+        if (xt_gen_fail++ < 8)
+            sceClibPrintf("[skinout] groups of mesh %p not found (%s, %u bones)\n", mesh, c ? "read failed" : "no entry",
+                          (unsigned)ng);
+        gen_skin_orig(mesh);
+    }
+    plk_unlock(&lz_mutex, PLK_LZ);
+}
+
+/* ---- skinout_chk (development) ----
+ * Every reader of skin weights and keys passes here with its mesh; one whose data owner is evicted,
+ * or back without weights/keys, is counted and the first 8 are logged with the caller. what: 0 CPU
+ * or palette skinning, 1 key interpolation, 2 VB fill, 3 copy of the weights, 4 copy of the keys. */
+#ifndef WARBAND_RELEASE
+void lazymesh_chk(uint8_t *mesh, int what, uintptr_t ra) {
+    static const char *const nm[5] = { "skinning", "key interpolation", "VB fill", "skin copy", "key copy" };
+    if (!mesh || !lz_open)
+        return;
+    uint8_t *o = mesh;
+    for (int d = 0; what < 3 && o && !o[OFF_OWN_C] && d < 8; d++)
+        o = *(uint8_t **)(o + OFF_BASE);
+    if (!o)
+        return;
+    uint32_t nk = *(const uint32_t *)(o + OFF_IPON);
+    if (what == 1 && (!nk || *(const float *)(mesh + OFF_IPO - 4) == *(const float *)(mesh + OFF_IPO - 8)))
+        return; /* the engine's first tests: nothing is read */
+    const char *bad = NULL;
+    plk_lock(&lz_mutex, PLK_LZ);
+    xt_chk_n++;
+    lazy_rec *r = find(o, 0);
+    rel_rec *x = r ? NULL : rel_find(o, 0);
+    if (r) {
+        if (ents[r->ent].ext4)
+            bad = "evicted";
+    } else if (x && ents[x->ent].ext4) {
+        uint32_t nc = evec_len((const evec *)(o + vec_off[0])) / 72;
+        const ekey *k = *(const ekey *const *)(o + OFF_IPO);
+        if (evec_len((const evec *)(o + OFF_GRP)) && evec_len((const evec *)(o + OFF_SKIN)) / 20 < nc)
+            bad = "resident without weights";
+        else if (nk && k && evec_len((const evec *)(o + vec_off[1])) && !evec_len(&k[0].v[0]))
+            bad = "resident without keys";
+    }
+    unsigned hit = bad ? ++xt_chk_hit : 0;
+    plk_unlock(&lz_mutex, PLK_LZ);
+    if (hit && hit <= 8)
+        sceClibPrintf("[skinout] chk hit %u: %s, mesh %p owner %p %s, caller lib+0x%x\n", hit, nm[what], mesh, o, bad,
+                      (unsigned)(ra - so_mod.text_base));
+}
+static void *(*skin_cp_orig)(void *d, uint8_t *s);
+static void *skin_cp_hook(void *d, uint8_t *s) {
+    lazymesh_chk(s - OFF_SKIN, 3, (uintptr_t)__builtin_return_address(0));
+    return skin_cp_orig(d, s);
+}
+static void *(*ipo_cp_orig)(void *d, uint8_t *s);
+static void *ipo_cp_hook(void *d, uint8_t *s) {
+    lazymesh_chk(s - OFF_IPO, 4, (uintptr_t)__builtin_return_address(0));
+    return ipo_cp_orig(d, s);
+}
+#endif
 
 /* ---- prefetch worker -------------------------------------------------------------------
  * Measured: during setup_battle_scene the game thread reads 227-244 lazy meshes back (5.5-6.3 MB,
@@ -1562,7 +2108,7 @@ typedef struct {
     uint16_t ent;
     volatile uint8_t st;
     volatile uint8_t abandon;
-    void *buf[3];
+    void *buf[4];
 } pf_slot_t;
 static pf_slot_t pf[PF_MAX];
 static uint16_t pf_of_ent[ENT_MAX];      /* slot + 1 in the running job (pf_mutex) */
@@ -1731,7 +2277,7 @@ static int ent_find_lo(uint64_t lo) {
     return -1;
 }
 
-static int pf_take(unsigned ent, void *buf[3]) {
+static int pf_take(unsigned ent, void *buf[4]) {
     if (!pf_live || ent >= ENT_MAX)
         return 0;
     uint32_t t0 = 0;
@@ -1742,11 +2288,10 @@ static int pf_take(unsigned ent, void *buf[3]) {
         pf_slot_t *s = k ? &pf[k - 1] : NULL;
         int st = s ? s->st : PF_NONE;
         if (st == PF_READY) {
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < 4; i++)
                 buf[i] = s->buf[i], s->buf[i] = NULL;
             s->st = PF_TAKEN;
-            const cache_ent *c = &ents[ent];
-            pf_held -= c->sz[0] + c->sz[1] + c->sz[2];
+            pf_held -= ent_hot(&ents[ent]);
             got = 1;
         } else if (st == PF_QUEUED) {
             s->st = PF_SKIPPED; /* needed now: the caller reads it, the worker passes it */
@@ -1800,7 +2345,7 @@ static void pf_run(void) {
         pf_slot_t *s = &pf[pf_n];
         s->ent = (uint16_t)e;
         s->abandon = 0;
-        s->buf[0] = s->buf[1] = s->buf[2] = NULL;
+        memset(s->buf, 0, sizeof(s->buf));
         s->st = PF_QUEUED;
         pf_of_ent[e] = (uint16_t)(++pf_n);
     }
@@ -1814,7 +2359,7 @@ static void pf_run(void) {
     for (int i = 0; i < pf_n && !pf_stop; i++) {
         pf_slot_t *s = &pf[i];
         const cache_ent *c = &ents[s->ent];
-        uint32_t total = c->sz[0] + c->sz[1] + c->sz[2];
+        uint32_t total = ent_hot(c);
         sceKernelLockLwMutex(&pf_mutex, 1, NULL);
         if (s->st != PF_QUEUED) {
             sceKernelUnlockLwMutex(&pf_mutex, 1);
@@ -1833,14 +2378,14 @@ static void pf_run(void) {
         s->st = PF_READING;
         pf_held += total;
         sceKernelUnlockLwMutex(&pf_mutex, 1);
-        void *buf[3];
+        void *buf[4];
         uint32_t r0 = sceKernelGetProcessTimeLow();
         int rc = entry_read(c, buf, 1, 0, NULL);
         uint32_t r_us = sceKernelGetProcessTimeLow() - r0;
-        void *drop[3] = { NULL, NULL, NULL };
+        void *drop[4] = { NULL, NULL, NULL, NULL };
         sceKernelLockLwMutex(&pf_mutex, 1, NULL);
         if (rc == 1 && !s->abandon && !pf_stop) {
-            for (int k = 0; k < 3; k++)
+            for (int k = 0; k < 4; k++)
                 s->buf[k] = buf[k];
             s->st = PF_READY;
             pfs_read++;
@@ -1848,7 +2393,7 @@ static void pf_run(void) {
             pfs_read_us += r_us;
         } else {
             if (rc == 1)
-                for (int k = 0; k < 3; k++)
+                for (int k = 0; k < 4; k++)
                     drop[k] = buf[k];
             s->st = PF_FAILED;
             pf_held -= total;
@@ -1856,7 +2401,7 @@ static void pf_run(void) {
                 pfs_fail++;
         }
         sceKernelUnlockLwMutex(&pf_mutex, 1);
-        for (int k = 0; k < 3; k++)
+        for (int k = 0; k < 4; k++)
             if (drop[k])
                 free_warband(drop[k]);
         if (rc == 0) { /* no newlib room (or a read error): this job ends here */
@@ -1878,15 +2423,14 @@ static void pf_run(void) {
         pf_slot_t *s = &pf[i];
         pf_of_ent[s->ent] = 0;
         if (s->st == PF_READY) {
-            const cache_ent *c = &ents[s->ent];
             pfs_unused++;
-            pfs_unused_b += c->sz[0] + c->sz[1] + c->sz[2];
+            pfs_unused_b += ent_hot(&ents[s->ent]);
             sceKernelUnlockLwMutex(&pf_mutex, 1);
-            for (int k = 0; k < 3; k++)
+            for (int k = 0; k < 4; k++)
                 if (s->buf[k])
                     free_warband(s->buf[k]);
             sceKernelLockLwMutex(&pf_mutex, 1, NULL);
-            s->buf[0] = s->buf[1] = s->buf[2] = NULL;
+            memset(s->buf, 0, sizeof(s->buf));
         }
         s->st = PF_NONE;
     }
@@ -2431,5 +2975,21 @@ int lazymesh_patch(void) {
          0xE92D4830, 0xE1A04000);
     HOOK("_ZN7rglMesh6renderEP17rglRender_contextRK15rglMatrix_frame", render_hook, render_orig,
          0xE92D4BF0, 0xE24DD0D8);
+    if (!port_flag("noskinout")) {
+        int all = ok;
+        ok = 1;
+        HOOK("_ZN7rglMesh18generate_skin_dataEv", gen_skin_hook, gen_skin_orig, 0xE92D4FF0, 0xE24DD0B4);
+        xt_on = ok; /* without it the groups could not come back: all three kinds stay in RAM */
+#ifndef WARBAND_RELEASE
+        if (xt_on && port_flag("skinout_chk")) {
+            HOOK("_ZNSt6vectorI19rglCorner_skin_dataSaIS0_EEaSERKS2_", skin_cp_hook, skin_cp_orig, 0xE92D4BF0,
+                 0xE1A09000);
+            HOOK("_ZN6rglIpoI13rglVertex_keyEaSERKS1_", ipo_cp_hook, ipo_cp_orig, 0xE92D41F0, 0xE1A08001);
+            lz_xt_chk = 1;
+        }
+#endif
+        ok = all;
+    }
+    sceClibPrintf("[skinout] %s%s\n", xt_on ? "on" : "off", lz_xt_chk ? ", check mode" : "");
     return ok;
 }
