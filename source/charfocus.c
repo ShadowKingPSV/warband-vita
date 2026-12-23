@@ -448,7 +448,7 @@ static void label_text(uint8_t *lbl, const char *txt) {
 static void tri_label(uint8_t *w, int takeall) {
     uint8_t *lbl = *(uint8_t **)(w + IW_TRI_LABEL);
     if (!lbl || !lbl_str_ctor || !lbl_str_dtor) return;
-    if (lbl != lbl_last_w) { lbl_last_w = lbl; lbl_last = -1; }   /* activate made a new label */
+    if (lbl != lbl_last_w) { lbl_last_w = lbl; lbl_last = -1; }
     if (takeall == lbl_last) return;
     int first = lbl_last < 0;
     lbl_last = takeall;
@@ -457,6 +457,14 @@ static void tri_label(uint8_t *w, int takeall) {
     uint8_t *sq = *(uint8_t **)(w + IW_SQ_LABEL);
     if (tr && first && sq)
         label_text(sq, "Al/Ver");
+}
+
+/* Opening the inventory makes new labels with the engine's texts, often at the old address. */
+static uint32_t (*iactivate_orig)(uint8_t *w);
+static uint32_t iactivate_hook(uint8_t *w) {
+    lbl_last_w = NULL;
+    lbl_last = -1;
+    return iactivate_orig(w);
 }
 
 static int icheck_hook(uint8_t *w, float dt) {
@@ -509,5 +517,9 @@ void charfocus_patch(void) {
     static const uint32_t ix[2] = { 0xE92D4FF0, 0xE24DDFD3 }; /* push {r4-fp,lr}; sub sp, #0x34c */
     if (ichk && icheck_slot && irefresh && skills_p && pkeys && wman && is_over && inv_table[0] == 30 && inv_table[10] == 96)
         icheck_orig = (void *)make_trampoline(ichk, (uintptr_t)&icheck_hook, ix);
+    static const uint32_t ax[2] = { 0xE92D4FF0, 0xED2D8B0A }; /* push {r4-fp,lr}; vpush {d8-d12} */
+    uintptr_t iact = so_symbol(&so_mod, "_ZN16Inventory_window8activateEv"); /* 0x2fad9c */
+    if (icheck_orig && iact)
+        iactivate_orig = (void *)make_trampoline(iact, (uintptr_t)&iactivate_hook, ax);
     sceClibPrintf("[lootall] %s\n", icheck_orig ? "on" : "OFF");
 }
