@@ -830,7 +830,51 @@ static void set_key_body(uint32_t *key, const void *str) {
 static int memgov_squeeze(unsigned want, const char *what);
 static void (*recompute_orig)(uint8_t *mf);
 static void mf_reserve_scene(uint8_t *mf);
+/* The edges recompute will append, counted the way it pairs them (0xe364c-0xe3824): corner a->b is
+ * new unless b->a came before it and is still in a's row of 32. 0: not counted (no room, odd data). */
+static uint32_t edges_exact(uint8_t *mf, uint32_t corners) {
+    uint8_t *fb = *(uint8_t **)(mf + 0xc), *fe = *(uint8_t **)(mf + 0x10);
+    uint32_t nv = (uint32_t)(*(uint8_t **)(mf + 4) - *(uint8_t **)mf) / 36, made = 0;
+    uint32_t *start = new_warband((2 * nv + 1 + corners) * 4);
+    if (!start)
+        return 0;
+    uint32_t *cnt = start + nv + 1, *row = cnt + nv;
+    memset(start, 0, (2 * nv + 1) * 4);
+    for (uint8_t *f = fb; f < fe; f += 136) {
+        int n = *(int *)f;
+        uint32_t *v = (uint32_t *)(f + 4);
+        for (int i = 0; i < n; i++) {
+            if (n > 4 || v[i] >= nv) {
+                free_warband(start);
+                return 0;
+            }
+            start[v[i] + 1]++;
+        }
+    }
+    for (uint32_t i = 0; i < nv; i++)
+        start[i + 1] += start[i];
+    for (uint8_t *f = fb; f < fe; f += 136) {
+        int n = *(int *)f;
+        uint32_t *v = (uint32_t *)(f + 4);
+        for (int i = 0; i < n; i++) {
+            uint32_t a = v[i], b = v[i + 1 < n ? i + 1 : 0], k = 0;
+            if (a != b)
+                while (k < cnt[a] && row[start[a] + k] != b)
+                    k++;
+            else
+                k = cnt[a];
+            if (k < cnt[a])
+                continue;
+            made++;
+            if (cnt[b] < 32)
+                row[start[b] + cnt[b]++] = a;
+        }
+    }
+    free_warband(start);
+    return made;
+}
 static void recompute_hook(uint8_t *mf) {
+    uint32_t end_want = 0;
     int lp_t = 0, lp_b = LPB_RECOMP;
     if (lp_win) { /* [loadprof]: build_manifold's call (0x11d880) and setup_battle_scene's (0xd9b6c) apart */
         uintptr_t lr_ = (uintptr_t)__builtin_return_address(0) - so_mod.text_base;
@@ -848,7 +892,9 @@ static void recompute_hook(uint8_t *mf) {
                     corners += (uint32_t)(n < 32 ? n : 32);
             }
             uint32_t have = (uint32_t)(e[1] - e[0]) / 36, cap = (uint32_t)(e[2] - e[0]) / 36;
-            uint32_t want = have + corners;
+            uint32_t made = corners >= 16384 ? edges_exact(mf, corners) : 0;
+            uint32_t want = have + (made ? made : corners);
+            end_want = made ? want : 0;
             if (want > cap && want < (64u << 20) / 36) {
                 uint8_t *nb = new_warband(want * 36);
                 if (!nb && memgov_squeeze(want * 36, "manifold edges"))
@@ -881,6 +927,11 @@ static void recompute_hook(uint8_t *mf) {
     lp_t = lp_enter(lp_b);
     recompute_orig(mf);
     lp_leave(lp_t);
+    if (end_want) {
+        uint32_t got = (uint32_t)(*(uint8_t **)(mf + 0x1c) - *(uint8_t **)(mf + 0x18)) / 36;
+        if (got != end_want)
+            sceClibPrintf("[gov] manifold edges: counted %u, engine made %u\n", (unsigned)end_want, (unsigned)got);
+    }
     if ((uintptr_t)__builtin_return_address(0) - so_mod.text_base == 0x11d884)
         mf_reserve_scene(mf); /* the terrain is in, the props come next */
 }
@@ -944,6 +995,8 @@ static void mf_pregrow(uint8_t **v, unsigned n, unsigned elem) {
     if (size + n <= cap || size * elem < (512u << 10))
         return;
     size_t add = size / 8 > n ? size / 8 : n;
+    if (size > 60000 && add > 2000 && n < 2000)
+        add = 2000; /* a finished scene: only stragglers follow */
     size_t want = size + add;
     if (want * elem >= (64u << 20))
         return;
@@ -978,16 +1031,20 @@ static void mf_pregrow(uint8_t **v, unsigned n, unsigned elem) {
  * and leaves holes no later block fits in: out of memory at 59000 faces (device crash). The mod tool
  * writes vita_faces.txt, one line per heavy scene: name, faces and corners of its props. Both
  * vectors get their final size once, before the props. Without the file (Native) nothing changes. */
+void *warband_phy_block(unsigned size); /* warband.c */
 static void mf_reserve(uint8_t **v, unsigned add, unsigned elem, const char *what) {
     size_t size = (size_t)(v[1] - v[0]) / elem, cap = (size_t)(v[2] - v[0]) / elem;
     size_t want = size + add;
     if (!v[0] || want <= cap || want * elem >= (32u << 20))
         return;
-    uint8_t *nb = new_warband((unsigned)(want * elem));
+    uint8_t *nb = elem == 136 && want * elem >= (4u << 20) ? warband_phy_block((unsigned)(want * elem)) : NULL;
+    int phy = nb != NULL;
+    if (!nb)
+        nb = new_warband((unsigned)(want * elem));
     if (!nb && memgov_squeeze((unsigned)(want * elem), what))
         nb = new_warband((unsigned)(want * elem));
     sceClibPrintf("[gov] manifold %s of %s: %u, room for %u (%u KB)%s\n", what, g_scene, (unsigned)size, (unsigned)want,
-                  (unsigned)((want * elem) >> 10), nb ? "" : " NOT available");
+                  (unsigned)((want * elem) >> 10), !nb ? " NOT available" : phy ? " in vgl phy" : "");
     if (!nb)
         return;
     memcpy(nb, v[0], size * elem);
@@ -996,7 +1053,9 @@ static void mf_reserve(uint8_t **v, unsigned add, unsigned elem, const char *wha
     v[1] = nb + size * elem;
     v[2] = nb + want * elem;
 }
+static uint8_t *mf_resv; /* the scene's manifold when it was reserved, for the line at setup done */
 static void mf_reserve_scene(uint8_t *mf) {
+    mf_resv = NULL;
     static char *txt;
     static int tried;
     if (!gov_mfgrow_on || !g_scene[0])
@@ -1019,8 +1078,11 @@ static void mf_reserve_scene(uint8_t *mf) {
         if (!strncmp(p, g_scene, l) && p[l] == ' ') {
             char *e;
             unsigned faces = strtoul(p + l, &e, 10), corners = strtoul(e, NULL, 10);
-            mf_reserve((uint8_t **)(mf + 0xc), faces, 136, "faces");
-            mf_reserve((uint8_t **)mf, corners, 36, "vertices");
+            /* the trees come last (Terrain_generator::add_flora_bodies): room by the size of the terrain */
+            unsigned flora = (unsigned)(*(uint8_t **)(mf + 0x10) - *(uint8_t **)(mf + 0xc)) / 136 / 5;
+            mf_resv = mf;
+            mf_reserve((uint8_t **)(mf + 0xc), faces + flora, 136, "faces");
+            mf_reserve((uint8_t **)mf, corners + flora * 4, 36, "vertices");
             return;
         }
 }
@@ -1138,6 +1200,14 @@ void memgov_setup_done(void *mission) {
                   h.spill_mode ? "spill" : "newlib", KB(h.vgl_phy),
                   ok ? "OK" : h.nfree < (8u << 20) ? "LOW (newlib free < 8 MB)" : "LOW (spill full)",
                   g_big ? ", big scene" : "", (unsigned)((sceKernelGetProcessTimeWide() - g_t0) / 1000));
+    if (mf_resv) {
+        sceClibPrintf("[gov] manifold %s: %u of %u faces, %u of %u vertices used\n", g_scene,
+                      (unsigned)(*(uint8_t **)(mf_resv + 0x10) - *(uint8_t **)(mf_resv + 0xc)) / 136,
+                      (unsigned)(*(uint8_t **)(mf_resv + 0x14) - *(uint8_t **)(mf_resv + 0xc)) / 136,
+                      (unsigned)(*(uint8_t **)(mf_resv + 4) - *(uint8_t **)mf_resv) / 36,
+                      (unsigned)(*(uint8_t **)(mf_resv + 8) - *(uint8_t **)mf_resv) / 36);
+        mf_resv = NULL;
+    }
     unsigned mu, mc, mb, rn, rc, rw, rl;
     const char *ms;
     warband_mpb_stats(&mu, &mc, &mb, &ms);

@@ -499,6 +499,13 @@ static void *emerg_alloc(size_t size, uintptr_t lr, size_t keep, int no_vram) {
     emerg_fail_n++;
     return NULL;
 }
+/* memgov.c mf_reserve: the collision faces of a mod's heavy scene go to vitaGL's idle PHYCONT pool
+ * (cacheable, 14 MB free on average) while at least 5 MB of it stay free. free_warband() as any other. */
+void *warband_phy_block(unsigned size) {
+    if (vglMemFree(VGL_MEM_PHYCONT) < size + SPILL_HDR + (5u << 20))
+        return NULL;
+    return emerg_alloc(size, so_mod.text_base, 5u << 20, 1);
+}
 static inline size_t emerg_size(const void *p) {
     return ((const uint32_t *)p)[-4];
 }
