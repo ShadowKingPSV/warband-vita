@@ -36,6 +36,8 @@ class BRF:
         self.textures = []        # (name, flags)
         self.materials = []       # (name, [texture names])
         self.bodies = {}          # name -> face count
+        self.corners = 0          # polygon corners of the body being read
+        self.body_corners = {}    # name -> polygon corners
         try:
             self._parse()
         except (struct.error, IndexError, UnicodeDecodeError) as e:
@@ -132,9 +134,9 @@ class BRF:
             faces += n
             for _ in range(n):
                 self._skip(8)
-                self._array(4)
+                self.corners += self._array(4)
         elif kind == 'face':
-            self._array(12)
+            self.corners += self._array(12)
             faces += 1
             self._skip(4)
         elif kind == 'sphere':
@@ -186,7 +188,9 @@ class BRF:
                     # only core_shaders.brf has them (loaded by the engine, not module.ini)
                     raise BRFError('%s: shader section not read' % self.label)
                 elif sec == 'body':
+                    self.corners = 0
                     self.bodies[name] = self._body()
+                    self.body_corners[name] = self.corners
                 elif sec == 'skeleton':
                     for _ in range(self._u32()):
                         self._skip(4)

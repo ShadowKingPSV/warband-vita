@@ -56,12 +56,17 @@
  *    Visible change (terrain shape), so off unless the file is there; the line says what it would do.
  */
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/kernel/processmgr.h>
 #include <so_util/so_util.h>
 #include "bootcuts.h"
+#include "obbio.h"
+const char *port_module(void);
+int port_module_is_native(void);
 #include "ptick.h"
 #include "memgov.h"
 #include "hitch.h"
@@ -824,6 +829,7 @@ static void set_key_body(uint32_t *key, const void *str) {
 
 static int memgov_squeeze(unsigned want, const char *what);
 static void (*recompute_orig)(uint8_t *mf);
+static void mf_reserve_scene(uint8_t *mf);
 static void recompute_hook(uint8_t *mf) {
     int lp_t = 0, lp_b = LPB_RECOMP;
     if (lp_win) { /* [loadprof]: build_manifold's call (0x11d880) and setup_battle_scene's (0xd9b6c) apart */
@@ -875,6 +881,8 @@ static void recompute_hook(uint8_t *mf) {
     lp_t = lp_enter(lp_b);
     recompute_orig(mf);
     lp_leave(lp_t);
+    if ((uintptr_t)__builtin_return_address(0) - so_mod.text_base == 0x11d884)
+        mf_reserve_scene(mf); /* the terrain is in, the props come next */
 }
 
 /* ---- manifold face / vertex vectors: gentle growth instead of doubling-----------------------
@@ -965,6 +973,57 @@ static void mf_pregrow(uint8_t **v, unsigned n, unsigned elem) {
                       elem == 136 ? "faces" : "vertices", (unsigned)size, (unsigned)want,
                       (unsigned)((want * elem) >> 10), (unsigned)((size * 2 * elem) >> 10), k);
 }
+/* Mods: a town of a few hundred detailed houses appends 50000 faces to the terrain's (Gekokujo's
+ * scn_town_1_center: 61000 faces = 8 MB, 8 MB of vertices). Even gentle growth then holds two copies
+ * and leaves holes no later block fits in: out of memory at 59000 faces (device crash). The mod tool
+ * writes vita_faces.txt, one line per heavy scene: name, faces and corners of its props. Both
+ * vectors get their final size once, before the props. Without the file (Native) nothing changes. */
+static void mf_reserve(uint8_t **v, unsigned add, unsigned elem, const char *what) {
+    size_t size = (size_t)(v[1] - v[0]) / elem, cap = (size_t)(v[2] - v[0]) / elem;
+    size_t want = size + add;
+    if (!v[0] || want <= cap || want * elem >= (32u << 20))
+        return;
+    uint8_t *nb = new_warband((unsigned)(want * elem));
+    if (!nb && memgov_squeeze((unsigned)(want * elem), what))
+        nb = new_warband((unsigned)(want * elem));
+    sceClibPrintf("[gov] manifold %s of %s: %u, room for %u (%u KB)%s\n", what, g_scene, (unsigned)size, (unsigned)want,
+                  (unsigned)((want * elem) >> 10), nb ? "" : " NOT available");
+    if (!nb)
+        return;
+    memcpy(nb, v[0], size * elem);
+    free_warband(v[0]);
+    v[0] = nb;
+    v[1] = nb + size * elem;
+    v[2] = nb + want * elem;
+}
+static void mf_reserve_scene(uint8_t *mf) {
+    static char *txt;
+    static int tried;
+    if (!gov_mfgrow_on || !g_scene[0])
+        return;
+    if (!tried) {
+        tried = 1;
+        char path[160];
+        snprintf(path, sizeof(path), DATA_PATH "patch/Modules/%s/vita_faces.txt", port_module());
+        FILE *f = port_module_is_native() ? NULL : vio_fopen(path, "rb");
+        if (f) {
+            static char buf[16384];
+            size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+            fclose(f);
+            buf[n] = 0;
+            txt = buf;
+        }
+    }
+    size_t l = strlen(g_scene);
+    for (char *p = txt; p && *p; p = strchr(p, '\n'), p = p ? p + 1 : p)
+        if (!strncmp(p, g_scene, l) && p[l] == ' ') {
+            char *e;
+            unsigned faces = strtoul(p + l, &e, 10), corners = strtoul(e, NULL, 10);
+            mf_reserve((uint8_t **)(mf + 0xc), faces, 136, "faces");
+            mf_reserve((uint8_t **)mf, corners, 36, "vertices");
+            return;
+        }
+}
 static void face_app_hook(uint8_t **v, unsigned n) {
     mf_pregrow(v, n, 136);
     face_app_orig(v, n);
@@ -972,6 +1031,89 @@ static void face_app_hook(uint8_t **v, unsigned n) {
 static void vert_app_hook(uint8_t **v, unsigned n) {
     mf_pregrow(v, n, 36);
     vert_app_orig(v, n);
+}
+
+/* ---- recompute: one small block instead of 128 bytes per vertex -----------------------------
+ * rglManifold::recompute (0xe34fc) pairs the edges with a table: per vertex 32 edge numbers from
+ * new[128], all live until its end. 208000 vertices (Gekokujo's scn_town_1_center) = 27 MB for two
+ * seconds, on top of the finished scene: out of memory. A vertex's row gets at most one entry per
+ * face corner on that vertex (0xe37dc, once per corner and face, index below 32), so rows of exactly
+ * that length in one block hold the same data: 1 MB. The rows are filled at 0xe3574 and freed at
+ * 0xe3ee4; the code between is the engine's own. Off: nogov_rows. */
+static uint32_t *rows_block;
+static SceUID rows_tid;
+__attribute__((used)) uintptr_t rows_fill_ret_p, rows_free_ret_p;
+static int rows_said;
+__attribute__((used)) void rows_fill_c(uint8_t *mf, uint32_t **row, uint32_t *count, uint32_t nv) {
+    uint8_t *fb = *(uint8_t **)(mf + 0xc), *fe = *(uint8_t **)(mf + 0x10);
+    size_t corners = 0;
+    int ok = !rows_block;
+    for (uint8_t *f = fb; ok && f < fe; f += 136) {
+        int n = *(int *)f;
+        if (n > 4)
+            ok = 0; /* never seen; the face has room for 4 */
+        for (int i = 0; ok && i < n; i++)
+            if (((uint32_t *)(f + 4))[i] >= nv)
+                ok = 0;
+        corners += n > 0 ? n : 0;
+    }
+    uint32_t *b = ok ? new_warband((unsigned)((nv + corners) * 4)) : NULL;
+    if (!b) {
+        for (uint32_t i = 0; i < nv; i++) {
+            row[i] = new_warband(128);
+            count[i] = 0;
+        }
+        return;
+    }
+    rows_block = b;
+    rows_tid = sceKernelGetThreadId();
+    memset(count, 0, nv * 4);
+    for (uint8_t *f = fb; f < fe; f += 136)
+        for (int i = 0, n = *(int *)f; i < n; i++)
+            count[((uint32_t *)(f + 4))[i]]++;
+    for (uint32_t i = 0; i < nv; i++) {
+        row[i] = b;
+        b += count[i];
+    }
+    memset(count, 0, nv * 4);
+    if (nv > 60000 && rows_said++ < 8)
+        sceClibPrintf("[gov] recompute rows: %u vertices, %u KB instead of %u KB\n", (unsigned)nv,
+                      (unsigned)(corners >> 8), (unsigned)(nv >> 3));
+}
+__attribute__((used)) void rows_free_c(uint8_t *mf, uint32_t **row) {
+    if (rows_block && rows_tid == sceKernelGetThreadId()) {
+        free_warband(rows_block);
+        rows_block = NULL;
+        return;
+    }
+    uint32_t nv = (uint32_t)(*(uint8_t **)(mf + 4) - *(uint8_t **)mf) / 36;
+    for (uint32_t i = 0; i < nv; i++)
+        if (row[i])
+            free_warband(row[i]);
+}
+static __attribute__((naked, target("arm"))) void rows_fill_site(void) {
+    __asm__ volatile("mov r0, r9\n mov r1, r5\n mov r2, r6\n mov r3, r4\n"
+                     "bl rows_fill_c\n"
+                     "ldr ip, =rows_fill_ret_p\n ldr ip, [ip]\n bx ip\n .ltorg\n");
+}
+static __attribute__((naked, target("arm"))) void rows_free_site(void) {
+    __asm__ volatile("mov r4, r3\n mov r0, r9\n mov r1, r3\n"
+                     "bl rows_free_c\n"
+                     "mov r3, r4\n"
+                     "ldr ip, =rows_free_ret_p\n ldr ip, [ip]\n bx ip\n .ltorg\n");
+}
+static void rows_patch(uintptr_t recompute) {
+    uint32_t *a = (uint32_t *)(recompute + (0xe3574 - 0xe34fc)), *b = (uint32_t *)(recompute + (0xe3ee4 - 0xe34fc));
+    if (!recompute || port_flag("nogov_rows") || a[0] != 0xE3A07000 || a[1] != 0xE3A08000 || b[0] != 0xE3A06000 ||
+        b[1] != 0xE7930106) {
+        sceClibPrintf("[gov] recompute rows: engine's own (nogov_rows or site mismatch)\n");
+        return;
+    }
+    rows_fill_ret_p = recompute + (0xe3598 - 0xe34fc);
+    rows_free_ret_p = recompute + (0xe3f1c - 0xe34fc);
+    hook_addr((uintptr_t)a, (uintptr_t)&rows_fill_site);
+    hook_addr((uintptr_t)b, (uintptr_t)&rows_free_site);
+    sceClibPrintf("[gov] recompute rows: exact\n");
 }
 
 /* ---- setup done ------------------------------------------------------------------------------ */
@@ -1197,6 +1339,7 @@ void memgov_patch(void) {
     recompute_orig = (void *)(r ? make_trampoline(r, (uintptr_t)&recompute_hook, rx) : 0);
     if (!recompute_orig)
         gov_edges_on = 0;
+    rows_patch(r);
     {
         static const uint32_t fx[2] = { 0xE92D4FF0, 0xE24DD004 }; /* push {r4-fp,lr}; sub sp,sp,#4 (0x1070c0) */
         static const uint32_t vx[2] = { 0xE92D47F0, 0xE1A0A001 }; /* push {r4-sl,lr}; mov sl,r1 (0x1072f8) */

@@ -598,6 +598,40 @@ def lod_list(out, brfs):
     return len(names)
 
 
+def face_list(out, brfs):
+    """vita_faces.txt: faces and corners the props add to the collision mesh of each heavy scene.
+    The game reserves that room once (source/memgov.c mf_reserve_scene) instead of growing it."""
+    size = {}
+    for b in brfs:
+        for n, faces in b.bodies.items():
+            size.setdefault(n.lower(), (faces, b.body_corners[n]))
+    order = []
+    with open(os.path.join(out, 'scene_props.txt'), encoding='latin1') as f:
+        for l in f:
+            a = l.split()
+            if a and a[0].startswith('spr_'):
+                order.append((a[0].lower(), size.get(a[4].lower(), (0, 0))))
+    named = dict(reversed(order))
+    folder = os.path.join(out, 'SceneObj')
+    rows = []
+    for f in sorted(os.listdir(folder)) if os.path.isdir(folder) else ():
+        if not f.lower().endswith('.sco'):
+            continue
+        faces = corners = 0
+        try:
+            for i, n in props.sco_objects(os.path.join(folder, f)):
+                s = named.get(n) or (order[i][1] if not n and i < len(order) else (0, 0))
+                faces += s[0]
+                corners += s[1]
+        except (ValueError, struct.error):
+            continue
+        if faces >= 8000:
+            rows.append('%s %d %d\n' % (f[:-4].lower(), faces + 64, corners + 256))
+    with open(os.path.join(out, 'vita_faces.txt'), 'w', encoding='latin1', newline='\n') as f:
+        f.write(''.join(rows))
+    return len(rows)
+
+
 def menu_panel(out, rep):
     """The engine writes the main menu in black at the left (30..246 x 52..506 of 960x544). Over a
     dark picture (Nordlar) it cannot be read: a light panel is painted there."""
@@ -878,6 +912,7 @@ def main(argv):
         print('      ' + skin)
     common_brfs, _ = loaded_brfs(out, common)
     lod_list(out, common_brfs)
+    face_list(out, common_brfs)
     rep['materials'] = materials.run(out, common, os.path.join(game, 'main', 'Textures'), data_fallback, common_brfs)
     skies = materials.sky(out, common, data_fallback)
     if skies:
