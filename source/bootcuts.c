@@ -162,11 +162,14 @@ static int interesting(const char *n) {
  *                   changed (warband.c mpb_mark_broken), keeps that spill tier off on later boots;
  *   noloadprof, nohitch, nostrigprof  measurement-only parts, off in release: their tested off path;
  *   noshadowauto  the player's "shadows never on" switch (README), one getstat at start;
- *   reartouch     the player's rear touch weapon switch (README), one getstat at start. */
+ *   reartouch     the player's rear touch weapon switch (README), one getstat at start;
+ *   nofarcull     the player's "draw everything" switch (farcull.c), one getstat at start. */
 int port_flag(const char *name) {
     SceIoStat st;
     if (!strcasecmp(name, "install_repair"))
         return sceIoGetstat(DIR_PATH "/install_repair", &st) >= 0;
+    if (!strcasecmp(name, "nofarcull"))
+        return sceIoGetstat(DIR_PATH "/nofarcull", &st) >= 0;
     if (!strcasecmp(name, "gov_mpbss_broken"))
         return sceIoGetstat(DIR_PATH "/gov_mpbss_broken", &st) >= 0;
     if (!strcasecmp(name, "noshadowauto"))
