@@ -95,6 +95,7 @@ extern volatile uint32_t c87_gf_pend_bytes; /* c87.c: released, deleted at the n
 uint32_t gl_mt_pend_bytes(void);            /* gl_mt.c: dead meshes' buffers, back after the next swaps */
 /* vitaGL pool free as it will be at the first frame: free now + B's list + the deferred
  * deletes (the old scene's buffers at G1: no frame is presented during setup) */
+void warband_ph_log(const char *where);
 static size_t c87_vgl_free_soon(size_t *now, size_t *soon_extra) {
     size_t vf = vglMemFree(VGL_MEM_RAM) + vglMemFree(VGL_MEM_VRAM) + vglMemFree(VGL_MEM_PHYCONT);
     size_t x = (size_t)c87_gf_pend_bytes + gl_mt_pend_bytes();
@@ -381,6 +382,7 @@ static SceInt64 g2_t;
 volatile uint32_t memgov_map_nfree_kb;
 
 void memgov_left_mission(const char *why) {
+    warband_ph_log(why);
     int was_in = memgov_in_mission;
     memgov_in_mission = 0;
     if (was_in)
@@ -1282,6 +1284,7 @@ void memgov_setup_done(void *mission) {
     }
     unsigned mu, mc, mb, rn, rc, rw, rl;
     const char *ms;
+    warband_ph_log("scene ready");
     warband_mpb_stats(&mu, &mc, &mb, &ms);
     warband_rescue_stats(&rn, &rc, &rw, &rl);
     tabpool_t tp;

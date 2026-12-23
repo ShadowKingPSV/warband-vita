@@ -560,6 +560,8 @@ void so_patch(void) {
 	warband_mission_patch();
 	// Memory governor hooks (terrain key, manifold edge reserve), autosave verify, [hitch] probes.
 	memgov_patch();
+	void partypath_patch(void);
+	partypath_patch();
 	// Engine bug fixes from MNBTool's published sources (enginefix.c).
 	void enginefix_patch(void);
 	enginefix_patch();
