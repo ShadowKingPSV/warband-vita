@@ -1840,6 +1840,12 @@ int lazymesh_evicted_sizes(uint8_t *mesh, uint32_t sz[3]) {
  * - No word differs (most copies: 1257 AD's square, 475 of 475): the mesh gives the copy back and is a
  *   reference to its base again (+0x191 = 0), as before shade_mesh. The engine then draws it from the
  *   base's vertex buffer: one buffer per model instead of one per object. No record.
+ * - The words that do differ are mostly one constant (0x808080 in +68: 284 copies of 25 models in that
+ *   square). Copies whose buffers would be the same (sh_grp: base, layout, colours) share one: the
+ *   first draw makes it, the others take its id. The engine deletes a mesh's buffer in ~rglMesh and in
+ *   fill_buffers, so a mesh leaves the group before either can happen (its id is zeroed, the last one
+ *   keeps it): sh_del from the destructor hook, sh_detach in the pre-scan for a mesh that got its full
+ *   copy back and was changed. Sent again (stand-in retry): into the same id, for all of them.
  * - The base is a resource mesh of the lazy tables: never destroyed in a session, reloaded from the
  *   card when needed. Its entry is checked by hash, so the rebuilt data is the data copied from.
  * - The record goes with the mesh (~rglMesh, lazymesh_forget).
@@ -1856,6 +1862,8 @@ typedef struct {
     uint32_t bytes;               /* of this block */
     uint8_t mode[3];              /* corner words 15, 16, 17: 0 as the base, 1 one value, 2 one per corner */
     uint8_t busy;                 /* 1: the GL thread is reading it (sh_upload); 2: and frees it afterwards */
+    uint8_t grp;                  /* shared vertex buffer: sh_g index + 1 */
+    uint8_t full;                 /* the full copy is back, the buffer still shared */
     uint32_t col[];
 } sh_blob;
 typedef struct {
@@ -1864,6 +1872,15 @@ typedef struct {
 } sh_rec;
 #define SH_SIZE 4096              /* power of two */
 static sh_rec sh_tab[SH_SIZE];
+typedef struct {
+    const uint8_t *base;
+    uint32_t id, n, col[2];       /* GL buffer, corners, the two colour words in it (one value each) */
+    uint16_t refs;                /* meshes with this id; 0: free */
+    uint8_t lay, mode;
+} sh_grp;
+static sh_grp sh_g[255];
+static volatile uint32_t sh_fullg; /* records with .full */
+static uint32_t sh_join_n, sh_join_kb;
 static int sh_on;
 static volatile uint32_t sh_n;    /* live records */
 static uint32_t sh_live_kb, sh_col_b; /* live: KB freed, bytes of colours */
@@ -1899,8 +1916,22 @@ static int sh_put(uint8_t *mesh, sh_blob *b) {
     return 0;
 }
 static inline uint32_t sh_data_b(const sh_blob *b) { return b->n * 72 + b->nv * 24; }
+/* The mesh gives up the shared buffer: the last one keeps the id as its own. Under lz_mutex. */
+static void sh_leave(uint8_t *mesh, sh_blob *b) {
+    sh_grp *g = &sh_g[b->grp - 1];
+    b->grp = 0;
+    if (--g->refs) {
+        *(uint32_t *)(mesh + 0x214) = 0;
+        *(uint32_t *)(mesh + 0x21c) = 0;
+    }
+}
 static void sh_del(sh_rec *r) {
-    sh_live_kb -= sh_data_b(r->b) >> 10;
+    if (r->b->grp)
+        sh_leave(r->mesh, r->b);
+    if (r->b->full)
+        sh_fullg--;
+    else
+        sh_live_kb -= sh_data_b(r->b) >> 10;
     sh_col_b -= r->b->bytes;
     if (r->b->busy)
         r->b->busy = 2;
@@ -1958,6 +1989,8 @@ static void sh_compact(uint8_t *mesh) {
     rel_rec *x = NULL;
     if (!base || !base[OFF_OWN_F] || !base[OFF_OWN_C] || !(x = rel_find(base, 0)))
         why = SK_BASE;
+    else if (sh_n && sh_find(mesh)) /* shaded again while its buffer is shared */
+        why = SK_DIFF;
     else if (evec_len((evec *)(mesh + OFF_SKIN)) || evec_len((evec *)(mesh + OFF_GRP)) ||
              *(uint32_t *)(mesh + OFF_IPON) || !mat || *(const int32_t *)(mat_shader(mat) + 0xa0) < 0)
         why = SK_SKIN;
@@ -1987,18 +2020,6 @@ static void sh_compact(uint8_t *mesh) {
                    (bmat == mat || sh_layout(bmat) == sh_layout(mat))) {
             ref = 1;
         } else {
-#ifndef WARBAND_RELEASE
-            static int said;
-            if (!(diff[0] | diff[1] | diff[2]) && said < 12) {
-                said++;
-                sceClibPrintf("[shadeout] kept own buffer: %u KB, material %p of base %p; shader flags %08X/%08X, "
-                              "%08X/%08X\n", (unsigned)((n * 72 + nv * 24) >> 10), mat, bmat,
-                              (unsigned)*(const uint32_t *)(mat_shader(mat) + 0xa0),
-                              bmat && mat_shader(bmat) ? (unsigned)*(const uint32_t *)(mat_shader(bmat) + 0xa0) : 0,
-                              (unsigned)*(const uint32_t *)(mat_shader(mat) + 0x2f4),
-                              bmat && mat_shader(bmat) ? (unsigned)*(const uint32_t *)(mat_shader(bmat) + 0x2f4) : 0);
-            }
-#endif
             uint32_t w = 0;
             for (int k = 0; k < 3; k++)
                 w += !diff[k] ? 0 : var[k] ? n : 1;
@@ -2009,7 +2030,7 @@ static void sh_compact(uint8_t *mesh) {
                 b->n = n;
                 b->nv = nv;
                 b->bytes = bytes;
-                b->busy = 0;
+                b->busy = b->grp = b->full = 0;
                 uint32_t *o = b->col;
                 for (int k = 0; k < 3; k++) {
                     b->mode[k] = !diff[k] ? 0 : var[k] ? 2 : 1;
@@ -2096,7 +2117,13 @@ static int sh_full(uint8_t *mesh) {
     cv->b = c;
     sh_full_n++;
     sh_full_kb += sh_data_b(b) >> 10;
-    sh_del(r);
+    if (b->grp && sh_g[b->grp - 1].refs > 1) { /* the buffer is still right: kept until the mesh changes */
+        sh_live_kb -= sh_data_b(b) >> 10;
+        b->full = 1;
+        sh_fullg++;
+    } else {
+        sh_del(r);
+    }
     plk_unlock(&lz_mutex, PLK_LZ);
     return 1;
 }
@@ -2124,6 +2151,71 @@ static void sh_release(sh_blob *b) {
     plk_unlock(&lz_mutex, PLK_LZ);
 }
 
+/* GL thread, before the engine's pass: an ordinary mesh again (sh_full) that will get a new buffer */
+static void sh_detach(uint8_t *m) {
+    plk_lock(&lz_mutex, PLK_LZ);
+    sh_rec *r = sh_find(m);
+    if (r && r->b->full)
+        sh_del(r);
+    plk_unlock(&lz_mutex, PLK_LZ);
+}
+/* What decides the bytes of a copy's buffer besides its base and layout; 0: one value per corner */
+static int sh_gkey(const sh_blob *b, uint32_t lay, sh_grp *k) {
+    int w = lay & 4 ? 1 : 0; /* as in sh_upload */
+    uint32_t st;
+    if (b->mode[w] == 2 || b->mode[2] == 2)
+        return 0;
+    const uint32_t *p = sh_col(b, w, &st), *q = sh_col(b, 2, &st);
+    memset(k, 0, sizeof(*k));
+    k->base = b->base;
+    k->n = b->n;
+    k->col[0] = p ? *p : 0;
+    k->col[1] = q ? *q : 0;
+    k->mode = (uint8_t)(b->mode[w] | b->mode[2] << 1);
+    k->lay = (uint8_t)lay;
+    return 1;
+}
+static inline void sh_clean(uint8_t *m) {
+    m[0x210] = 0;
+    *(uint32_t *)(m + 0x20c) = *(uint32_t *)(m + 0x208);
+    *(uint32_t *)(m + 0x204) = *(uint32_t *)(m + 0x200);
+}
+/* Under lz_mutex, GL thread. 1: the mesh has the buffer of an equal copy now. */
+static int sh_join(uint8_t *m, sh_blob *b, uint32_t lay) {
+    sh_grp k;
+    if (b->grp && sh_g[b->grp - 1].lay != lay)
+        sh_leave(m, b); /* another shader: another buffer */
+    if (b->grp || *(uint32_t *)(m + 0x214) || !sh_gkey(b, lay, &k))
+        return 0;
+    for (unsigned i = 0; i < sizeof(sh_g) / sizeof(sh_g[0]); i++) {
+        sh_grp *g = &sh_g[i];
+        if (!g->refs || g->base != k.base || g->lay != k.lay || g->mode != k.mode || g->n != k.n ||
+            g->col[0] != k.col[0] || g->col[1] != k.col[1] || g->refs == 0xFFFF)
+            continue;
+        g->refs++;
+        b->grp = (uint8_t)(i + 1);
+        *(uint32_t *)(m + 0x21c) = b->n;
+        *(uint32_t *)(m + 0x214) = g->id;
+        sh_clean(m);
+        sh_join_n++;
+        return 1;
+    }
+    return 0;
+}
+static void sh_found(uint8_t *m, sh_blob *b, uint32_t lay) { /* its new buffer is there for others */
+    sh_grp k;
+    if (b->grp || !sh_gkey(b, lay, &k))
+        return;
+    for (unsigned i = 0; i < sizeof(sh_g) / sizeof(sh_g[0]); i++)
+        if (!sh_g[i].refs) {
+            k.id = *(uint32_t *)(m + 0x214);
+            k.refs = 1;
+            sh_g[i] = k;
+            b->grp = (uint8_t)(i + 1);
+            return;
+        }
+}
+
 /* GL thread, in fill_buffers_hook: what fill_buffers does for a vertex buffer (0x1ed80c..0x1ed9a8). On
  * failure the mesh is left as it is: the engine makes an empty buffer and c87_fb_after marks it for
  * another try. */
@@ -2136,11 +2228,13 @@ static void sh_upload(uint8_t *rend, uint8_t *m) {
     if (sf & 0x20000000) { /* 0x1ed90c */
         if (sf >> 31) {    /* a layout with skin weights: not made here */
             sh_full(m);
+            sh_detach(m);
             return;
         }
         if (sf & 0x40000000)
             fl = 0x02000153;
     }
+    uint32_t lay = sh_layout(mat);
     plk_lock(&lz_mutex, PLK_LZ);
     sh_rec *r = sh_find(m);
     if (!r) {
@@ -2148,6 +2242,12 @@ static void sh_upload(uint8_t *rend, uint8_t *m) {
         return;
     }
     sh_blob *b = r->b;
+    if (sh_join(m, b, lay)) {
+        sh_join_kb += (b->n * (fl & 0x100 ? 64 : 40)) >> 10;
+        plk_unlock(&lz_mutex, PLK_LZ);
+        return;
+    }
+    int shared = b->grp != 0; /* sent again: same id for all of the group */
     const uint8_t *base = sh_base(b); /* stays: re-eviction closes the GL gate first */
     b->busy = 1;
     plk_unlock(&lz_mutex, PLK_LZ);
@@ -2181,9 +2281,8 @@ static void sh_upload(uint8_t *rend, uint8_t *m) {
             *o = p[i * st];
     }
     uint32_t n = b->n;
-    sh_release(b);
     uint32_t *id = (uint32_t *)(m + 0x214), *cap = (uint32_t *)(m + 0x21c);
-    if (*id && !(n <= *cap && *(uint32_t *)(m + 0x20c) == 1)) {
+    if (*id && !shared && !(n <= *cap && *(uint32_t *)(m + 0x20c) == 1)) {
         glDeleteBuffers_mt(1, id);
         *id = 0;
     }
@@ -2193,15 +2292,20 @@ static void sh_upload(uint8_t *rend, uint8_t *m) {
         *id = ni;
         *cap = n;
     }
+    if (shared) /* c87.c fix_empty zeroes it */
+        *cap = n;
     glBindBuffer_mt(0x8892, *id);
     c87_bd_regs[0] = (uint32_t)(uintptr_t)m;
     c87_bd_regs[2] = (uint32_t)(so_mod.text_base + 0x1ed994);
     glBufferData_mt(0x8892, (int)bytes, buf, *(uint32_t *)(m + 0x208) == 1 ? 0x88E8 : 0x88E4);
-    m[0x210] = 0;
-    *(uint32_t *)(m + 0x20c) = *(uint32_t *)(m + 0x208);
-    *(uint32_t *)(m + 0x204) = *(uint32_t *)(m + 0x200);
+    sh_clean(m);
     if (tmp)
         free_warband(tmp);
+    plk_lock(&lz_mutex, PLK_LZ);
+    if (b->busy == 1) /* still this mesh's record */
+        sh_found(m, b, lay);
+    plk_unlock(&lz_mutex, PLK_LZ);
+    sh_release(b);
     sh_vb_n++;
     sh_vb_kb += bytes >> 10;
 }
@@ -2217,10 +2321,10 @@ void lazymesh_shade_stats(const char *why) {
     if (!sh_on || (!sh_made_n && !sh_ref_n && !sh_skip_n[SK_BASE] && !sh_skip_n[SK_DIFF] && !sh_skip_n[SK_SKIN]))
         return;
     sceClibPrintf("[shadeout] %s: same as the base again %u (%u KB); live %u copies, %u KB out of RAM, colours %u KB; so far compacted %u (%u KB), buffers "
-                  "sent %u (%u KB), full copies back %u (%u KB), failed %u; not compacted: base not in the lazy tables "
+                  "sent %u (%u KB), shared %u (%u KB), full copies back %u (%u KB), failed %u; not compacted: base not in the lazy tables "
                   "%u (%u KB), merged on the CPU %u (%u KB), skinned/keyed %u (%u KB), other data changed %u (%u KB), "
                   "no memory %u (%u KB)\n",
-                  why, sh_ref_n, sh_ref_kb, (unsigned)sh_n, sh_live_kb, sh_col_b >> 10, sh_made_n, sh_made_kb, sh_vb_n, sh_vb_kb, sh_full_n,
+                  why, sh_ref_n, sh_ref_kb, (unsigned)sh_n, sh_live_kb, sh_col_b >> 10, sh_made_n, sh_made_kb, sh_vb_n, sh_vb_kb, sh_join_n, sh_join_kb, sh_full_n,
                   sh_full_kb, sh_fail_n, sh_skip_n[SK_BASE], sh_skip_kb[SK_BASE], sh_skip_n[SK_MERGE],
                   sh_skip_kb[SK_MERGE], sh_skip_n[SK_SKIN], sh_skip_kb[SK_SKIN], sh_skip_n[SK_DIFF],
                   sh_skip_kb[SK_DIFF], sh_skip_n[SK_MEM], sh_skip_kb[SK_MEM]);
@@ -3235,6 +3339,8 @@ static int fill_buffers_hook(uint8_t *rend, const unsigned *count, uint8_t *flag
                         lz_stamp(m);
                         sh_pend += vb_dirty(m) != 0;
                         m = *(uint8_t **)(m + OFF_BASE);
+                    } else if (__builtin_expect(sh_fullg != 0, 0) && m[OFF_OWN_C] && vb_dirty(m)) {
+                        sh_detach(m);
                     }
                     if (!lzmemo_on)
                         lz_stamp(m); /* seen stamp (the memo path stamps itself) */

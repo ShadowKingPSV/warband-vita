@@ -1021,19 +1021,79 @@ static void test_shade(void) {
             lazymesh_reevict(&o, LZ_REEVICT_SHADE);
             CHECK(o.n == 8 && o.changed == 0, "10b: bases re-evicted %u, changed %u", o.n, o.changed);
         }
-        uint32_t s0 = gl_sent;
+        uint32_t s0 = gl_sent, own = i != 30 && i != 54; /* these differ from 6 only in the colour word their layout leaves out */
         draw(S[i].m);
-        ok &= gl_sent == s0 + 1 && sent_right(&S[i]) && sh_empty(S[i].m) && !vb_dirty(S[i].m);
+        ok &= gl_sent == s0 + own && sh_empty(S[i].m) && !vb_dirty(S[i].m);
+        ok &= own ? sent_right(&S[i]) : *(uint32_t *)(S[i].m + 0x214) == *(uint32_t *)(S[6].m + 0x214);
         draw(S[i].m); /* clean: nothing sent */
-        ok &= gl_sent == s0 + 1;
+        ok &= gl_sent == s0 + own;
         S[i].m[0x210] = 1; /* c87.c asks again */
         draw(S[i].m);
-        ok &= gl_sent == s0 + 2 && sent_right(&S[i]);
+        ok &= gl_sent == s0 + own + 1 && sent_right(&S[i]); /* the shared one: right for this copy too */
     }
     ok &= !eng_empty && !sh_full_n && live_blocks == base0 + bres + NS;
     CHECK(ok, "10b: buffers (engine met %u empty, full %u)", eng_empty, sh_full_n);
     printf("10b. buffers from base and colours, base resident or on the card: %u sent, equal to the full copy's: %s\n",
            gl_sent, ok ? "ok" : "FAIL");
+
+    { /* equal copies share one buffer */
+        static tmesh T[5];
+        int r = 1;
+        *(uint32_t *)(host_sh + 0x2f4) = 24;
+        *(uint32_t *)(host_sh + 0xa0) = 0x80;
+        long lb0 = live_blocks;
+        uint32_t s0 = gl_sent, d0 = gl_dels, j0 = sh_join_n, n0 = sh_n, live0 = sh_live_kb;
+        for (int t = 0; t < 5; t++) {
+            shade_copy(&T[t], &B[1], 0);
+            uint32_t *w = *(uint32_t **)(T[t].m + OFF_VEC0);
+            for (uint32_t j = 0; j < T[t].sz[0] / 72; j++)
+                w[j * 18 + 17] = ((uint32_t *)T[t].orig[0])[j * 18 + 17] = t == 4 ? 0x10203040 : 0x00808080;
+            sh_compact(T[t].m);
+            r &= sh_empty(T[t].m);
+        }
+#define ID(t) (*(uint32_t *)(T[t].m + 0x214))
+        draw(T[0].m);
+        r &= gl_sent == s0 + 1 && sent_right(&T[0]);
+        for (int t = 1; t < 4; t++) {
+            draw(T[t].m);
+            r &= gl_sent == s0 + 1 && ID(t) == ID(0) && !vb_dirty(T[t].m) && sent_right(&T[t]) == (gl_bound == ID(0));
+        }
+        draw(T[4].m); /* another colour */
+        r &= gl_sent == s0 + 2 && ID(4) != ID(0) && sent_right(&T[4]) && sh_join_n == j0 + 3;
+        CHECK(r, "10s1");
+        T[2].m[0x210] = 1; /* stand-in retry: the same id is filled again */
+        draw(T[2].m);
+        r &= gl_sent == s0 + 3 && ID(2) == ID(0) && sent_right(&T[2]) && gl_dels == d0;
+        CHECK(r, "10s2");
+        r &= sh_full(T[1].m) && copy_same(&T[1]) && ID(1) == ID(0) && sh_fullg == 1; /* read only: still shared */
+        draw(T[1].m);
+        r &= ID(1) == ID(0) && gl_sent == s0 + 3;
+        T[1].m[0x210] = 1; /* changed: the engine makes its buffer, and must not meet the shared id */
+        draw(T[1].m);
+        r &= ID(1) == 0 && !sh_fullg && gl_sent == s0 + 3 && gl_dels == d0 && ID(0) && ID(2) == ID(0);
+        CHECK(r, "10s3");
+        *(uint32_t *)(host_sh + 0xa0) = 0x60000080; /* another layout: leaves, own buffer */
+        T[3].m[0x210] = 1;
+        draw(T[3].m);
+        r &= gl_sent == s0 + 4 && ID(3) && ID(3) != ID(0) && sent_right(&T[3]) && gl_dels == d0;
+        *(uint32_t *)(host_sh + 0xa0) = 0x80;
+        CHECK(r, "10s4");
+        uint32_t id0 = ID(0);
+        lazymesh_forget(T[0].m); /* ~rglMesh: not the last one, nothing to delete */
+        r &= ID(0) == 0 && ID(2) == id0;
+        lazymesh_forget(T[2].m); /* the last one deletes */
+        r &= ID(2) == id0;
+        for (int t = 0; t < 5; t++)
+            free_copy(&T[t]);
+        int used = 0;
+        for (unsigned g = 0; g < 255; g++)
+            used += sh_g[g].refs && sh_g[g].base == B[1].m && sh_g[g].col[1] == 0x00808080;
+        r &= !used && sh_n == n0 && sh_live_kb == live0 && live_blocks == lb0;
+        CHECK(r, "10s5: groups left %d, blocks %ld", used, live_blocks - lb0);
+        printf("10s. equal copies share a buffer: shared, sent again, changed, other layout, destroyed: %s\n", r ? "ok" : "FAIL");
+        sh_made_n -= 5, sh_full_n = 0, sh_full_kb = 0;
+#undef ID
+    }
 
     /* the full copy back: a reader, a writer, base on the card */
     lazymesh_reevict(&o, LZ_REEVICT_SHADE);
@@ -1042,7 +1102,7 @@ static void test_shade(void) {
         lazymesh_need(S[i].m);
         ok &= !sh_empty(S[i].m) && copy_same(&S[i]);
     }
-    ok &= sh_n == NS - NS / 2 && sh_full_n == NS / 2;
+    ok &= sh_n == NS - NS / 2 + sh_fullg && sh_fullg == 1 && sh_full_n == NS / 2; /* 6: still shared with 30, 54 */
     CHECK(ok, "10c: full copies back");
     printf("10c. full copies back (base from the card): %u identical: %s\n", sh_full_n, ok ? "ok" : "FAIL");
 
