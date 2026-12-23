@@ -91,7 +91,9 @@ class BRF:
         # other layouts are tried. Same check for every mesh, so a wrong guess cannot pass
         # silently into the next record.
         at = self.pos
-        for s in [stride] + [x for x in (36, 28, 41, 49) if x != stride]:
+        # Second round: a next name with bytes above ASCII (1257AD has Chinese ones), every index checked.
+        order = [stride] + [x for x in (36, 28, 41, 49) if x != stride]
+        for s, wide in [(x, False) for x in order] + [(x, True) for x in order]:
             self.pos = at
             nv = self._u32()
             p = self.pos + nv * s
@@ -99,19 +101,19 @@ class BRF:
                 continue
             nf = UINT.unpack_from(self.data, p)[0]
             q = p + 4 + nf * 12
-            if self._string_at(q) and self._fits(self.pos, nv, s, m.positions, p + 4, nf):
+            if self._string_at(q, wide) and self._fits(self.pos, nv, s, m.positions, p + 4, nf, wide):
                 m.vertices, m.faces, self.pos = nv, nf, q
                 return
         raise BRFError('%s: mesh %s: no vertex layout fits' % (self.label, m.name))
 
-    def _fits(self, vp, nv, s, positions, fp, nf):
+    def _fits(self, vp, nv, s, positions, fp, nf, every=False):
         """Position indices of the vertices and vertex indices of the faces are in range (all of a
-        small mesh, about 64 samples of a big one)."""
+        small mesh or with every, about 64 samples of a big one)."""
         u = UINT.unpack_from
-        return (all(u(self.data, vp + i * s)[0] < positions for i in range(0, nv, max(1, nv // 64))) and
-                all(u(self.data, fp + i * 4)[0] < nv for i in range(0, nf * 3, max(1, nf * 3 // 64))))
+        return (all(u(self.data, vp + i * s)[0] < positions for i in range(0, nv, 1 if every else max(1, nv // 64))) and
+                all(u(self.data, fp + i * 4)[0] < nv for i in range(0, nf * 3, 1 if every else max(1, nf * 3 // 64))))
 
-    def _string_at(self, q):
+    def _string_at(self, q, wide=False):
         d = self.data
         if q + 4 > len(d):
             return False
@@ -120,7 +122,7 @@ class BRF:
             if q + 4 > len(d):
                 return False
         n = UINT.unpack_from(d, q)[0]
-        return 0 < n < 256 and q + 4 + n <= len(d) and all(32 <= c < 127 for c in d[q + 4:q + 4 + n])
+        return 0 < n < 256 and q + 4 + n <= len(d) and all(32 <= c < 127 or wide and c > 127 for c in d[q + 4:q + 4 + n])
 
     def _body(self):
         kind = self._str()

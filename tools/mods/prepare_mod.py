@@ -226,6 +226,7 @@ class TexturesOnly:
     """A BRF whose mesh records could not be read: its texture section only."""
     def __init__(self, textures):
         self.textures, self.meshes, self.materials = textures, [], []
+        self.label, self.data, self.sections, self.bodies = '', b'', [], {}
 
 
 def word_set(paths):
