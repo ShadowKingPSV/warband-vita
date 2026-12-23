@@ -1084,13 +1084,64 @@ static void mf_reserve(uint8_t **v, unsigned add, unsigned elem, const char *wha
     v[2] = nb + want * elem;
 }
 static uint8_t *mf_resv; /* the scene's manifold when it was reserved, for the line at setup done */
+/* Faces the placed trees will add (Terrain_generator::add_flora_bodies 0x112730, after the props;
+ * the three sets are filled before build_manifold). Set: count, -, array of 164 B: kind, variation at
+ * +100. Kind 168 B: variations at +152, their array (188 B, body at +148) at +164. */
+static unsigned body_faces(uint8_t *part) {
+    static uintptr_t vt_manifold;
+    if (!vt_manifold)
+        vt_manifold = so_symbol(&so_mod, "_ZTV16rglManifold_body") + 8;
+    if (!part)
+        return 0;
+    if (*(uintptr_t *)part == vt_manifold)
+        return (unsigned)(*(uint8_t **)(part + 96) - *(uint8_t **)(part + 92)) / 32;
+    int t = (*(int (***)(void *))part)[2](part);
+    return t == 2 ? 1 : t == 3 ? *(int *)(part + 72) : 0;
+}
+static unsigned flora_faces(void) {
+    static uint8_t **tg, **kinds;
+    static int *kinds_n;
+    if (!tg) {
+        tg = (uint8_t **)so_symbol(&so_mod, "terrain_gen");
+        kinds = (uint8_t **)so_symbol(&so_mod, "flora_kinds");
+        kinds_n = (int *)so_symbol(&so_mod, "num_flora_kinds");
+    }
+    if (!tg || !kinds || !kinds_n || !*kinds)
+        return 0;
+    static const uint32_t set_at[3] = { 0xF92C74, 0xF92454, 0xF92044 };
+    unsigned sum = 0;
+    for (int k = 0; k < 3; k++) {
+        uint8_t *set = (uint8_t *)tg + set_at[k], *a = *(uint8_t **)(set + 8);
+        int n = *(int *)set;
+        for (int i = 0; a && i < n; i++, a += 164) {
+            int kind = *(int *)a, v = *(int *)(a + 100);
+            if (kind < 0 || kind >= *kinds_n)
+                continue;
+            uint8_t *fk = *kinds + kind * 168;
+            int nv = *(int *)(fk + 152);
+            uint8_t *va = *(uint8_t **)(fk + 164);
+            if (nv <= 0 || v < 0 || !va)
+                continue;
+            uint8_t *body = *(uint8_t **)(va + (v % nv) * 188 + 148);
+            if (body)
+                sum += body_faces(*(uint8_t **)(body + 160));
+        }
+    }
+    return sum;
+}
 static void mf_reserve_scene(uint8_t *mf) {
-    unsigned faces, corners;
+    unsigned faces = 0, corners = 0;
     mf_resv = NULL;
-    if (!gov_mfgrow_on || !scene_hint(g_scene, &faces, &corners))
+    if (!gov_mfgrow_on || port_module_is_native() || !g_scene[0])
         return;
-    /* the trees come last (Terrain_generator::add_flora_bodies): room by the size of the terrain */
-    unsigned flora = (unsigned)(*(uint8_t **)(mf + 0x10) - *(uint8_t **)(mf + 0xc)) / 136 / 5;
+    int hint = scene_hint(g_scene, &faces, &corners);
+    unsigned flora = flora_faces();
+    if (!hint && flora < 4000)
+        return;
+    if (!hint)
+        faces = 8000, corners = 32000; /* no line: the tool leaves out scenes under 8000 */
+    sceClibPrintf("[gov] manifold %s: props %u%s, trees %u faces\n", g_scene, faces, hint ? "" : " at most", flora);
+    flora += 400 + flora / 8; /* props that plant trees (place_extra_flora) come later */
     mf_resv = mf;
     mf_reserve((uint8_t **)(mf + 0xc), faces + flora, 136, "faces");
     mf_reserve((uint8_t **)mf, corners + flora * 4, 36, "vertices");

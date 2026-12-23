@@ -14,6 +14,8 @@ Options:
   --trees auto|mod|native   world map trees (default auto, see trees.py)
   --tree-ratio X       auto: switch to Native trees above X times Native's vertices (1.3)
   --no-trim            keep every mesh (no BRF trimming)
+  --scene A=B,C        scenes B and C use scene A's layout (for a layout that does not fit the
+                       memory of a campaign; repeat for more)
   --slim-props         clear collision bodies of unreferenced scene props (props.py)
   --keep-items         item meshes as the mod has them (default: decimate.py makes missing distance models)
   --no-audio           leave Music/Sounds as they are
@@ -81,6 +83,10 @@ def parse_args(a):
     flags, pos, i = set(), [], 0
     while i < len(a):
         k = a[i]
+        if k == '--scene' and i + 1 < len(a):
+            flags.add('--scene ' + a[i + 1])
+            i += 2
+            continue
         if k in ('--native', '--game', '--tex-budget', '--trees', '--tree-ratio', '-j'):
             if i + 1 >= len(a):
                 die('%s needs a value' % k)
@@ -598,6 +604,32 @@ def lod_list(out, brfs):
     return len(names)
 
 
+def same_scene(out, spec):
+    """--scene A=B,C: B and C get A's .sco and A's terrain, bounds and water level in scenes.txt. Their own
+    name, passages and chests stay. Returns the names changed."""
+    src, _, dst = spec.partition('=')
+    path = os.path.join(out, 'scenes.txt')
+    with open(path, encoding='latin1', newline='') as f:
+        lines = f.read().split('\n')
+    at = {l.split(' ', 1)[0]: i for i, l in enumerate(lines) if l.startswith('scn_')}
+    folder = os.path.join(out, 'SceneObj')
+    files = {f.lower(): f for f in os.listdir(folder)}
+    a = lines[at['scn_' + src]].split(' ')
+    done = []
+    for n in dst.split(','):
+        b = lines[at['scn_' + n]].split(' ')
+        lines[at['scn_' + n]] = ' '.join(b[:3] + a[3:])
+        target = os.path.join(folder, files.get('scn_%s.sco' % n, 'scn_%s.sco' % n))
+        if os.path.exists(target):
+            os.remove(target)            # may be a hard link
+        shutil.copyfile(os.path.join(folder, files['scn_%s.sco' % src]), target)
+        done.append(n)
+    os.remove(path)
+    with open(path, 'w', encoding='latin1', newline='') as f:
+        f.write('\n'.join(lines))
+    return done
+
+
 def face_list(out, brfs):
     """vita_faces.txt: faces and corners the props add to the collision mesh of each heavy scene.
     The game reserves that room once (source/memgov.c mf_reserve_scene) instead of growing it."""
@@ -912,6 +944,8 @@ def main(argv):
         print('      ' + skin)
     common_brfs, _ = loaded_brfs(out, common)
     lod_list(out, common_brfs)
+    for spec in sorted(f[8:] for f in flags if f.startswith('--scene ')):
+        print('      scenes with the layout of %s: %s' % (spec.partition('=')[0], ', '.join(same_scene(out, spec))))
     face_list(out, common_brfs)
     rep['materials'] = materials.run(out, common, os.path.join(game, 'main', 'Textures'), data_fallback, common_brfs)
     skies = materials.sky(out, common, data_fallback)
