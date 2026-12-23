@@ -142,7 +142,7 @@ static bool input_blocked = false;
 #define TAP_MAX_MOVE  24.f
 extern "C" { volatile uint32_t fndk_front_taps = 0; }
 // polls left of an injected centre touch (remote test hook, see pollTouch).
-extern "C" { volatile int fndk_injected_touch = 0; }
+extern "C" { volatile int fndk_injected_touch = 0, fndk_injected_touch_x = 480, fndk_injected_touch_y = 272; }
 static uint32_t tap_t0 = 0;
 static float tap_x0 = 0.f, tap_y0 = 0.f;
 static int tap_ok = 0;
@@ -159,8 +159,8 @@ void pollTouch() {
     if (fndk_injected_touch > 0 && touch.reportNum == 0) {
         touch.reportNum = 1;
         touch.report[0].id = 200;
-        touch.report[0].x = 960;
-        touch.report[0].y = 544;
+        touch.report[0].x = fndk_injected_touch_x * 2;
+        touch.report[0].y = fndk_injected_touch_y * 2;
         fndk_injected_touch--;
     }
     // Options > "Front Touch Screen" (rgl_config+0x150, see patch.c) turns the front panel off.

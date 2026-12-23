@@ -185,6 +185,7 @@ set(SOURCES
     source/cbnav.c
     source/menufocus.c
     source/focusscroll.c
+    source/prsnav.c
     source/loadsave.c
     source/charfocus.c
     source/enginefix.c

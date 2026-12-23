@@ -207,8 +207,12 @@ static void remote_press(void) {
         /* "tap": a front-panel tap as fndk_controls.cpp counts it (see tapconfirm.c). */
         /* "touch": a real front-panel contact at the screen centre for 6 polls (~100 ms),
          * through the normal touch path (DOWN, UP, one tap count): like a finger tap on Talk. */
-        if (!strcmp(t, "touch")) {
-            extern volatile int fndk_injected_touch;
+        if (!strncmp(t, "touch", 5)) { /* "touch" or "touch:x:y" (screen pixels) */
+            extern volatile int fndk_injected_touch, fndk_injected_touch_x, fndk_injected_touch_y;
+            int tx = 480, ty = 272;
+            sscanf(t, "touch:%d:%d", &tx, &ty);
+            fndk_injected_touch_x = tx;
+            fndk_injected_touch_y = ty;
             fndk_injected_touch = 6;
             sceKernelDelayThread(600 * 1000);
             continue;

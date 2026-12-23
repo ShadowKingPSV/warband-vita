@@ -480,6 +480,9 @@ void so_patch(void) {
 	// Scrolling lists follow the gamepad focus (focusscroll.c).
 	void focusscroll_patch(void);
 	focusscroll_patch();
+	// Gamepad navigation on the screens of PC mods (prsnav.c).
+	void prsnav_patch(void);
+	prsnav_patch();
 	// Load Game: Cross / tap on a save box loads it; Square selects it for Delete (loadsave.c).
 	void loadsave_patch(void);
 	loadsave_patch();

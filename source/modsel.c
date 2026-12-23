@@ -37,7 +37,7 @@
 #include <so_util/so_util.h>
 
 #define DATA_PATH "ux0:data/warband/"
-#define FULLRES_MAX 16
+#define FULLRES_MAX 48
 
 extern so_module so_mod;
 int port_flag(const char *name); /* bootcuts.c */
@@ -77,7 +77,8 @@ static void fullres_load(void) {
         sceClibPrintf("[mod] vita_fullres.txt not read (nomodfullres)\n");
         return;
     }
-    char p[160], b[1024];
+    char p[160];
+    static char b[3072];
     snprintf(p, sizeof(p), DATA_PATH "patch/Modules/%s/vita_fullres.txt", mod_name);
     SceUID fd = sceIoOpen(p, SCE_O_RDONLY, 0);
     if (fd < 0)

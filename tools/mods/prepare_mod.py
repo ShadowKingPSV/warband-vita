@@ -291,7 +291,7 @@ def texture_step(out, game, data_fallback, budget_mb, keep_all, rep):
     # 1. backdrops: mipless, full size up to FULLRES_MAX, listed for the port
     back = backdrop_textures(out, brfs) | {t.name.lower() for t in texs if tx.is_backdrop_name(t.name)}
     # and the menu pictures (pic_*), shown ~400 px wide: 512 px instead of the port's 256
-    pics = {t.name.lower() for t in texs if t.name.lower().startswith('pic_') or '_pic_' in t.name.lower()} - back
+    pics = {t.name.lower() for t in texs if t.name.lower().startswith('pic_') or '_pic_' in t.name.lower() or 'gui_' in t.name.lower()} - back
     r['fullres'] = []
     for t in texs:
         if t.name.lower() in back | pics and not t.native and t.ok:
