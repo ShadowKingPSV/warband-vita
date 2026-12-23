@@ -461,6 +461,75 @@ def remake_pictures(out, rep):
         rep['warnings'].append('textures written again as DXT (%d): %s' % (len(done), '; '.join(done)))
 
 
+def leaf_edges(out, data_fallback, brfs, rep):
+    """Plant textures whose transparent texels are light (Floris's palm: white): in the small mip levels
+    the port uploads, that colour bleeds into the leaves and the plants look white. The transparent
+    texels get the mean leaf colour and the levels are made again. Native's have dark ones."""
+    import io
+    try:
+        from PIL import Image, ImageStat
+    except ImportError:
+        return
+    p = next(filter(None, (meshtrim.find_ci(d, 'flora_kinds.txt')
+                           for d in [os.path.join(out, 'Data')] + data_fallback)), None)
+    if not p:
+        return
+    with open(p, encoding='latin1') as f:
+        plants = {l.split()[0] for l in f.read().splitlines() if l.startswith(' ') and l.split()}
+    mats = {m[0]: m[1] for b in brfs for m in b.materials}
+    used = {m.material for b in brfs for m in b.meshes if m.name.split('.')[0] in plants}
+    files = tx.listing(os.path.join(out, 'Textures'))
+    names = {n.lower(): n for n in files}
+    done = []
+    for m in sorted(used):
+        n = names.get(((mats.get(m) or [''])[0].lower().removesuffix('.dds')) + '.dds')
+        if not n or n in done:
+            continue
+        with open(files[n], 'rb') as f:
+            hd = bytearray(f.read(128))
+        w, h = struct.unpack_from('<I', hd, 16)[0], struct.unpack_from('<I', hd, 12)[0]
+        if hd[84:88] not in (b'DXT5', b'DXT3') or w & (w - 1) or h & (h - 1) or min(w, h) < 4:
+            continue
+        try:
+            im = Image.open(files[n]).convert('RGBA')
+            al, rgb = im.getchannel('A'), im.convert('RGB')
+            clear, leaf = al.point(lambda v: 255 * (v < 32)), al.point(lambda v: 255 * (v > 200))
+            if ImageStat.Stat(clear).mean[0] < 12 or not leaf.getbbox():
+                continue
+            c, l = ImageStat.Stat(rgb, clear).mean, ImageStat.Stat(rgb, leaf).mean
+            if sum(c) - sum(l) < 120:
+                continue
+            keep = al.point(lambda v: 255 * (v >= 96))
+            rgb = Image.composite(rgb, Image.new('RGB', im.size, tuple(round(v) for v in l)), keep)
+            data, lv, lw, lh = b'', 0, w, h
+            while True:
+                q = rgb.resize((lw, lh), Image.BOX).resize((max(4, lw), max(4, lh)))
+                q.putalpha(al.resize((lw, lh), Image.BOX).resize((max(4, lw), max(4, lh))))
+                b = io.BytesIO()
+                q.save(b, 'DDS', pixel_format='DXT5')
+                d = b.getvalue()[128:]
+                if len(d) != max(1, lw // 4) * max(1, lh // 4) * 16:
+                    raise ValueError('%d bytes for %dx%d' % (len(d), lw, lh))
+                data, lv = data + d, lv + 1
+                if lw == lh == 1:
+                    break
+                lw, lh = max(1, lw // 2), max(1, lh // 2)
+            fl, caps = struct.unpack_from('<I', hd, 8)[0], struct.unpack_from('<I', hd, 108)[0]
+            struct.pack_into('<I', hd, 8, fl | 0x20000)
+            struct.pack_into('<I', hd, 28, lv)
+            struct.pack_into('<I', hd, 108, caps | 0x401008)
+            hd[84:88] = b'DXT5'
+            tmp = files[n] + '.tmp'
+            with open(tmp, 'wb') as f:
+                f.write(bytes(hd) + data)
+            os.replace(tmp, files[n])
+            done.append(n)
+        except Exception as e:      # an unreadable file stays as it is
+            rep['warnings'].append('%s: leaf edges not changed: %s' % (n, e))
+    if done:
+        rep['warnings'].append('plant textures with light transparent texels, recoloured (%d): %s' % (len(done), ', '.join(done)))
+
+
 def menu_panel(out, rep):
     """The engine writes the main menu in black at the left (30..246 x 52..506 of 960x544). Over a
     dark picture (Nordlar) it cannot be read: a light panel is painted there."""
@@ -757,6 +826,7 @@ def main(argv):
                                    'screen (the port before this change showed Native\'s picture there)' % x)
     if '--no-tex' not in flags:
         remake_pictures(out, rep)
+        leaf_edges(out, data_fallback, loaded_brfs(out, common)[0], rep)
         texture_step(out, game, data_fallback, float(o['tex-budget']) if o['tex-budget'] else None,
                      '--keep-all-tex' in flags, rep)
         t = rep['tex']
