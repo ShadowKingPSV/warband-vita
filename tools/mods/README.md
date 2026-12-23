@@ -32,6 +32,7 @@ What the tool does:
 - adds the Android gamepad art to `module.ini`;
 - lists operations the Android engine does not have;
 - uses Native's world map trees when the mod's trees are much heavier;
+- gives heavy items, trees and bushes without distance models lighter ones;
 - removes meshes nothing in the mod refers to from the BRF files it loads;
 - shrinks textures to what the Vita uploads anyway, keeps the main menu and loading screen
   pictures sharp, and lowers more textures until the total is close to Native's;

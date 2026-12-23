@@ -18,7 +18,8 @@ Options:
                        memory of a campaign; repeat for more)
   --slim-props         clear collision bodies of unreferenced scene props (props.py)
   --slots KIND:A-B=C   move slot numbers down, see slots.py (memory: 8 bytes per number and item/party/troop)
-  --keep-items         item meshes as the mod has them (default: decimate.py makes missing distance models)
+  --keep-items         item and plant meshes as the mod has them (default: decimate.py and plants.py make
+                       missing distance models)
   --no-audio           leave Music/Sounds as they are
   --no-tex             leave textures as they are (no budget either)
   --keep-all-tex       keep texture files no loaded BRF names (default: left out)
@@ -58,6 +59,7 @@ sys.path.insert(0, HERE)
 import bodies       # noqa: E402
 import brf          # noqa: E402
 import decimate     # noqa: E402
+import plants       # noqa: E402
 import materials
 import meshtrim     # noqa: E402
 import opscan       # noqa: E402
@@ -634,6 +636,19 @@ def reduce_items(out, rep):
     print('      items: %d distance models made, %d meshes reduced, %d files' % (lods, len(cut), files))
 
 
+def reduce_plants(out, game, rep):
+    """plants.py on the mod's own BRF files."""
+    kinds = os.path.join(out, 'Data', 'flora_kinds.txt')
+    if not os.path.exists(kinds):
+        kinds = os.path.join(game, 'patch', 'Data', 'flora_kinds.txt')
+    if not os.path.exists(kinds):
+        rep['warnings'].append('no flora_kinds.txt: plants left as they are')
+        return
+    gone, made, log = plants.run(out, kinds, rep['warnings'])
+    print('      plants: %d given distance models, %d misnamed models taken out%s' % (
+        made, gone, ', left: ' + ', '.join(n for n, _, g in log if not g)[:200] if any(not g for _, _, g in log) else ''))
+
+
 def item_textures(out, brfs):
     """File names (lower case) of the textures the item meshes use."""
     items = decimate.item_meshes(os.path.join(out, 'item_kinds1.txt'))
@@ -1013,6 +1028,7 @@ def main(argv):
         print('[4/7] meshes: %s MB trimmed' % mb(rep['trim']['bytes_saved']))
     if '--keep-items' not in flags:
         reduce_items(out, rep)
+        reduce_plants(out, game, rep)
     if '--slim-props' in flags:
         rep['props'] = props.run(out)
         print('[4/7] props: %s' % rep['props']['why'])
