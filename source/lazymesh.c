@@ -60,13 +60,16 @@ void wd_register(const char *tag);               /* stallwd.c */
 #ifndef DATA_PATH
 #define DATA_PATH   "ux0:data/warband/"
 #endif
-#define CACHE_PATH  DATA_PATH "meshcache.bin"
-#define INDEX_PATH  DATA_PATH "meshcache.idx"
-#define INDEX_TMP   DATA_PATH "meshcache.idx.tmp"
+/* Native: meshcache.bin, meshcache.idx, lzhot.bin. A PC mod has its own set (meshcache_<module>.bin):
+ * in one shared cache a few mods went over ENT_LOAD_MAX and every switch wrote it all again. */
+static const char *cache_path(int i);
+#define CACHE_PATH  cache_path(0)
+#define INDEX_PATH  cache_path(1)
+#define INDEX_TMP   cache_path(2)
 #define LAZY_MIN    (8 * 1024)    /* smaller meshes stay in RAM */
 #define TABLE_SIZE  16384         /* power of two, > number of meshes */
 #define ENT_MAX     8192          /* cache entries (~2600 per run) */
-#define ENT_LOAD_MAX (ENT_MAX / 2) /* bigger index on disk: start fresh */
+#define ENT_LOAD_MAX (ENT_MAX / 4 * 3) /* bigger index on disk: start fresh (Floris alone: 4253) */
 #define EMAP_SIZE   16384         /* power of two, > ENT_MAX */
 #define IDX_MAGIC   0x58495A4Cu   /* "LZIX" */
 #define IDX_VER     2
@@ -134,6 +137,19 @@ static uint32_t rel_n;            /* live rel[] records (far LOD meshes < 1 KB a
 static uint32_t stat_reevicted;   /* KB re-evicted (memgov), cumulative */
 /* far LOD meshes are mostly < 1 KB: bytes, not KB */
 static uint32_t stat_lod_n, stat_lod_bytes, stat_lod_rel_n, stat_lod_rel_bytes;
+
+const char *port_module(void);                   /* modsel.c, set before lazymesh_init */
+static const char *cache_path(int i) {
+    static char path[4][128];
+    static const char *const base[4] = { "meshcache", "meshcache", "meshcache", "lzhot" };
+    static const char *const ext[4] = { ".bin", ".idx", ".idx.tmp", ".bin" };
+    if (!path[i][0]) {
+        const char *m = port_module();
+        int own = m && m[0] && strcmp(m, "Native");
+        sceClibSnprintf(path[i], sizeof(path[i]), DATA_PATH "%s%s%s%s", base[i], own ? "_" : "", own ? m : "", ext[i]);
+    }
+    return path[i];
+}
 
 static cache_ent ents[ENT_MAX];   /* append-only; [0, ent_n) never change */
 static uint16_t emap[EMAP_SIZE];  /* entry index + 1, 0: empty */
@@ -1519,7 +1535,7 @@ void lazymesh_forget(uint8_t *mesh) {
 #define PF_MAX       1024
 #define PF_WAIT_US   1500000u
 #define PF_PRIO      165
-#define HOT_PATH     DATA_PATH "lzhot.bin"
+#define HOT_PATH     cache_path(3)
 #define HOT_MAGIC    0x54484C4Cu /* "LLHT" */
 #define HOT_VER      1
 #define HOT_SLOTS    48

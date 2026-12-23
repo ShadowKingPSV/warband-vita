@@ -144,6 +144,10 @@ ALooper* ALooper_prepare(int opts) {
 
     auto * ial = (internal_ALooper *) malloc(sizeof(internal_ALooper));
     ial->mAllowNonCallbacks = opts == ALOOPER_PREPARE_ALLOW_NON_CALLBACKS;
+    // rebuildEpollLocked closes the old epoll set when this is >= 0. Left as malloc returned it, it was
+    // sometimes the number of the wake eventfd made below: that was closed, AInputQueue then got the same
+    // number, its EPOLL_CTL_ADD failed with EEXIST and the game never read any input until a restart.
+    ial->mEpollFd = -1;
     ial->mSendingMessage = false;
     ial->mPolling = false;
     ial->mEpollRebuildRequired = false;
