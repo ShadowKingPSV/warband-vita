@@ -2805,10 +2805,31 @@ static void tex_upload(GLenum target, GLint level, GLenum fmt, GLsizei w, GLsize
 int hiresgear_cap(void);                                           /* hiresgear.c */
 void hiresgear_note(unsigned fmt, int w, int h, int s, int flat);
 void menutex_note_upload(GLuint id, const char *name, GLenum fmt, int w, int h); /* menutex.c */
+/* The engine's DDS loader turns every level upside down inside its blocks (0x1d7948). For DXT3 it has
+ * the right code (2-byte alpha rows, 0x1d789c), taken when the loader's +0x94 is 2, but nothing sets
+ * that field: the alpha goes through the DXT5 code (two end values kept, four 12-bit rows swapped),
+ * which scatters the texels of a block. Seen as torn letters with the Chinese fonts (DXT3); textures
+ * with a full alpha do not change. The 12-bit swap is its own inverse, so it is undone here, in the
+ * engine's upload buffer, and the 16-bit rows are swapped instead. */
+static void dxt3_flip_fix(uint8_t *b, int size) {
+    for (int n = size / 16; n > 0; n--, b += 16) {
+        uint64_t a;
+        memcpy(&a, b, 8);
+        if (a == 0 || a == ~0ull)
+            continue;
+        uint64_t v = a >> 16;
+        v = (v >> 36 & 0xFFF) | (v >> 12 & 0xFFF000) | (v & 0xFFF000) << 12 | (v & 0xFFF) << 36;
+        a = (a & 0xFFFF) | v << 16;
+        a = a >> 48 | (a >> 16 & 0xFFFF0000u) | (a & 0xFFFF0000u) << 16 | a << 48;
+        memcpy(b, &a, 8);
+    }
+}
 /* Timed for the [boot] packs line (state 4: card read vs. engine copy vs. upload). */
 void glCompressedTexImage2D_warband(GLenum target, GLint level, GLenum fmt, GLsizei w, GLsizei h,
                                     GLint border, GLsizei size, const void *data) {
     SceInt64 t0 = sceKernelGetProcessTimeWide();
+    if ((fmt == GL_COMPRESSED_RGBA_S3TC_DXT3_EXT || fmt == GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3) && data && h >= 3)
+        dxt3_flip_fix((uint8_t *)(uintptr_t)data, size);
     tex_upload(target, level, fmt, w, h, border, size, data);
     __sync_fetch_and_add(&io_stats.n_up, 1);
     __sync_fetch_and_add(&io_stats.us_up, (uint32_t)(sceKernelGetProcessTimeWide() - t0));
