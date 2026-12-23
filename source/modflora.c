@@ -80,6 +80,15 @@ void modflora_patch(void) {
         sceClibPrintf("[modtex] textures with few levels: %s\n",
                       patch_call(0x1dc1d4, 0x1d70d0, (void *)&mip_stub) ? "kept" : "site mismatch, as in the engine");
     }
+    /* build_manifold 0x11ce40: a terrain square stays one face while the normals of its two halves differ by
+     * less than acos(0.99900) = 2.6 degrees (literal at 0x11d7c8, compared at 0x11d4a0); 6 degrees here. In
+     * the hills of a village a third of the squares were split, about 450 bytes a face. */
+    uint32_t *lim = (uint32_t *)(so_mod.text_base + 0x11d7c8), six = 0x3F7E98FD; /* 0.99452 */
+    if (!port_flag("nomodquads") && *lim == 0x3F7FBE77) {
+        kuKernelCpuUnrestrictedMemcpy(lim, &six, 4);
+        kuKernelFlushCaches(lim, 4);
+        sceClibPrintf("[modflora] terrain squares: one face up to 6 degrees\n");
+    }
     if (port_flag("nomodflora"))
         return;
     str_eq = (void *)(so_mod.text_base + 0x20e270);

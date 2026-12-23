@@ -75,6 +75,8 @@ int port_module_is_native(void);
 
 extern so_module so_mod;
 uintptr_t make_trampoline(uintptr_t fn, uintptr_t hook, const uint32_t expect[2]);
+void sl_begin(void); /* setupsites.c */
+void sl_end(void);
 void *new_warband(unsigned size);
 void free_warband(void *p);
 void pg3_m2m_barrier(void);
@@ -590,6 +592,9 @@ void memgov_g1(void *mission) {
     hz_us[HZ_GOV] += us;
     hz_n[HZ_GOV]++;
     size_t a = gov_head_bytes(&h0), b = g_head_g1;
+#ifdef PERF_BUILD
+    sl_begin();
+#endif
     sceClibPrintf("[gov] G1 %s: head %u KB (nfree %u, rsv %u, spill phy %u cdram %u mpbss %u free; vgl phy %u) | "
                   "music: %s | lazy: %s | tableau: %s | head -> %u KB (%+d KB) in %u ms\n",
                   g_scene, KB(a), KB(h0.nfree), KB(h0.rsv), KB(h0.phy_free), KB(h0.cd_free), KB(h0.mpb_free),
@@ -1243,6 +1248,9 @@ static void rows_patch(uintptr_t recompute) {
 void memgov_setup_done(void *mission) {
     if (!gov_on)
         return;
+#ifdef PERF_BUILD
+    sl_end();
+#endif
     warband_mpb_check("setup done");
     gov_head_t h;
     head_now(&h);

@@ -1,0 +1,109 @@
+/* setupsites.c: who holds the memory a scene setup takes (ux0:data/warband/gov_sites, PERF builds).
+ * Between G1 and "setup done" every engine allocation is kept in a table with its caller; what is still
+ * live at the end is summed per caller. The table (1.3 MB) is taken from the heap at G1. */
+#include <psp2/kernel/clib.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+int port_flag(const char *name);
+
+#define SL_N 262144u
+#define SL_S 250
+volatile int sl_on;
+static uint32_t *sl_ptr;
+static uint8_t *sl_site;
+static uint32_t *sl_size;
+static struct { uintptr_t lr; int live, n; } sl_tab[SL_S + 1];
+static volatile int sl_lock;
+static unsigned sl_full;
+
+static void lock(void) {
+    while (__sync_lock_test_and_set(&sl_lock, 1))
+        ;
+}
+static void unlock(void) {
+    __sync_lock_release(&sl_lock);
+}
+static unsigned h32(uint32_t p) {
+    return (p >> 3) * 2654435761u >> 14;
+}
+void sl_alloc(void *p, uint32_t size, uintptr_t lr) {
+    if (!p)
+        return;
+    lock();
+    unsigned s = ((uint32_t)lr >> 2) * 2654435761u >> 24, k;
+    for (k = 0; k < SL_S; k++, s++) {
+        s %= SL_S;
+        if (sl_tab[s].lr == lr || !sl_tab[s].lr)
+            break;
+    }
+    if (k == SL_S)
+        s = SL_S;
+    else
+        sl_tab[s].lr = lr;
+    unsigned i = h32((uint32_t)p);
+    for (k = 0; k < 256; k++, i = (i + 1) & (SL_N - 1))
+        if (sl_ptr[i] <= 1)
+            break;
+    if (k == 256) {
+        sl_full++;
+    } else {
+        sl_ptr[i] = (uint32_t)p;
+        sl_site[i] = (uint8_t)s;
+        sl_size[i] = size + 8;
+        sl_tab[s].live += (int)size + 8;
+        sl_tab[s].n++;
+    }
+    unlock();
+}
+void sl_free(void *p) {
+    if (!p)
+        return;
+    lock();
+    unsigned i = h32((uint32_t)p);
+    for (unsigned k = 0; k < 256 && sl_ptr[i]; k++, i = (i + 1) & (SL_N - 1))
+        if (sl_ptr[i] == (uint32_t)p) {
+            sl_ptr[i] = 1;
+            sl_tab[sl_site[i]].live -= (int)sl_size[i];
+            sl_tab[sl_site[i]].n--;
+            break;
+        }
+    unlock();
+}
+void sl_begin(void) {
+    if (sl_on || !port_flag("gov_sites"))
+        return;
+    sl_ptr = calloc(SL_N, 4);
+    sl_size = calloc(SL_N, 4);
+    sl_site = calloc(SL_N, 1);
+    if (!sl_ptr || !sl_size || !sl_site) {
+        free(sl_ptr), free(sl_size), free(sl_site);
+        return;
+    }
+    memset(sl_tab, 0, sizeof(sl_tab));
+    sl_full = 0;
+    sl_on = 1;
+}
+void sl_end(void) {
+    if (!sl_on)
+        return;
+    sl_on = 0;
+    lock();
+    int total = 0;
+    for (int i = 0; i <= SL_S; i++)
+        total += sl_tab[i].live;
+    sceClibPrintf("[sites] setup holds %d KB, table overflow %u\n", total >> 10, sl_full);
+    for (int r = 0; r < 40; r++) {
+        int b = 0;
+        for (int i = 1; i <= SL_S; i++)
+            if (sl_tab[i].live > sl_tab[b].live)
+                b = i;
+        if (sl_tab[b].live < 100 << 10)
+            break;
+        sceClibPrintf("[sites] lr %06x: %d KB in %d\n", (unsigned)sl_tab[b].lr, sl_tab[b].live >> 10, sl_tab[b].n);
+        sl_tab[b].live = 0;
+    }
+    unlock();
+    free(sl_ptr), free(sl_size), free(sl_site);
+}

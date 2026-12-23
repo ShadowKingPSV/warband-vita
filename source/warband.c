@@ -1205,6 +1205,13 @@ static void *malloc_warband_lr(size_t size, uintptr_t lr);
 static void *new_warband_lr(size_t size, uintptr_t lr);
 /* [loadprof]: the engine's malloc/new/free on the game thread inside the load window are counted
  * (1 of 16 timed); outside it one flag test */
+#ifdef PERF_BUILD
+extern volatile int sl_on; /* setupsites.c */
+#else
+#define sl_on 0
+#endif
+void sl_alloc(void *p, uint32_t size, uintptr_t lr);
+void sl_free(void *p);
 void *malloc_warband(size_t size) {
     uintptr_t lr = (uintptr_t)__builtin_return_address(0);
     if (__builtin_expect(lp_win, 0)) {
@@ -1212,9 +1219,14 @@ void *malloc_warband(size_t size) {
         int s = lp_heap_begin(&t0);
         void *p = malloc_warband_lr(size, lr);
         lp_heap_end(s, t0, LPH_ALLOC, (uint32_t)size, p && in_spill(p));
+        if (__builtin_expect(sl_on, 0))
+            sl_alloc(p, (uint32_t)size, lr);
         return p;
     }
-    return malloc_warband_lr(size, lr);
+    void *p = malloc_warband_lr(size, lr);
+    if (__builtin_expect(sl_on, 0))
+        sl_alloc(p, (uint32_t)size, lr);
+    return p;
 }
 void *new_warband(size_t size) {
     uintptr_t lr = (uintptr_t)__builtin_return_address(0);
@@ -1223,9 +1235,14 @@ void *new_warband(size_t size) {
         int s = lp_heap_begin(&t0);
         void *p = new_warband_lr(size, lr);
         lp_heap_end(s, t0, LPH_ALLOC, (uint32_t)size, p && in_spill(p));
+        if (__builtin_expect(sl_on, 0))
+            sl_alloc(p, (uint32_t)size, lr);
         return p;
     }
-    return new_warband_lr(size, lr);
+    void *p = new_warband_lr(size, lr);
+    if (__builtin_expect(sl_on, 0))
+        sl_alloc(p, (uint32_t)size, lr);
+    return p;
 }
 static void *malloc_warband_lr(size_t size, uintptr_t lr) {
     site_note(lr, size);
@@ -1710,6 +1727,8 @@ void *calloc_warband(size_t n, size_t size) {
     size_t total = n * size;
     site_note(lr, total);
     void *p = alloc_impl(total, lr);
+    if (__builtin_expect(sl_on, 0))
+        sl_alloc(p, (uint32_t)total, lr);
     if (p)
         sceClibMemset(p, 0, total);
     else if (total)
@@ -1763,6 +1782,8 @@ static void free_warband_lr(void *p, uintptr_t lr) {
 }
 
 void free_warband(void *p) {
+    if (__builtin_expect(sl_on, 0))
+        sl_free(p);
     if (__builtin_expect(lp_win, 0) && p) {
         uint32_t t0 = 0;
         int s = lp_heap_begin(&t0);
@@ -1817,7 +1838,12 @@ static void *realloc_lr(void *p, size_t size, uintptr_t lr) {
 void *realloc_warband(void *p, size_t size) {
     uintptr_t lr = (uintptr_t)__builtin_return_address(0);
     site_note(lr, size);
-    return realloc_lr(p, size, lr);
+    void *q = realloc_lr(p, size, lr);
+    if (__builtin_expect(sl_on, 0) && (q || !size)) {
+        sl_free(p);
+        sl_alloc(q, (uint32_t)size, lr);
+    }
+    return q;
 }
 
 /* ---- FMOD memory callbacks (FMOD_Memory_Initialize, FMOD Ex 4.x) ----

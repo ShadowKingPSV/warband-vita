@@ -208,6 +208,7 @@ set(SOURCES
     source/perfmap.c
     source/shadowauto.c
     source/memgov.c
+    source/setupsites.c
     source/c87.c
     source/savefast.c
     source/saveasync.c
