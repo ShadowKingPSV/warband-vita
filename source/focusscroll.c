@@ -30,7 +30,7 @@ int port_flag(const char *name);
 
 void prsnav_step(uint8_t *ctl, uint8_t *was);    /* prsnav.c */
 
-static void (*update_orig)(uint8_t *ctl, int window);
+static int (*update_orig)(uint8_t *ctl, int window); /* rows moved: Options and the tactical window scroll by it */
 static uint8_t *last_cur, *last_ctl;
 static int logged;
 
@@ -76,17 +76,18 @@ static void follow(uint8_t *cur) {
     }
 }
 
-static void update_hook(uint8_t *ctl, int window) {
+static int update_hook(uint8_t *ctl, int window) {
     uint8_t *was = *(uint8_t **)ctl;
-    update_orig(ctl, window);
+    int rows = update_orig(ctl, window);
     prsnav_step(ctl, was);
     uint8_t *cur = *(uint8_t **)ctl;
     if (cur == last_cur && ctl == last_ctl)
-        return;
+        return rows;
     last_cur = cur;
     last_ctl = ctl;
     if (cur)
         follow(cur);
+    return rows;
 }
 
 void focusscroll_patch(void) {
