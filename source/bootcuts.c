@@ -113,6 +113,8 @@ static int interesting(const char *n) {
            !strcasecmp(n, "nostrigspread") || !strcasecmp(n, "nostrigprof") ||
            /* nativescr.c (nonativescr, nonativescr_<pcs|alarms|home|family|lady>, nativescr_verify) */
            !strncasecmp(n, "nonativescr", 11) || !strcasecmp(n, "nativescr_verify") ||
+           /* fastscr.c (nofastscr, fastscr_verify) */
+           !strcasecmp(n, "nofastscr") || !strcasecmp(n, "fastscr_verify") ||
            /* install/vmus.c + vorbfast.c (vmusfull, novorbfast, one-shot vmus_redo) */
            !strcasecmp(n, "vmusfull") || !strcasecmp(n, "novorbfast") || !strcasecmp(n, "vmus_redo") ||
            /* menutex.c (nomenuhd: menu backgrounds stay at their boot size) */

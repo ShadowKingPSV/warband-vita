@@ -224,6 +224,7 @@ set(SOURCES
     source/enghot.c
     source/strigspread.c
     source/nativescr.c
+    source/fastscr.c
     source/ctlcheat.c
     source/stallwd.c
     source/install/installer.c
@@ -283,6 +284,8 @@ add_executable(${CMAKE_PROJECT_NAME} ${SOURCES})
 set_source_files_properties(source/perfgame3.c PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off;-fno-tree-vectorize")
 # nativescr.c computes store_relation / store_distance_to_party_from_party exactly like the engine
 set_source_files_properties(source/nativescr.c PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off;-fno-tree-vectorize")
+# fastscr.c the same; ARM code as in its host test, a dispatch of its own behind every handler
+set_source_files_properties(source/fastscr.c PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off;-fno-tree-vectorize;-O2;-marm;-fno-gcse;-fno-crossjumping;-mfpu=vfpv3-d16")
 # ptick.c transcribes engine float code (get_quad_at_point edge test, grid index) and memoises libm
 set_source_files_properties(source/ptick.c PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off;-fno-tree-vectorize")
 # perfmap.c transcribes Game::update_tracks (trkfast): the engine's float operations, in order

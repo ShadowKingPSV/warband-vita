@@ -12,6 +12,9 @@ extern uintptr_t nscr_ret_game;
  * 2 = verify mode: the C result is recorded and undone, run the bytecode, then nscr_post(its result) */
 int nscr_pre(uint8_t *blk, int ctx, int depth, const int *np, const int64_t *params, int *res);
 void nscr_post(int bc_res);
+/* fastscr.c: 1 = nscr_pre may have something for script sid; 1 = nscr_pre's verify mode has the engine running now */
+int nscr_has(int sid);
+int nscr_checking(void);
 void nscr_init(int hooked); /* perfgame2_patch, after its run_aux hook */
 /* 1 = the script of that key has the op hash its C version was written for, 0 = not, -1 = not checked yet */
 int nscr_hash_ok(const char *key);

@@ -2246,6 +2246,17 @@ static void sregs_c_copy(void) { /* the C run's string registers (v_smask) into 
         }
 }
 
+int nscr_has(int sid) {
+    if (!on || busy || lg)
+        return 0;
+    if (ldp(a_smgr) != tab_scripts || ld32(a_smgr + 4) != tab_count)
+        return 1; /* another module: nscr_pre looks */
+    return nat_sid(sid) != NULL;
+}
+int nscr_checking(void) {
+    return busy;
+}
+
 int nscr_pre(uint8_t *blk, int ctx, int depth, const int *npp, const int64_t *params, int *res) {
     if (!on || busy || lg) /* lg: bytecode run inside a C call's log (its calls stay bytecode) */
         return 0;
