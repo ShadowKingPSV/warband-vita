@@ -296,7 +296,8 @@ static int ini_scan(char *text, const char **names, int max) {
                 ve--;
             size_t kl = (size_t)(ke - b), vl = (size_t)(ve - v);
             int res = (kl == 13 && !strncmp(b, "load_resource", 13)) || (kl == 20 && !strncmp(b, "load_resource_nofast", 20));
-            int modres = kl == 17 && !strncmp(b, "load_mod_resource", 17);
+            int modres = (kl == 17 && !strncmp(b, "load_mod_resource", 17)) ||
+                         (kl == 20 && !strncmp(b, "load_module_resource", 20)); /* the engine takes both */
             if (modres)
                 n_mod++;
             if ((res || (modres && ra_mod)) && vl && vl < RA_MAX_NAME && !memchr(v, '/', vl) && !memchr(v, '\\', vl) && n < max) {

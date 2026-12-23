@@ -31,7 +31,7 @@ from collections import Counter, defaultdict
 import brf
 from engine_names import ENGINE_MESHES, ENGINE_PREFIXES, ENGINE_BRF_FILES
 
-LOAD = re.compile(rb'^(\xef\xbb\xbf)?([ \t]*)(load_(?:mod_)?resource)([ \t]*=[ \t]*)([^#;\r\n]+?)([ \t]*)(?=[#;\r\n]|$)', re.I)
+LOAD = re.compile(rb'^(\xef\xbb\xbf)?([ \t]*)(load_(?:mod_|module_)?resource)([ \t]*=[ \t]*)([^#;\r\n]+?)([ \t]*)(?=[#;\r\n]|$)', re.I)
 SUFFIX = re.compile(r'(?:\.(?:lod|do)?[0-9]+)+$')
 TOKEN = re.compile(rb'[a-zA-Z0-9_.-]{3,}')
 STRUCTURED = ('item_kinds1', 'scene_props', 'map_icons', 'meshes', 'skins', 'Data/flora_kinds',

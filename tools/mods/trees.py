@@ -154,7 +154,7 @@ def own_skin(module, common, main_tex):
         raise ValueError('map_tree_meshes.brf: unexpected header')
     mfl, mt, mtail = materials.record(meshtrim.find_ci(common, 'materials.brf'), 'map_trees')
     mt = [mt[0], SKIN if mt[1].lower().startswith('trees') else mt[1]] + mt[2:]
-    before = [i for i, l in enumerate(lines) if re.match(rb'\s*load_(mod_)?resource[ \t]*=[ \t]*materials\b', l, re.I)]
+    before = [i for i, l in enumerate(lines) if re.match(rb'\s*load_(mod_|module_)?resource[ \t]*=[ \t]*materials\b', l, re.I)]
     if len(before) != 1 or before[0] >= at[0][0]:
         raise ValueError('module.ini: no single materials line before map_tree_meshes')
     skin = head + materials.s('texture') + struct.pack('<I', 1) + materials.s(SKIN + '.dds') + struct.pack('<I', 0) + \

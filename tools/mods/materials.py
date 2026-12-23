@@ -132,7 +132,7 @@ def run(out, common, main_tex, data_fallback, brfs):
     ini = meshtrim.find_ci(out, 'module.ini')
     with open(ini, 'rb') as f:
         txt = f.read()
-    line = re.search(rb'^[ \t]*load_(?:mod_)?resource[ \t]*=[ \t]*materials\b[^\n]*\n', txt, re.M | re.I)
+    line = re.search(rb'^[ \t]*load_(?:mod_|module_)?resource[ \t]*=[ \t]*materials\b[^\n]*\n', txt, re.M | re.I)
     if not line:
         raise ValueError('module.ini has no materials line')
     if (b'= ' + NAME.encode()) not in txt:
