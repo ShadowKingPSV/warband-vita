@@ -17,6 +17,7 @@ Options:
   --scene A=B,C        scenes B and C use scene A's layout (for a layout that does not fit the
                        memory of a campaign; repeat for more)
   --slim-props         clear collision bodies of unreferenced scene props (props.py)
+  --slots KIND:A-B=C   move slot numbers down, see slots.py (memory: 8 bytes per number and item/party/troop)
   --keep-items         item meshes as the mod has them (default: decimate.py makes missing distance models)
   --no-audio           leave Music/Sounds as they are
   --no-tex             leave textures as they are (no budget either)
@@ -62,6 +63,7 @@ import meshtrim     # noqa: E402
 import opscan       # noqa: E402
 import languages    # noqa: E402
 import props        # noqa: E402
+import slots        # noqa: E402
 import texpack      # noqa: E402
 import textures as tx   # noqa: E402
 import trees        # noqa: E402
@@ -85,8 +87,8 @@ def parse_args(a):
     flags, pos, i = set(), [], 0
     while i < len(a):
         k = a[i]
-        if k == '--scene' and i + 1 < len(a):
-            flags.add('--scene ' + a[i + 1])
+        if k in ('--scene', '--slots') and i + 1 < len(a):
+            flags.add(k + ' ' + a[i + 1])
             i += 2
             continue
         if k in ('--native', '--game', '--tex-budget', '--trees', '--tree-ratio', '-j'):
@@ -985,6 +987,14 @@ def main(argv):
         rep['warnings'].append('presentations.txt comes from the PC mod: Android gamepad screens (e.g. Custom '
                                'Battle) may lose focus handling')
     print('[2/7] %d operations, %d missing' % (rep['ops'][0], len(rep['ops'][1])))
+
+    for spec in sorted(f[8:] for f in flags if f.startswith('--slots ')):
+        try:
+            n = slots.move(out, spec)
+        except ValueError as e:
+            die(str(e))
+        rep['warnings'].append('slot numbers moved (%s): %d operations; saves of the PC mod do not fit' % (spec, n))
+        print('      slots %s: %d operations' % (spec, n))
 
     rep['trees'] = trees.decide(out, common, o['trees'], float(o['tree-ratio']))
     print('[3/7] trees: %s' % rep['trees'].get('why'))
