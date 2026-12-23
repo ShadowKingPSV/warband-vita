@@ -24,6 +24,12 @@
  *     order, buffers freed, the writer ends; the exit path waits for the writer; a stress run (slow
  *     writer, a reader thread on random entries, the commit thread); no RAM for the second buffer
  *     (writes on the evicting thread). Buffer invariants checked at each step, no block left.
+ *  9. Skin weights, morph keys, vertex groups. "c48_test.bin ext" runs 2-8 with meshes that have them
+ *     (switch on; without the argument noskinout), and then: generate_skin_data gets the groups from
+ *     the card (own entry, copy, copy of a copy, source evicted), is skipped for evicted and complete
+ *     meshes, gets no pairs from a damaged cold part; same vectors with other groups: another entry; a
+ *     damaged ext part and a wrong key count leave the mesh empty; weights or keys written after the
+ *     reload keep it resident; skinout_chk's test; dropped LOD meshes.
  */
 #define _GNU_SOURCE /* pthread_timedjoin_np */
 #include "c48_host/vita_stub.h"
@@ -172,6 +178,7 @@ int port_flag(const char *n) {
     return 0;
 }
 void wd_register(const char *t) { (void)t; }
+const char *port_module(void) { return "Native"; }
 void pg3_m2m_barrier(void) {}
 uint32_t vgl_framecount; /* lazymesh.c reads vitaGL's frame counter */
 void log_flush(unsigned ms) { (void)ms; }
@@ -218,6 +225,10 @@ static int pwrite_count(SceUID fd, const void *b, SceSize n, SceOff off) {
 #define OFF_VEC2  0x190
 #define OFF_OWN_F 0x1B0
 #define OFF_OWN_C 0x1B1
+#define OFF_SKIN  0x240
+#define OFF_GRP   0x258
+#define OFF_IPO   0x280
+#define OFF_IPON  0x290
 #include "lazymesh.c"
 #undef sceIoPread
 #undef sceIoPwrite
@@ -258,15 +269,127 @@ static uint32_t rnd(void) {
 
 #define NM 400
 typedef struct {
-    uint8_t m[0x240];
+    uint8_t m[0x2C0];
     uint8_t *orig[3];
     uint32_t sz[3];
     int lod;
+    /* ext run: what the mesh was made with */
+    uint8_t *skin;
+    uint32_t skin_n, ng, nk;
+    egroup *grp;
+    ekey *key;
 } tmesh;
 static tmesh M[NM];
+static int ext_run;
+
+static uint8_t *rnd_block(uint32_t n) {
+    uint8_t *d = malloc(n);
+    for (uint32_t b = 0; b < n; b++)
+        d[b] = (uint8_t)rnd();
+    return d;
+}
+static void vec_of(evec *v, const uint8_t *d, uint32_t n) { /* a block of its own, like the engine's */
+    v->b = n ? malloc_warband(n) : NULL;
+    if (n)
+        memcpy(v->b, d, n);
+    v->e = v->c = n ? v->b + n : NULL;
+}
+static void vec_ref(evec *v, uint32_t n) { /* expected data */
+    v->b = n ? rnd_block(n) : NULL;
+    v->e = v->c = n ? v->b + n : NULL;
+}
+static void make_ext(tmesh *t, int i) {
+    uint32_t nc = t->sz[0] / 72, nv = t->sz[1] / 24;
+    if ((i % 3 == 0 && nc) || i % 29 == 1) { /* skinned; some with groups only */
+        if (i % 29 != 1) {
+            t->skin_n = nc * 20;
+            t->skin = rnd_block(t->skin_n);
+            vec_of((evec *)(t->m + OFF_SKIN), t->skin, t->skin_n);
+        }
+        t->ng = 1 + rnd() % 20;
+        t->grp = calloc(t->ng, sizeof(egroup));
+        egroup *g = calloc(t->ng, sizeof(egroup)); /* the outer array stays with the mesh: not counted */
+        for (uint32_t k = 0; k < t->ng; k++) {
+            t->grp[k].bone = g[k].bone = (int32_t)rnd();
+            vec_ref(&t->grp[k].w, (k == 0 ? 1 : rnd() % 60) * 8);
+            vec_of(&g[k].w, t->grp[k].w.b, evec_len(&t->grp[k].w));
+        }
+        evec *v = (evec *)(t->m + OFF_GRP);
+        v->b = (uint8_t *)g;
+        v->e = v->c = (uint8_t *)(g + t->ng);
+    }
+    if (i % 5 == 1) {
+        t->nk = 1 + rnd() % 12;
+        t->key = calloc(t->nk, sizeof(ekey));
+        ekey *e = calloc(t->nk, sizeof(ekey));
+        for (uint32_t k = 0; k < t->nk; k++) {
+            vec_ref(&t->key[k].v[0], nv * 12);
+            vec_ref(&t->key[k].v[1], i % 4 ? nc * 12 : 0);
+            for (int j = 0; j < 2; j++)
+                vec_of(&e[k].v[j], t->key[k].v[j].b, evec_len(&t->key[k].v[j]));
+        }
+        *(ekey **)(t->m + OFF_IPO) = e;
+        *(uint32_t *)(t->m + OFF_IPON) = t->nk;
+    }
+}
+static uint32_t keys_bytes(const tmesh *t) {
+    uint32_t b = 0;
+    for (uint32_t k = 0; k < t->nk; k++)
+        b += evec_len(&t->key[k].v[0]) + evec_len(&t->key[k].v[1]);
+    return b;
+}
+static uint32_t cold_bytes(const tmesh *t) {
+    uint32_t b = t->ng ? 16 + 4 * t->ng : 0;
+    for (uint32_t k = 0; k < t->ng; k++)
+        b += evec_len(&t->grp[k].w);
+    return b;
+}
+static uint32_t ext_bytes(const tmesh *t) {
+    uint32_t kb = keys_bytes(t);
+    return t->skin_n || kb || t->ng ? t->skin_n + kb + (kb ? t->nk * 8 : 0) + 16 : 0;
+}
+/* blocks of the weights and keys, and of pairs still in RAM (mesh not evicted) */
+static long ext_blocks(const tmesh *t) {
+    long b = t->skin_n != 0;
+    for (uint32_t k = 0; k < t->nk; k++)
+        b += (evec_len(&t->key[k].v[0]) != 0) + (evec_len(&t->key[k].v[1]) != 0);
+    const egroup *g = (const egroup *)((const evec *)(t->m + OFF_GRP))->b;
+    for (uint32_t k = 0; k < t->ng; k++)
+        b += g[k].w.b != NULL;
+    return b;
+}
+static int vec_same(const evec *v, const uint8_t *d, uint32_t n) {
+    if (!n)
+        return !v->b && !v->e && !v->c;
+    return v->b && evec_len(v) == n && v->c == v->e && *(size_t *)(v->b - 16) == n && !memcmp(v->b, d, n);
+}
+static int ext_same(const tmesh *t) {
+    int ok = vec_same((const evec *)(t->m + OFF_SKIN), t->skin, t->skin_n);
+    const ekey *e = *(ekey *const *)(t->m + OFF_IPO);
+    ok &= *(const uint32_t *)(t->m + OFF_IPON) == t->nk;
+    for (uint32_t k = 0; ok && k < t->nk; k++)
+        for (int j = 0; j < 2; j++)
+            ok &= vec_same(&e[k].v[j], t->key[k].v[j].b, evec_len(&t->key[k].v[j]));
+    const evec *gv = (const evec *)(t->m + OFF_GRP);
+    ok &= evec_len(gv) == t->ng * sizeof(egroup);
+    for (uint32_t k = 0; ok && k < t->ng; k++)
+        ok &= ((const egroup *)gv->b)[k].bone == t->grp[k].bone;
+    return ok;
+}
+/* nothing of the weights, keys and pairs in RAM */
+static int ext_gone(const tmesh *t) {
+    int ok = !((const evec *)(t->m + OFF_SKIN))->b;
+    const ekey *e = *(ekey *const *)(t->m + OFF_IPO);
+    for (uint32_t k = 0; k < t->nk; k++)
+        ok &= !e[k].v[0].b && !e[k].v[1].b;
+    const egroup *g = (const egroup *)((const evec *)(t->m + OFF_GRP))->b;
+    for (uint32_t k = 0; k < t->ng; k++)
+        ok &= !g[k].w.b && !g[k].w.e;
+    return ok;
+}
 
 static void make_mesh(tmesh *t, int i) {
-    memset(t->m, 0, sizeof(t->m));
+    memset(t, 0, sizeof(*t));
     t->m[OFF_OWN_F] = t->m[OFF_OWN_C] = 1;
     t->lod = (i % 7) == 3;
     uint32_t nc = rnd() % (i % 11 == 0 ? 3000 : 300);
@@ -293,6 +416,8 @@ static void make_mesh(tmesh *t, int i) {
             v[0] = v[1] = v[2] = NULL;
         }
     }
+    if (ext_run)
+        make_ext(t, i);
 }
 static int resident(tmesh *t) {
     for (int k = 0; k < 3; k++)
@@ -315,6 +440,10 @@ static int same(tmesh *t, const char *what, int i) {
             CHECK(0, "%s mesh %d vec %d differs (size %u)", what, i, k, t->sz[k]);
             return 0;
         }
+    }
+    if (!ext_same(t)) {
+        CHECK(0, "%s mesh %d weights/keys/bones differ", what, i);
+        return 0;
     }
     return 1;
 }
@@ -355,6 +484,24 @@ static long file_size(void) {
 }
 /* a made mesh becomes one with a corner vector of exactly c bytes (c % 72 == 0), no vertices or faces */
 static void make_big(tmesh *t, uint32_t c) {
+    if (ext_run) { /* its weights, keys and groups go (the arrays of the engine's side are left) */
+        mesh_img im;
+        img_get(t->m, &im, NULL);
+        im.base = 0;
+        if (im.ext) {
+            evec three[3];
+            for (int k = 0; k < 3; k++) {
+                three[k] = *(evec *)(t->m + vec_off[k]);
+                memset(t->m + vec_off[k], 0, sizeof(evec));
+            }
+            mesh_strip(t->m, &im);
+            for (int k = 0; k < 3; k++)
+                *(evec *)(t->m + vec_off[k]) = three[k];
+        }
+        memset(t->m + OFF_GRP, 0, sizeof(evec));
+        memset(t->m + OFF_IPO, 0, 24);
+        t->skin_n = t->ng = t->nk = 0;
+    }
     for (int k = 0; k < 3; k++) {
         void **v = (void **)(t->m + vec_off[k]);
         if (v[0])
@@ -375,13 +522,15 @@ static void make_big(tmesh *t, uint32_t c) {
     v[1] = v[2] = d + c;
 }
 static uint32_t mesh_bytes(const tmesh *t) {
-    return t->sz[0] + t->sz[1] + t->sz[2];
+    return t->sz[0] + t->sz[1] + t->sz[2] + ext_bytes(t) + cold_bytes(t);
 }
 static long mesh_vecs(const tmesh *t, int n) {
     long b = 0;
     for (int i = 0; i < n; i++)
         for (int k = 0; k < 3; k++)
             b += t[i].sz[k] != 0;
+    for (int i = 0; i < n; i++)
+        b += ext_blocks(&t[i]);
     return b;
 }
 /* where the entry of a lazy mesh is now: 0 card, 1 the writer's buffer, 2 the filling buffer */
@@ -408,7 +557,7 @@ static int wb_inv(const char *what) {
     ok &= file_size() <= (long)(wb_fly && wb_fly_st == WB_BUSY ? wb_abase : cache_end);
     for (int e = 0; e < ent_n; e++) {
         const cache_ent *c = &ents[e];
-        uint32_t end = c->off + c->sz[0] + c->sz[1] + c->sz[2];
+        uint32_t end = c->off + ent_hot(c) + ent_cold(c);
         if (e < wb_ent0)
             ok &= end <= wb_base;
         else if (wb_fly && e < wb_fly_ent)
@@ -468,6 +617,205 @@ static void *ev_thread(void *a) {
     ev_job.done = 1;
     return NULL;
 }
+/* ---- 9: weights, keys, groups ---- */
+static uint32_t gen_calls, gen_pairs_ok, gen_empty;
+static const tmesh *gen_want;
+static void host_gen(uint8_t *mesh) { /* stand-in for rglMesh::generate_skin_data: looks at the groups */
+    const evec *v = (const evec *)(mesh + OFF_GRP);
+    const egroup *g = (const egroup *)v->b;
+    uint32_t n = evec_len(v) / sizeof(egroup), full = 0, ok = n == gen_want->ng;
+    for (uint32_t k = 0; ok && k < n; k++) {
+        const evec *w = &gen_want->grp[k].w;
+        full += g[k].w.b != g[k].w.e;
+        ok &= g[k].bone == gen_want->grp[k].bone && evec_len(&g[k].w) == evec_len(w) &&
+              (!evec_len(w) || !memcmp(g[k].w.b, w->b, evec_len(w)));
+    }
+    gen_calls++;
+    gen_pairs_ok += ok;
+    gen_empty += !full;
+}
+/* a mesh that owns copies of src's vectors as the engine makes them, with one corner more than weights */
+static void make_copy(tmesh *d, tmesh *src, uint8_t *base) {
+    memset(d, 0, sizeof(*d));
+    d->m[OFF_OWN_F] = d->m[OFF_OWN_C] = 1;
+    *(uint8_t **)(d->m + OFF_BASE) = base;
+    uint8_t *z = calloc(1, src->sz[0] + 72);
+    vec_of((evec *)(d->m + OFF_VEC0), z, src->sz[0] + 72);
+    vec_of((evec *)(d->m + OFF_SKIN), z, src->skin_n);
+    free(z);
+    egroup *g = calloc(src->ng, sizeof(egroup));
+    for (uint32_t k = 0; k < src->ng; k++)
+        g[k].bone = src->grp[k].bone;
+    evec *v = (evec *)(d->m + OFF_GRP);
+    v->b = (uint8_t *)g;
+    v->e = v->c = (uint8_t *)(g + src->ng);
+}
+static int gen_run(uint8_t *mesh, const tmesh *want, uint32_t calls, uint32_t good, uint32_t empty) {
+    evec before = *(evec *)(mesh + OFF_GRP);
+    long lb = live_blocks;
+    gen_calls = gen_pairs_ok = gen_empty = 0;
+    gen_want = want;
+    gen_skin_hook(mesh);
+    int ok = gen_calls == calls && gen_pairs_ok == good && gen_empty == empty && live_blocks == lb &&
+             !memcmp(&before, mesh + OFF_GRP, sizeof(before));
+    for (uint32_t k = 0; k < want->ng; k++)
+        ok &= !((egroup *)before.b)[k].w.b;
+    return ok;
+}
+static int flip(uint32_t off) { /* one byte on the card */
+    uint8_t x = 0;
+    int ok = pread(cache_fd, &x, 1, off) == 1;
+    x ^= 0x55;
+    return ok && pwrite(cache_fd, &x, 1, off) == 1;
+}
+static void test_ext(void) {
+    static tmesh X[12], C, D;
+    long live0 = live_blocks;
+    lazy_reevict_t o;
+    memgov_in_mission = 1;
+    gen_skin_orig = host_gen;
+    make_mesh(&X[0], 6); /* 6: skinned, keyed; 3, 9...: skinned; 11: keyed */
+    static const int kind[12] = { 6, 3, 9, 6, 11, 6, 6, 3, 6, 66, 11, 3 };
+    for (int i = 0; i < 12; i++) {
+        if (i)
+            make_mesh(&X[i], kind[i]);
+        while (kind[i] != 11 && (!X[i].skin_n || !X[i].ng))
+            make_mesh(&X[i], kind[i]);
+    }
+    /* same vectors, weights and keys, other groups: X[1] and T */
+    tmesh T = X[1];
+    memset(T.m, 0, sizeof(T.m));
+    T.m[OFF_OWN_F] = T.m[OFF_OWN_C] = 1;
+    for (int k = 0; k < 3; k++)
+        vec_of((evec *)(T.m + vec_off[k]), T.orig[k], T.sz[k]);
+    vec_of((evec *)(T.m + OFF_SKIN), T.skin, T.skin_n);
+    T.grp = calloc(T.ng, sizeof(egroup));
+    egroup *tg = calloc(T.ng, sizeof(egroup));
+    for (uint32_t k = 0; k < T.ng; k++) {
+        T.grp[k].bone = tg[k].bone = X[1].grp[k].bone;
+        vec_ref(&T.grp[k].w, evec_len(&X[1].grp[k].w));
+        vec_of(&tg[k].w, T.grp[k].w.b, evec_len(&T.grp[k].w));
+    }
+    ((evec *)(T.m + OFF_GRP))->b = (uint8_t *)tg;
+    ((evec *)(T.m + OFF_GRP))->e = ((evec *)(T.m + OFF_GRP))->c = (uint8_t *)(tg + T.ng);
+
+    /* before the eviction (rglMesh::read): pairs in place, the engine's code runs as it is */
+    gen_calls = gen_pairs_ok = 0;
+    gen_want = &X[0];
+    gen_skin_hook(X[0].m);
+    CHECK(gen_calls == 1 && gen_pairs_ok == 1 && !xt_gen_n, "9a: at load: %u calls, %u ok", gen_calls, gen_pairs_ok);
+    for (int i = 0; i < 12; i++)
+        lazymesh_evict_ex(X[i].m, 1, 0);
+    lazymesh_evict_ex(T.m, 1, 0);
+    CHECK(live_blocks == live0, "9: %ld blocks after the eviction", live_blocks - live0);
+    int e1 = find(X[1].m, 0)->ent, e2 = find(T.m, 0)->ent;
+    CHECK(e1 != e2, "9b: two meshes with other groups share an entry");
+    printf("9b. same vectors, other groups: %s\n", e1 != e2 ? "two entries" : "FAIL");
+
+    uint32_t s0 = xt_gen_skip;
+    int ok = gen_run(X[0].m, &X[0], 0, 0, 0); /* evicted: nothing to do */
+    lazymesh_need(X[0].m);
+    ok &= same(&X[0], "9c", 0) && gen_run(X[0].m, &X[0], 0, 0, 0); /* complete */
+    ok &= xt_gen_skip == s0 + 2;
+    CHECK(ok, "9c: evicted/complete mesh: %u calls, skipped %u", gen_calls, xt_gen_skip - s0);
+    printf("9c. evicted or complete mesh: not generated: %s\n", ok ? "ok" : "FAIL");
+
+    make_copy(&C, &X[0], X[0].m);
+    int a = gen_run(C.m, &X[0], 1, 1, 0);
+    make_copy(&D, &X[0], C.m);
+    int b = gen_run(D.m, &X[0], 1, 1, 0);
+    lazymesh_reevict(&o, 0);
+    int c = find(X[0].m, 0) && gen_run(C.m, &X[0], 1, 1, 0) && gen_run(D.m, &X[0], 1, 1, 0);
+    tmesh N; /* its base has other groups */
+    make_copy(&N, &X[0], X[2].m);
+    uint32_t f0 = xt_gen_fail;
+    int d = gen_run(N.m, &X[0], 1, 0, 1) && xt_gen_fail == f0 + 1;
+    CHECK(a && b && c && d, "9d: groups from the card: copy %d, copy of a copy %d, source evicted %d, no entry %d", a, b, c,
+          d);
+    printf("9d. groups from the card: copy, copy of a copy, source evicted, wrong base refused: %s\n",
+           a && b && c && d ? "ok" : "FAIL");
+
+    /* damaged cold part: reload is fine, generate gets bones without pairs */
+    const cache_ent *ce = &ents[find(X[0].m, 0)->ent];
+    CHECK(flip(ce->off + ent_hot(ce) + ent_cold(ce) - 5), "flip");
+    f0 = xt_gen_fail;
+    a = gen_run(C.m, &X[0], 1, 0, 1) && xt_gen_fail == f0 + 1;
+    lazymesh_need(X[0].m);
+    a &= same(&X[0], "9e", 0);
+    CHECK(a, "9e: damaged cold part");
+    printf("9e. damaged cold part: refused, the mesh itself reloads: %s\n", a ? "ok" : "FAIL");
+
+    /* written after the reload */
+    lazymesh_reevict(&o, 0);
+    unsigned ch0 = o.changed; /* section 7's meshes */
+    for (int i = 3; i < 6; i++) {
+        lazymesh_need(X[i].m);
+        same(&X[i], "9f", i);
+    }
+    (*(evec *)(X[3].m + OFF_SKIN)).b[7] ^= 1;
+    ekey *ky = *(ekey **)(X[4].m + OFF_IPO);
+    uint8_t *kb = NULL;
+    for (uint32_t k = 0; k < X[4].nk && !kb; k++)
+        kb = ky[k].v[0].b ? ky[k].v[0].b : ky[k].v[1].b;
+    CHECK(kb != NULL, "9f: test data");
+    if (kb)
+        kb[3] ^= 1;
+    lazymesh_reevict(&o, 0);
+    a = o.changed == ch0 + 2 && !find(X[3].m, 0) && !find(X[4].m, 0) && find(X[5].m, 0) && ext_gone(&X[5]);
+    CHECK(a, "9f: written: changed %u, before %u", o.changed, ch0);
+    printf("9f. weights or keys written after the reload: %u meshes stay, others go again: %s\n", o.changed - ch0,
+           a ? "ok" : "FAIL");
+
+    /* skinout_chk */
+    lz_open = 1;
+    uint32_t h0 = xt_chk_hit;
+    lazymesh_chk(X[3].m, 0, 0);
+    lazymesh_chk(C.m, 2, 0); /* no entry of its own */
+    a = xt_chk_hit == h0;
+    lazymesh_chk(X[5].m, 0, 0);
+    lazymesh_chk(X[5].m, 4, 0);
+    a &= xt_chk_hit == h0 + 2;
+    evec *sv = (evec *)(X[3].m + OFF_SKIN), sk = *sv;
+    sv->b = sv->e = sv->c = NULL;
+    lazymesh_chk(X[3].m, 0, 0);
+    *sv = sk;
+    a &= xt_chk_hit == h0 + 3;
+    CHECK(a, "9g: check mode: %u hits", xt_chk_hit - h0);
+    printf("9g. check mode: resident mesh quiet, evicted and incomplete ones counted: %s\n", a ? "ok" : "FAIL");
+
+    /* the key count changed while evicted: refused, nothing left over */
+    long lb = live_blocks;
+    *(uint32_t *)(X[10].m + OFF_IPON) += 1;
+    lazymesh_need(X[10].m);
+    a = !resident(&X[10]) && live_blocks == lb;
+    *(uint32_t *)(X[10].m + OFF_IPON) -= 1;
+    lazymesh_need(X[10].m);
+    a &= same(&X[10], "9h", 10);
+    CHECK(a, "9h: wrong key count");
+    /* damaged ext part (index dropped: last) */
+    ce = &ents[find(X[7].m, 0)->ent];
+    CHECK(flip(ce->off + ent_hot(ce) - ((uint32_t)ce->ext4 << 2) + 5), "flip");
+    lb = live_blocks;
+    lazymesh_need(X[7].m);
+    b = !resident(&X[7]) && ext_gone(&X[7]) && live_blocks == lb && lz_bad;
+    CHECK(b, "9h: damaged ext part");
+    printf("9h. key count changed, damaged ext part: mesh stays empty, no block left: %s\n", a && b ? "ok" : "FAIL");
+
+    /* dropped LOD mesh (patch.c frees the three vectors first) */
+    lb = live_blocks;
+    tmesh L;
+    make_mesh(&L, 6);
+    for (int k = 0; k < 3; k++) {
+        evec *v = (evec *)(L.m + vec_off[k]);
+        free_warband(v->b);
+        v->b = v->e = v->c = NULL;
+    }
+    lazymesh_drop_ext(L.m);
+    a = ext_gone(&L) && live_blocks == lb && *(uint32_t *)(L.m + OFF_IPON) == L.nk;
+    CHECK(a, "9i: dropped LOD: %ld blocks left", live_blocks - lb);
+    printf("9i. dropped LOD mesh: nothing left, key count stays: %s\n", a ? "ok" : "FAIL");
+}
+
 /* 8f: reads random entries (entry_read: one pread or a copy from a buffer, XXH3 check) */
 static volatile int rd_stop;
 static volatile uint32_t rd_n, rd_bad, rd_ram;
@@ -488,11 +836,11 @@ static void *rd_thread(void *a) {
         plk_lock(&lz_mutex, PLK_LZ);
         int in_ram = wb_buf && ents[e].off >= wb_base;
         plk_unlock(&lz_mutex, PLK_LZ);
-        void *buf[3];
+        void *buf[4];
         int got = entry_read(&ents[e], buf, 0, 0, NULL);
         if (got == 1) {
             uint32_t k = 0;
-            for (int j = 0; j < 3; j++)
+            for (int j = 0; j < 4; j++)
                 if (buf[j])
                     free_warband(buf[j]), k++;
             (void)k;
@@ -514,8 +862,10 @@ static void *cm_thread(void *a) {
     return NULL;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     pthread_key_create(&tid_key, NULL);
+    ext_run = xt_on = argc > 1 && !strcmp(argv[1], "ext");
+    printf("--- %s\n", ext_run ? "weights, keys and groups on the card" : "corners, vertices, faces only (noskinout)");
     /* 1. hash of the concatenation = streamed key */
     {
         static uint8_t buf[70000];
@@ -527,7 +877,7 @@ int main(void) {
             uint32_t sz[3] = { a, b2, total - a - b2 };
             void *p[3] = { buf, buf + a, buf + a + b2 };
             XXH128_hash_t h1, h2;
-            hash_vecs(p, sz, &h1);
+            hash_vecs(p, sz, 3, &h1);
             h2 = XXH3_128bits(buf, total);
             CHECK(h1.low64 == h2.low64 && h1.high64 == h2.high64, "hash differs total %u split %u/%u/%u", total,
                   sz[0], sz[1], sz[2]);
@@ -539,12 +889,11 @@ int main(void) {
     long base_live = live_blocks;
     for (int i = 0; i < NM; i++)
         make_mesh(&M[i], i);
-    long mesh_blocks = 0;
-    for (int i = 0; i < NM; i++)
-        for (int k = 0; k < 3; k++)
-            mesh_blocks += M[i].sz[k] != 0;
     for (int i = 0; i < NM; i++)
         lazymesh_evict_ex(M[i].m, 1, M[i].lod);
+    long mesh_blocks = mesh_vecs(M, NM); /* what a reload brings back */
+    for (int i = 0; i < NM; i++)
+        CHECK(ext_gone(&M[i]), "mesh %d: weights, keys or pairs left in RAM", i);
     CHECK(lazy_count == NM, "evicted %d of %d", lazy_count, NM);
     CHECK(live_blocks == base_live, "blocks after evict %ld (base %ld)", live_blocks, base_live);
 
@@ -564,6 +913,8 @@ int main(void) {
     for (int i = 0; i < NM; i++)
         for (int k = 0; k < 3; k++)
             want += M[i].sz[k] != 0;
+    for (int i = 0; i < NM; i++)
+        want += ext_bytes(&M[i]) != 0;
     CHECK(host_pread_calls - p0 == want, "three preads: %u preads, want %u", host_pread_calls - p0, want);
     ok = all_same("three-pread");
     printf("2b. one pread per vector (nolzone): %u preads, data %s\n", host_pread_calls - p0, ok ? "ok" : "FAIL");
@@ -1082,6 +1433,8 @@ int main(void) {
                    !resident(&M[i]) && lz_bad && gone ? "ok" : "FAIL");
         }
     }
+    if (ext_run)
+        test_ext();
     /* 6. qcache chunk size = newlib request2size */
     {
         int e = 0;

@@ -127,6 +127,9 @@ static int interesting(const char *n) {
            !strcasecmp(n, "noflturb") || !strcasecmp(n, "noflturbmt") || !strcasecmp(n, "nofastfloor") ||
            /* lazymesh.c: meshes changed only by the gamma pass are re-evicted (nolzgamma: off) */
            !strcasecmp(n, "nolzgamma") ||
+           /* lazymesh.c: skin weights, morph keys and vertex groups stay in RAM (noskinout); test builds:
+            * readers of them are checked (skinout_chk) */
+           !strcasecmp(n, "noskinout") || !strcasecmp(n, "skinout_chk") ||
            /* patch.c: audio output thread keeps the default priority (noaudioprio); warband.c: no
             * vitaGL buffer lend from the CDRAM spill (novgllend) */
            !strcasecmp(n, "noaudioprio") || !strcasecmp(n, "novgllend") ||

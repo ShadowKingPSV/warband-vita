@@ -513,7 +513,16 @@ static void vb_item(void *ctx, int i) {
     vb_range(j, a, b);
 }
 /* rglMesh::set_vb_callback(mesh, out, flags) 0x1f160c */
+#ifndef WARBAND_RELEASE
+/* lazymesh.c skinout_chk */
+extern int lz_xt_chk;
+void lazymesh_chk(uint8_t *mesh, int what, uintptr_t ra);
+#endif
 static void vb_h(uint8_t *mesh, uint32_t *out, const uint32_t *flp) {
+#ifndef WARBAND_RELEASE
+    if (lz_xt_chk)
+        lazymesh_chk(mesh, 2, (uintptr_t)__builtin_return_address(0));
+#endif
     uint32_t t0 = NOW();
     const uint8_t *co = own_c(mesh);
     const uint8_t *cb = *(uint8_t *const *)(co + 0x154), *ce = *(uint8_t *const *)(co + 0x158);
@@ -644,6 +653,10 @@ void pg3_morph_frame(void) {
 
 /* rglMesh::check_deform_to_time(this) 0x1de428 */
 static void cdt_h(uint8_t *m) {
+#ifndef WARBAND_RELEASE
+    if (lz_xt_chk)
+        lazymesh_chk(m, 1, (uintptr_t)__builtin_return_address(0));
+#endif
     if ((uintptr_t)__builtin_return_address(0) != cdt_lr || memgov_in_mission) {
         cdt_o(m);
         return;

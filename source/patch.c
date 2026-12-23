@@ -239,6 +239,7 @@ void lazymesh_init(void);
 int lazymesh_patch(void);
 void lazymesh_evict(uint8_t *mesh);
 void lazymesh_evict_ex(uint8_t *mesh, uint32_t min, int lod);
+void lazymesh_drop_ext(uint8_t *mesh);
 static int lazy_on;
 static unsigned lod_kept, lod_kept_bytes;
 
@@ -282,6 +283,7 @@ static int mesh_read_hooked(uint8_t *mesh, void *stream, int ver) {
 		vec_free(mesh, 0x154);
 		vec_free(mesh, 0x16C);
 		vec_free(mesh, 0x184);
+		lazymesh_drop_ext(mesh);
 		if ((++lod_dropped & 255) == 1)
 			sceClibPrintf("[lod] dropped %u LOD meshes, %u KB freed (%.*s)\n", lod_dropped, lod_bytes >> 10, len, name);
 	} else if (lazy_on) {
