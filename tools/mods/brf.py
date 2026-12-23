@@ -30,6 +30,7 @@ class BRF:
         self.data = data
         self.label = label
         self.pos = 0
+        self.old = not data.startswith(b'rfver', 4)
         self.sections = []
         self.meshes = []
         self.textures = []        # (name, flags)
@@ -80,6 +81,8 @@ class BRF:
             stride += 13                       # tangent + sign
         if not m.flags & 0x20000:
             stride += 8                        # second uv
+        if self.old:                           # no rfver section (Floris, 1257AD trees): no tangents
+            stride = 36
         # Some mod meshes (Nordlar: vertex-animated armours with flags 0x30000) store a
         # different vertex layout than their flags say. The stride is accepted when what
         # follows the face array is a string (next record name or section name); else the
@@ -94,10 +97,17 @@ class BRF:
                 continue
             nf = UINT.unpack_from(self.data, p)[0]
             q = p + 4 + nf * 12
-            if self._string_at(q):
+            if self._string_at(q) and self._fits(self.pos, nv, s, m.positions, p + 4, nf):
                 m.vertices, m.faces, self.pos = nv, nf, q
                 return
         raise BRFError('%s: mesh %s: no vertex layout fits' % (self.label, m.name))
+
+    def _fits(self, vp, nv, s, positions, fp, nf):
+        """Position indices of the vertices and vertex indices of the faces are in range (all of a
+        small mesh, about 64 samples of a big one)."""
+        u = UINT.unpack_from
+        return (all(u(self.data, vp + i * s)[0] < positions for i in range(0, nv, max(1, nv // 64))) and
+                all(u(self.data, fp + i * 4)[0] < nv for i in range(0, nf * 3, max(1, nf * 3 // 64))))
 
     def _string_at(self, q):
         d = self.data
