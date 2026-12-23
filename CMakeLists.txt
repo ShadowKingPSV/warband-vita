@@ -184,6 +184,7 @@ set(SOURCES
     source/bootcuts.c
     source/cbnav.c
     source/menufocus.c
+    source/focusscroll.c
     source/loadsave.c
     source/charfocus.c
     source/enginefix.c

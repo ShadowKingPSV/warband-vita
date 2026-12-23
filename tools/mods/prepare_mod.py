@@ -38,6 +38,7 @@ Steps (each one listed in <out dir>/REPORT.md):
 Copy <out dir> to ux0:data/warband/patch/Modules/<name>/ and write <name> into
 ux0:data/warband/module.txt.
 """
+import math
 import os
 import re
 import shutil
@@ -400,6 +401,65 @@ def texture_step(out, game, data_fallback, budget_mb, keep_all, rep):
                             reverse=True)[:12]
 
 
+def remake_pictures(out, rep):
+    """DDS files the port cannot upload are written again as DXT: 24/32 bit ones (Rigale's
+    loadscreen2 was a black loading screen) and DXT ones with a side that is not a multiple of 4
+    (1257AD's menu pictures). Mipless files keep their size, rounded and at most FULLRES_MAX; files
+    with mip levels get power of two sides and new levels."""
+    import io
+    try:
+        from PIL import Image
+    except ImportError:
+        rep['warnings'].append('Pillow is missing: odd sized and uncompressed textures stay as they are')
+        return
+    done = []
+    for n, p in sorted(tx.listing(os.path.join(out, 'Textures')).items()):
+        with open(p, 'rb') as f:
+            head = f.read(128)
+        if len(head) < 128 or head[:4] != b'DDS ':
+            continue
+        h, w = struct.unpack_from('<II', head, 12)
+        mips = struct.unpack_from('<I', head, 28)[0]
+        dxt = head[84:87] == b'DXT'
+        if dxt and not (w % 4 or h % 4) or min(w, h) < 4 or head[84:88] == b'DX10':
+            continue
+        try:
+            im = Image.open(p)
+            im.load()
+            alpha = im.mode in ('RGBA', 'LA', 'PA') and im.convert('RGBA').getextrema()[3][0] < 255
+            im = im.convert('RGBA' if alpha else 'RGB')
+            if mips > 1:
+                nw, nh = (min(1024, 1 << max(2, round(math.log2(x)))) for x in (w, h))
+            else:
+                s = min(1, tx.FULLRES_MAX / max(w, h))
+                nw, nh = (max(4, round(x * s / 4) * 4) for x in (w, h))
+            fmt, size = ('DXT5', 16) if alpha else ('DXT1', 8)
+            data, lv, lw, lh = b'', 0, nw, nh
+            while True:
+                b = io.BytesIO()
+                im.resize((lw, lh), Image.LANCZOS).resize((max(4, lw), max(4, lh))).save(b, 'DDS', pixel_format=fmt)
+                d = b.getvalue()[128:]
+                if len(d) != max(1, lw // 4) * max(1, lh // 4) * size:
+                    raise ValueError('%d bytes for %dx%d' % (len(d), lw, lh))
+                data, lv = data + d, lv + 1
+                if mips <= 1 or lw == lh == 1:
+                    break
+                lw, lh = max(1, lw // 2), max(1, lh // 2)
+            many = lv > 1
+            hd = bytearray(128)
+            struct.pack_into('<4s7I', hd, 0, b'DDS ', 124, 0x81007 | (0x20000 if many else 0), nh, nw,
+                             nw * nh // 16 * size, 0, lv if many else 0)
+            struct.pack_into('<II4s', hd, 76, 32, 4, fmt.encode())
+            struct.pack_into('<I', hd, 108, 0x401008 if many else 0x1000)
+            with open(p, 'wb') as f:
+                f.write(bytes(hd) + data)
+            done.append('%s %dx%d %s -> %dx%d %s' % (n, w, h, head[84:88].decode('latin1') if dxt else 'raw', nw, nh, fmt))
+        except Exception as e:      # an unreadable file stays as it is
+            rep['warnings'].append('%s (%dx%d) could not be written again: %s' % (n, w, h, e))
+    if done:
+        rep['warnings'].append('textures written again as DXT (%d): %s' % (len(done), '; '.join(done)))
+
+
 def menu_panel(out, rep):
     """The engine writes the main menu in black at the left (30..246 x 52..506 of 960x544). Over a
     dark picture (Nordlar) it cannot be read: a light panel is painted there."""
@@ -691,6 +751,7 @@ def main(argv):
             rep['warnings'].append('the mod has its own %s: menutex.c shows it at full size while it is on '
                                    'screen (the port before this change showed Native\'s picture there)' % x)
     if '--no-tex' not in flags:
+        remake_pictures(out, rep)
         texture_step(out, game, data_fallback, float(o['tex-budget']) if o['tex-budget'] else None,
                      '--keep-all-tex' in flags, rep)
         t = rep['tex']
