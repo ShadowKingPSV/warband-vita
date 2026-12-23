@@ -130,7 +130,7 @@ static uint64_t party_hook(uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
     if (!hz_on) { /* hooked for ptick.c only */
         party_depth = 1;
         ptk_enter(a);
-        uint64_t r = party_orig(a, b, c, d);
+        uint64_t r = ptk_turn(a, &b) ? 0 : party_orig(a, b, c, d);
         ptk_leave();
         party_depth = 0;
         return r;
@@ -138,7 +138,7 @@ static uint64_t party_hook(uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
     uint32_t t0 = sceKernelGetProcessTimeLow();
     party_depth = 1;
     ptk_enter(a); /* counted in the party time */
-    uint64_t r = party_orig(a, b, c, d);
+    uint64_t r = ptk_turn(a, &b) ? 0 : party_orig(a, b, c, d);
     ptk_leave();
     party_depth = 0;
     hz_us[HZ_PARTY] += sceKernelGetProcessTimeLow() - t0;

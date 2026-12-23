@@ -44,6 +44,10 @@
  *              Game::tick, nearest to the camera / longest waiting first; hidden parties wait.
  *  7. nogqidx  sub-cell index for get_quad_at_point's miss path (section 3b), same candidates and order.
  *  8. novisc   Party::get_visible_parties in C (section 7), same parties in the same order.
+ *  9. noptturn NOT bit for bit, only on maps with more than TN_MIN parties (Native has about 630, 1257 AD
+ *              1860 = 19 ms per frame): parties far from the player and from the camera take turns, moving ones
+ *              every 2nd Game::tick, fixed places and attached parties every 4th, with the time since their
+ *              last turn. Their timers are absolute, so only the moment of a decision moves by a frame or three.
  */
 #include <math.h>
 #include <stdint.h>
@@ -120,6 +124,69 @@ static uintptr_t g_game;
 static int g_cur = -1;
 int ptk_cur_idx = -1;
 
+/* ---- 9. parties in turns ---------------------------------------------------------------------- */
+#define TN_MIN   900
+#define TN_ME2   (15.0f * 15.0f) /* map units: about twice the sight range */
+#define TN_CAM2  (25.0f * 25.0f)
+static int tn_on, tn_live;
+static unsigned tn_tick, tn_calls, tn_skip, tn_all;
+static float tn_acc[PT_MAX];
+static uint32_t tn_id[PT_MAX]; /* whose time tn_acc is: a slot can get a new party */
+static float tn_me[2];
+static float lb_cam[3];
+static int lb_cam_ok;
+
+static void tn_gtick(void) {
+    tn_live = tn_on && tn_calls > TN_MIN && lb_cam_ok;
+    tn_calls = 0;
+    tn_tick++;
+}
+/* 1: not this party's turn. Else *dt gets the time it has waited. */
+int ptk_turn(uintptr_t p, uint32_t *dt) {
+    int i = g_cur;
+    if (!tn_on || !g_game || i < 0 || i >= PT_MAX)
+        return 0;
+    tn_calls++;
+    float t, x = rdf(p + 0x130), y = rdf(p + 0x134);
+    uint32_t id = rd32(p + 8);
+    memcpy(&t, dt, 4);
+    if (id == rd32(g_game + 0x6c8)) {
+        tn_me[0] = x;
+        tn_me[1] = y;
+        return 0;
+    }
+    if (tn_id[i] != id) { /* a new party gets its first tick at once */
+        tn_id[i] = id;
+        tn_acc[i] = 0.0f;
+        return 0;
+    }
+    if (tn_live) {
+        float a = x - tn_me[0], b = y - tn_me[1], c = x - lb_cam[0], d = y - lb_cam[1], e = rdf(p + 0x138) - lb_cam[2];
+        unsigned every = (rd32(p + 0x230) & 0x400u) || rdi(p + 0x264) >= 0 ? 4 : 2;
+        tn_all++;
+        if (a * a + b * b > TN_ME2 && c * c + d * d + e * e > TN_CAM2 && ((unsigned)i + tn_tick) % every) {
+            tn_acc[i] += t;
+            tn_skip++;
+            return 1;
+        }
+    }
+    if (tn_acc[i] != 0.0f) {
+        t += tn_acc[i];
+        tn_acc[i] = 0.0f;
+        memcpy(dt, &t, 4);
+    }
+    return 0;
+}
+/* the map camera (position the engine renders with); 0: unknown */
+int ptk_camera(float out[3]) {
+    out[0] = lb_cam[0], out[1] = lb_cam[1], out[2] = lb_cam[2];
+    return lb_cam_ok;
+}
+void ptk_turn_stats(unsigned *skip, unsigned *all) {
+    *skip = tn_skip, *all = tn_all;
+    tn_skip = tn_all = 0;
+}
+
 void ptk_gtick(uintptr_t game) {
     g_game = game;
     g_cur = -1;
@@ -127,6 +194,7 @@ void ptk_gtick(uintptr_t game) {
     gx_tp = read_tp();
     if (lb_on)
         lb_tick();
+    tn_gtick();
 }
 
 static inline uintptr_t slot_at(const uintptr_t *pages, int i) {
@@ -293,8 +361,6 @@ static uint32_t lb_wait[LB_SLOTS];   /* tick its label started waiting (0: not w
 static float lb_cd2[LB_SLOTS];       /* this tick's waiting list: camera distance^2 */
 static uint16_t lb_ci[LB_SLOTS];     /* ... and slot index */
 static int lb_nc, lb_nsel, lb_free_done;
-static float lb_cam[3];
-static int lb_cam_ok;
 
 static void lb_tick(void) {
     uint32_t g = lb_gen + 1;
@@ -1158,6 +1224,7 @@ void ptk_patch(int gtick_ok) {
     gq_on = !port_flag("noptquad") && basic_game;
     memo_on = !port_flag("noptmemo");
     lb_on = gtick_ok && !port_flag("noptlabel");
+    tn_on = lb_on && pf_on && !port_flag("noptturn");
     if (l2f_on < 0)
         l2f_on = !port_flag("nofastl2f");
     /* set_factor: hook when the C version is on */

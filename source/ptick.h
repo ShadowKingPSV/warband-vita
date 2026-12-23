@@ -7,6 +7,9 @@ void ptk_patch(int gtick_ok);      /* hitch_patch: install hooks and call-site p
 int ptk_party_hook_wanted(void);   /* Party::tick hook needed (prefetch, memo or label budget on) */
 void ptk_gtick(uintptr_t game);    /* Game::tick start (outermost), game = this */
 void ptk_enter(uintptr_t party);   /* before Party::tick */
+int ptk_turn(uintptr_t party, uint32_t *dt); /* after ptk_enter; 1: skip this Party::tick */
+int ptk_camera(float out[3]);
+void ptk_turn_stats(unsigned *skip, unsigned *all);
 void ptk_leave(void);              /* after Party::tick */
 uintptr_t ptk_l2f_addr(void);      /* dynlib.c: the engine's __aeabi_l2f, 0 = keep libgcc's */
 void ptick_gqidx_release(void);    /* memgov_setup_begin: frees the get_quad sub-cell index (map only) */

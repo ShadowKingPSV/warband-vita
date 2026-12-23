@@ -1935,6 +1935,14 @@ void pg2_scene_post(void) {
     rp_scene = 0;
 }
 
+/* Map particle systems (smoke, fires) in turns: 1257 AD has 61 on the map = 14 ms per frame. Those far from the
+ * camera run every 4th frame with 4 frames' time once more than MPS_MIN run. Off: nopsturn. */
+#define MPS_MIN 24
+#define MPS_CAM2 (25.0f * 25.0f)
+static int mps_on, mps_in, mps_live;
+static unsigned mps_n, mps_tick;
+static float mps_cam[3];
+
 /* ---- the world map scene's rglScene::tick (perfgame.c stick_hook, lr 0x32b6f0) ------------------
  * The grid re-plot test (replot_h) and, with it, the idle particle
  * skip (psys_h) also run for the map scene. Both are scene-generic: replot_h reads the scene's grid
@@ -1946,11 +1954,17 @@ void pg2_scene_post(void) {
  * systems with no particles and nothing to emit, which return before any draw).
  * Off: ux0:data/warband/nomapreplot (also off with noreplot). */
 static int mrp_on;
+int ptk_camera(float out[3]);
 void pg2_mapscene_pre(uint8_t *scene) {
+    mps_in = mps_on && ptk_camera(mps_cam);
+    mps_live = mps_in && mps_n > MPS_MIN;
+    mps_n = 0;
+    mps_tick++;
     if (mrp_on)
         rp_scene = scene;
 }
 void pg2_mapscene_post(void) {
+    mps_in = mps_live = 0;
     rp_scene = 0;
 }
 
@@ -2091,6 +2105,18 @@ static uint64_t psys_h(W4P) {
                 }
             }
             return 0;
+        }
+    }
+    float dt4;
+    if (mps_in) {
+        mps_n++;
+        const float *o = (const float *)a2 + 12; /* the frame's origin */
+        float x = o[0] - mps_cam[0], y = o[1] - mps_cam[1], z = o[2] - mps_cam[2];
+        if (mps_live && x * x + y * y + z * z > MPS_CAM2) {
+            if (((uint32_t)(uintptr_t)ps / 64 + mps_tick) & 3)
+                return 0;
+            dt4 = 4.0f * *(const float *)a1;
+            a1 = (uint32_t)(uintptr_t)&dt4;
         }
     }
     if (!pg_sample)
@@ -2356,6 +2382,7 @@ void perfgame2_patch(void) {
     cur_mission_p = so_symbol(&so_mod, "cur_mission");
     psi_seed = (uint32_t *)so_symbol(&so_mod, "vc_rand_seed");
     psi_on = psys_o && !dev_file(DATA_PATH "nopsysidle");
+    mps_on = psys_o && !port_flag("nopsturn");
     psi_chk = psi_on && dev_file(DATA_PATH "psyschk");
     {
         int e1, e2, v;
@@ -2647,6 +2674,11 @@ static void perfgame2_line7(void) {
                                " | psys calls/idle per fr: entity %u/%u scene %u/%u mesh %u/%u metamesh %u/%u, skipped %u/fr%s",
                                pn[0] / f, pi[0] / f, pn[1] / f, pi[1] / f, pn[2] / f, pi[2] / f, pn[3] / f, pi[3] / f, sk / f,
                                psi_on ? "" : " (nopsysidle)");
+        void ptk_turn_stats(unsigned *skip, unsigned *all);
+        unsigned ts, ta;
+        ptk_turn_stats(&ts, &ta);
+        if (ta)
+            len += sceClibSnprintf(b + len, cap - len, " | parties not their turn %u of %u/fr", ts / f, ta / f);
         if (psi_chk) {
             uint32_t cn = take(&psi_chk_n, &psi_chk_n_last), cb = take(&psi_chk_bad, &psi_chk_bad_last);
             len += sceClibSnprintf(b + len, cap - len, ", psyschk %u checked, %u MISMATCH", cn, cb);
