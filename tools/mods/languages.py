@@ -75,6 +75,20 @@ def drop(path, lines, keys):
         f.write(b'\n'.join(out))
 
 
+def plurals(path):
+    """A troop or item with a translated name but no translated plural would show its English plural
+    in lists; the translated name stands in for it. Returns the number of lines added."""
+    lines, d = read(path)
+    add = [k + b'_pl|' + v for k, v in d.items() if not k.endswith(b'_pl') and k + b'_pl' not in d and v.strip()]
+    if add:
+        with open(path, 'rb') as f:
+            raw = f.read()
+        nl = b'\r\n' if b'\r\n' in raw else b'\n'
+        with open(path, 'wb') as f:
+            f.write(raw + (b'' if raw.endswith(b'\n') else nl) + nl.join(add) + nl)
+    return len(add)
+
+
 def run(out, nat, game):
     """Returns {'foreign': {lang: lines taken out}, 'pc': ids taken out of languages/en}."""
     r = {'foreign': {}, 'pc': []}
@@ -95,6 +109,8 @@ def run(out, nat, game):
             if bad:
                 drop(p, lines, bad)
                 r['foreign'][lang] = r['foreign'].get(lang, 0) + len(bad)
+        for csv in ('troops.csv', 'item_kinds.csv'):
+            plurals(os.path.join(root, lang, csv))
     for csv in ('ui.csv', 'uimain.csv', 'hints.csv'):
         p = os.path.join(root, 'en', csv)
         lines, mod = read(p)
