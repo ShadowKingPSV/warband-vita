@@ -158,9 +158,11 @@ Good to know:
 - `Savegames/Native/`: your saves.
 - `rgl_config.txt`: the game's settings.
 - `log.txt` and `log_prev.txt`: the logs of the last two runs.
-- Empty switch files you can create: `log_off` (no log), `noshadowauto` (no automatic character
-  shadows), `reartouch` (rear touch weapon switch, see below) and `install_repair` (repair at every
-  start).
+- Empty switch files, written by the settings screen (you can also create them yourself): `log_off`
+  (no log), `noshadowauto` (no automatic character shadows), `reartouch` (rear touch weapon switch,
+  see below), `install_repair` (repair at every start) and `nolauncher` (no settings screen).
+- `module.txt` and `language.txt`: the module and the language chosen in the settings screen.
+- `patch/Modules/`: the game's modules. Prepared mods go here.
 
 ### Updating and removing
 
@@ -204,11 +206,23 @@ plus tapping Talk / Use / Open prompts and tapping to continue in dialogues. In 
 scenes where you walk around, touch does not move your character or turn the camera: use the
 sticks for that.
 
+### Settings screen
+
+A settings screen comes up before the game starts. Up/Down chooses a row, Left/Right or Cross
+changes it, Start starts the game. It holds what used to need a file in `ux0:data/warband/`:
+
+- **Module:** Native, or a PC mod you prepared (see below).
+- **Language:** English, Türkçe, Chinese (Simplified) or Chinese (Traditional). The game's own
+  Options screen still switches between English and Türkçe; Chinese is chosen only here.
+- Automatic character shadows, rear touch weapon switch, log file, repair at every start.
+- **This screen at start:** turn it off and the game starts at once. Hold L or R while the game
+  starts to see the screen again.
+
 ### L2/R2 grip support (rear touch)
 
 For grips that add L2/R2 triggers by pressing the Vita's rear touch panel. Off by default: the rear
-panel does nothing. To turn it on, create an empty file named `reartouch` in `ux0:data/warband/`
-(in VitaShell: Triangle, New, New file) and start the game. Delete the file to turn it off again.
+panel does nothing. Turn it on in the settings screen, or with an empty file named `reartouch` in
+`ux0:data/warband/` (in VitaShell: Triangle, New, New file).
 
 When it is on, in battle only, a touch on the **upper-left** of the rear panel works like
 SELECT + L (next shield) and a touch on the **upper-right** like SELECT + R (next weapon). One
@@ -242,6 +256,18 @@ default. To turn one of these reports off, or back on:
    | Casualties | `verbose_casualties = 1` |
 
 4. Save the file and start the game.
+
+### PC mods (experimental)
+
+Single player PC modules can be prepared for the Vita on a computer with
+`tools/mods/prepare_mod.py`, then chosen in the settings screen. The steps are in
+[tools/mods/README.md](tools/mods/README.md). Each module keeps its own saves, your Native saves are
+not touched.
+
+- Mods that need WSE do not work, and some newer PC operations do not exist in the Android engine.
+- Big mods take longer to load and can still run out of memory in large scenes. Save often.
+- No mod files are included here. Download the mod from its author's page, and do not share the
+  prepared folder: it also contains pieces of your game data.
 
 ### Cheats
 
@@ -541,7 +567,9 @@ Aşağıdaki ekran görüntülerinin tamamı PS Vita 1000 modelinde alındı.
 - `Savegames/Native/`: Oyun kayıtlarınız.
 - `rgl_config.txt`: Oyun ayarları.
 - `log.txt` ve `log_prev.txt`: Oyunun son iki çalıştırılmasına ait log dosyaları.
-- İsteğe bağlı olarak oluşturabileceğiniz boş dosyalar: `log_off` (log tutmayı devre dışı bırakır), `noshadowauto` (karakter gölgelerinin otomatik açılmasını engeller), `reartouch` (arka dokunmatikle silah değiştirme, aşağıya bakın) ve `install_repair` (her açılışta kurulumu onarır).
+- Açılış ekranının yazdığı, isterseniz elle de oluşturabileceğiniz boş dosyalar: `log_off` (log tutmayı devre dışı bırakır), `noshadowauto` (karakter gölgelerinin otomatik açılmasını engeller), `reartouch` (arka dokunmatikle silah değiştirme, aşağıya bakın), `install_repair` (her açılışta kurulumu onarır) ve `nolauncher` (açılış ekranını kapatır).
+- `module.txt` ve `language.txt`: Açılış ekranında seçilen modül ve dil.
+- `patch/Modules/`: Oyunun modülleri. Hazırladığınız modlar buraya konur.
 
 ### Güncelleme ve kaldırma
 
@@ -578,9 +606,18 @@ Oyunun Seçenekler > Kontroller (Controls) ekranında PS Vita için hazırlanan 
 
 **Ön dokunmatik ekran:** Seçenekler menüsünden açılıp kapatılabilir ve varsayılan olarak açıktır. Menülerde, diyaloglarda, envanterde ve dünya haritasında dokunmatiği kullanabilir, Konuş / Kullan / Aç seçeneklerine dokunarak etkileşime girebilir ve diyaloglarda ekrana dokunarak ilerleyebilirsiniz. Savaşta ve karakterinizle dolaştığınız sahnelerde dokunmatik karakteri yürütmez, kamerayı da çevirmez. Bunun için analog çubukları kullanın.
 
+### Açılış ekranı
+
+Oyun başlamadan önce bir ayar ekranı gelir. Yukarı/Aşağı ile satır seçilir, Sol/Sağ ya da Çarpı ile değer değişir, Start oyunu başlatır. Eskiden `ux0:data/warband/` içinde dosya oluşturmayı gerektiren ayarlar burada toplandı:
+
+- **Modül:** Native ya da hazırladığınız bir PC modu (aşağıya bakın).
+- **Dil:** English, Türkçe, Çince (basitleştirilmiş) ya da Çince (geleneksel). Oyunun kendi Seçenekler menüsünde yine English ve Türkçe arasında geçiş yapabilirsiniz. Çince yalnız bu ekrandan seçilir.
+- Otomatik karakter gölgeleri, arka dokunmatikle silah değiştirme, log dosyası ve her açılışta onarım.
+- **Açılışta bu ekran:** Kapatırsanız oyun hemen başlar. Ekranı yeniden görmek için oyun açılırken L ya da R tuşunu basılı tutun.
+
 ### L2/R2 kılıf desteği (arka dokunmatik)
 
-Arka dokunmatik panele basarak L2/R2 tetiği ekleyen kılıflar için. Varsayılan olarak kapalı, arka panel hiçbir şey yapmaz. Açmak için `ux0:data/warband/` klasöründe `reartouch` adında boş bir dosya oluşturun (VitaShell'de: Üçgen, Yeni, Yeni dosya) ve oyunu başlatın. Kapatmak için dosyayı silmeniz yeterli.
+Arka dokunmatik panele basarak L2/R2 tetiği ekleyen kılıflar için. Varsayılan olarak kapalı, arka panel hiçbir şey yapmaz. Açılış ekranından ya da `ux0:data/warband/` klasöründe `reartouch` adında boş bir dosya oluşturarak (VitaShell'de: Üçgen, Yeni, Yeni dosya) açabilirsiniz.
 
 Açıkken, yalnızca savaşta, arka panelin **sol üst** kısmına dokunmak SELECT + L (sonraki kalkan), **sağ üst** kısmına dokunmak SELECT + R (sonraki silah) ile aynı işi görür. Her dokunuş bir kez değiştirir. Parmağınız panelde durursa tekrar etmez. Panelin alt yarısı ile en sol ve en sağ kenarları dikkate alınmaz, yani Vita'yı normal tutarken yanlışlıkla silah değişmez. Savaş dışında (menüler, dünya haritası) arka panel hiçbir şey yapmaz.
 
@@ -609,6 +646,14 @@ Bu seçeneklerin yerine geçtiği orijinal hasar, atış zorluğu, deneyim ve ka
    | Kayıplar | `verbose_casualties = 1` |
 
 4. Dosyayı kaydedin ve oyunu yeniden açın.
+
+### PC modları (deneysel)
+
+Tek oyunculu PC modülleri bilgisayarda `tools/mods/prepare_mod.py` ile Vita'ya hazırlanır, ardından açılış ekranından seçilir. Adımlar [tools/mods/README.md](tools/mods/README.md) dosyasında (İngilizce). Her modülün kayıtları ayrıdır, Native kayıtlarınıza dokunulmaz.
+
+- WSE isteyen modlar çalışmaz. PC sürümüne sonradan eklenen bazı komutlar da Android motorunda yoktur.
+- Büyük modlar daha uzun sürede açılır ve kalabalık sahnelerde bellek yetmeyebilir. Sık sık kaydedin.
+- Burada mod dosyası paylaşılmaz. Modu yapımcısının sayfasından indirin. Hazırlanan klasörü de paylaşmayın, içinde oyun verilerinizden parçalar bulunur.
 
 ### Hileler
 

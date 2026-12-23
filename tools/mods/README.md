@@ -45,10 +45,11 @@ Options: `--tex-budget MB`, `--trees auto|mod|native`, `--no-trim`, `--slim-prop
 1. Copy `<out>/<Name>` to `ux0:data/warband/patch/Modules/<Name>/` (VitaShell's FTP, USB or the
    SD card). `REPORT.md` is not needed there. `ftp_up.sh <vita ip> <out>/<Name>` uploads over
    VitaShell's FTP server and resumes after Wi-Fi drops.
-2. Write the name into `ux0:data/warband/module.txt` (one line: `<Name>`).
-3. Start the game. Saves go to `ux0:data/warband/Savegames/<Name>/`.
+2. Start the game and choose the module in the settings screen (or write its name into
+   `ux0:data/warband/module.txt`, one line).
+3. Saves go to `ux0:data/warband/Savegames/<Name>/`.
 
-To go back to Native, delete `module.txt`. Your Native saves are not touched.
+To go back to Native, choose it in the same screen (or delete `module.txt`). Your Native saves are not touched.
 
 ## Do not share the output
 
