@@ -51,7 +51,7 @@
  *  - rescue (warband.c): a request about to fail takes back a reserve chunk, waits for the relief
  *    (other threads), then the emergency tier down to a 1 MB keep: nogov_rescue. memgov_frame
  *    re-arms one 4 MB rescue chunk in spill mode when newlib has room again.
- *  - terrain (opt-in, gov_terrain): a siege or town scene over 15000 grid vertices whose predicted
+ *  - terrain (off: nogov_terrain): a siege or town scene over 15000 grid vertices whose predicted
  *    end headroom is under 10 MB gets the next polygon size (castle_24 3 -> 4 m: 153x153 -> 115x115).
  *    Visible change (terrain shape), so off unless the file is there; the line says what it would do.
  */
@@ -794,6 +794,8 @@ static void tab_mission_start(const char *cls, size_t head) {
                       vlow ? " < 16 MB: c87" : "");
 }
 
+int terrgrid_patch(void); /* terrgrid.c: keeps the painted ground in place on a coarser grid */
+extern int terrgrid_from, terrgrid_to;
 static void (*set_key_orig)(uint32_t *key, const void *str);
 static void set_key_body(uint32_t *key, const void *str);
 static void set_key_hook(uint32_t *key, const void *str) {
@@ -838,24 +840,26 @@ static void set_key_body(uint32_t *key, const void *str) {
                   "(base %u + terrain %u), head now %u KB (nfree %u, mpbss %u), predicted end head %ld KB%s\n",
                   g_scene, c.name, sx, sy, ps, nx, ny, g_verts, need_kb, c.base_kb, need_kb - c.base_kb, KB(head),
                   KB(h.nfree), KB(h.mpb_free), end_kb, g_big ? " -> BIG SCENE" : "");
-    /* Terrain (opt-in gov_terrain): the next polygon size for an oversized siege/town scene that
+    /* Terrain (off: nogov_terrain): the next polygon size for an oversized siege/town scene that
      * would not leave 10 MB. The multiplayer_data tier counts half (small requests only). The device
      * data: key word 5 = polygon size - 2 m (castle_31 2 -> 4 m, castle_24 1 -> 3 m). */
     long end_cons_kb = end_kb - (long)KB(h.mpb_free) / 2;
-    int town_or_siege = !strcmp(c.name, "siege") || !strcmp(c.name, "town siege") || !strcmp(c.name, "town centre");
+    int town_or_siege = !strcmp(c.name, "siege") || !strcmp(c.name, "town siege") || !strcmp(c.name, "town centre") || !strcmp(c.name, "village");
     if (town_or_siege && g_verts > 15000 && end_cons_kb < 10 * 1024 && w5 < 13) {
         unsigned ps2 = ps + 1, nx2 = sx / ps2 + 1, ny2 = sy / ps2 + 1;
         unsigned saved_kb = (unsigned)((g_verts - (int)(nx2 * ny2)) * 2080u / 1024u);
         if (gov_terrain_on) {
             key[5] = w5 + 1;
+            terrgrid_from = (int)ps;
+            terrgrid_to = (int)ps2;
             g_verts = (int)(nx2 * ny2);
             g_need_pred -= (size_t)saved_kb << 10;
             sceClibPrintf("[gov] terrain cap %s: poly %u -> %u m, grid %ux%u -> %ux%u = %d vertices, ~%u KB less "
-                          "(predicted end head %ld KB without the multiplayer_data half) (gov_terrain)\n",
+                          "(predicted end head %ld KB without the multiplayer_data half)\n",
                           g_scene, ps, ps2, nx, ny, nx2, ny2, g_verts, saved_kb, end_cons_kb);
         } else
             sceClibPrintf("[gov] terrain cap %s would apply: poly %u -> %u m, grid %ux%u -> %ux%u, ~%u KB less "
-                          "(predicted end head %ld KB); off, gov_terrain turns it on\n",
+                          "(predicted end head %ld KB); off (nogov_terrain)\n",
                           g_scene, ps, ps2, nx, ny, nx2, ny2, saved_kb, end_cons_kb);
     }
 }
@@ -1448,7 +1452,7 @@ void memgov_patch(void) {
     gov_relief_on = gov_on && !port_flag("nogov_relief");
     gov_lazymis_on = gov_relief_on && !port_flag("nogov_lazymis");
     gov_musichold_on = gov_relief_on && !port_flag("nogov_musichold");
-    gov_terrain_on = gov_on && port_flag("gov_terrain");
+    gov_terrain_on = gov_on && !port_flag("nogov_terrain") && terrgrid_patch();
     gov_g2_on = gov_on && !port_flag("nogov_g2");
     gov_maprelief_on = gov_on && !port_flag("nogov_maprelief");
     if (gov_tabfree_on) {
@@ -1502,7 +1506,7 @@ void memgov_patch(void) {
                   gov_tablow_on ? "on" : "off (nogov_tablow)",
                   gov_tabfree_on ? "on" : port_flag("nogov_tabfree") ? "off (nogov_tabfree)" : "OFF (symbols)",
                   gov_relief_on ? "on" : "off (nogov_relief)", gov_lazymis_on ? "on" : "off",
-                  gov_musichold_on ? "on" : "off", gov_terrain_on ? "ON (gov_terrain)" : "log only (gov_terrain off)");
+                  gov_musichold_on ? "on" : "off", gov_terrain_on ? "on" : "log only (nogov_terrain)");
     sceClibPrintf("[gov] C79: G2 lazy re-evict on the map/menu after a mission %s, map relief under %u MB newlib %s\n",
                   gov_g2_on && gov_lazy_on ? "on" : "off (nogov_g2/nogov_lazy)", (unsigned)(MAPRELIEF_NFREE >> 20),
                   gov_maprelief_on ? "on" : "off (nogov_maprelief)");
