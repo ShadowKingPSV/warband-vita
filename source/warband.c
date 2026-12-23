@@ -2577,6 +2577,10 @@ void perf_tick(void) {
 #else
     char c87t[320];
     c87_acct_text(c87t, sizeof(c87t));
+#ifdef PERF_BUILD
+    extern void sl_minute(void);
+    sl_minute();
+#endif
     sceClibPrintf("[perf] fps=%u.%u worst=%u ms slow=%u/%u swap=%u/%u ms heap=%u KB nfree=%u KB rsv=%u KB spill=%u KB sfail=%u "
                   "mode=%s vgl ram=%u vram=%u phy=%u KB%s\n",
                   fps10 / 10, fps10 % 10, worst_us / 1000, slow, frames,

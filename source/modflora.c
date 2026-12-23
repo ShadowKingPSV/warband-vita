@@ -69,6 +69,41 @@ __attribute__((naked, target("arm"))) static void mip_stub(void) {
         "1: .word mip_clamp\n\t");
 }
 
+/* The scene grid keeps every body part twice: rglGrid_node +0 is a vector sorted by address, which all
+ * collision queries read, and +12 a std::list whose nodes took 2.4 MB in a village (150000 of them).
+ * Readers of the list (whole engine searched): relocate_body_part and clear_all, which stop at once when
+ * it is empty, and rglScene::get_first_quad_part_for_ground 0x6ef8c, the ground of an agent that has none
+ * under it. That one is rewritten here on the vector; add_body_part 0x106d3c skips the list. */
+static uint8_t *ground_part(uint8_t *part, uint8_t **best) { /* a level enough quad, or NULL */
+    int t = (*(int (***)(void *))part)[2](part);
+    int n = t == 3 ? *(int *)(part + 72) : t == 2;
+    for (int i = 0; i < n; i++) {
+        uint8_t *q = t == 3 ? (*(uint8_t ***)(part + 68))[i] : part;
+        if (t == 3 && (*(int (***)(void *))q)[2](q) != 2)
+            continue;
+        float z = *(float *)(q + 204); /* normal */
+        if (z >= 0.35f)
+            return q;
+        if (!*best || *(float *)(*best + 204) < z)
+            *best = q;
+    }
+    return NULL;
+}
+static void *first_ground_quad(uint8_t *map) {
+    int w = *(int *)(map + 8), h = *(int *)(map + 12);
+    uint8_t **col = *(uint8_t ***)(map + 40), *best = NULL;
+    for (int x = 0; x < w; x++)
+        for (int y = 0; y < h; y++) {
+            uint8_t **p = *(uint8_t ***)(col[x] + 36 * y), **e = *(uint8_t ***)(col[x] + 36 * y + 4);
+            for (; p < e; p++) {
+                uint8_t *q = ground_part(*p, &best);
+                if (q)
+                    return q;
+            }
+        }
+    return best;
+}
+
 unsigned modtex_fixed(void) { return mip_fixed; }
 void modtex_note(void) { __sync_fetch_and_add(&mip_fixed, 1); } /* texpack.c lff_hook */
 
@@ -79,6 +114,15 @@ void modflora_patch(void) {
         mip_levels = (void *)(so_mod.text_base + 0x1d70d0);
         sceClibPrintf("[modtex] textures with few levels: %s\n",
                       patch_call(0x1dc1d4, 0x1d70d0, (void *)&mip_stub) ? "kept" : "site mismatch, as in the engine");
+    }
+    uint32_t *add = (uint32_t *)(so_mod.text_base + 0x106ecc), *first = (uint32_t *)(so_mod.text_base + 0x6ef8c);
+    if (!port_flag("nomodgrid") && add[0] == 0xE3A0000C && add[1] == 0xEB092F2E && add[8] == 0xE28DD004 &&
+        *first == 0xE92D4FF0) {
+        uint32_t skip = 0xEA000006; /* b 0x106eec */
+        hook_addr((uintptr_t)first, (uintptr_t)&first_ground_quad);
+        kuKernelCpuUnrestrictedMemcpy(add, &skip, 4);
+        kuKernelFlushCaches(add, 4);
+        sceClibPrintf("[modflora] scene grid: one list per cell\n");
     }
     /* build_manifold 0x11ce40: a terrain square stays one face while the normals of its two halves differ by
      * less than acos(0.99900) = 2.6 degrees (literal at 0x11d7c8, compared at 0x11d4a0); 6 degrees here. In

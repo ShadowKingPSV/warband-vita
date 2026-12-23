@@ -72,7 +72,7 @@ void sl_free(void *p) {
     unlock();
 }
 void sl_begin(void) {
-    if (sl_on || !port_flag("gov_sites"))
+    if (sl_on || (!port_flag("gov_sites") && !port_flag("gov_sites_map")))
         return;
     sl_ptr = calloc(SL_N, 4);
     sl_size = calloc(SL_N, 4);
@@ -85,25 +85,48 @@ void sl_begin(void) {
     sl_full = 0;
     sl_on = 1;
 }
-void sl_end(void) {
-    if (!sl_on)
-        return;
-    sl_on = 0;
-    lock();
+static int sl_map;
+static void sl_print(const char *what) {
+    static uint8_t used[SL_S + 1];
     int total = 0;
     for (int i = 0; i <= SL_S; i++)
         total += sl_tab[i].live;
-    sceClibPrintf("[sites] setup holds %d KB, table overflow %u\n", total >> 10, sl_full);
+    sceClibPrintf("[sites] %s holds %d KB, table overflow %u\n", what, total / 1024, sl_full);
+    memset(used, 0, sizeof(used));
     for (int r = 0; r < 40; r++) {
-        int b = 0;
-        for (int i = 1; i <= SL_S; i++)
-            if (sl_tab[i].live > sl_tab[b].live)
+        int b = -1;
+        for (int i = 0; i <= SL_S; i++)
+            if (!used[i] && (b < 0 || sl_tab[i].live > sl_tab[b].live))
                 b = i;
-        if (sl_tab[b].live < 100 << 10)
+        if (sl_tab[b].live < (sl_map ? 40 : 100) << 10)
             break;
         sceClibPrintf("[sites] lr %06x: %d KB in %d\n", (unsigned)sl_tab[b].lr, sl_tab[b].live >> 10, sl_tab[b].n);
-        sl_tab[b].live = 0;
+        used[b] = 1;
     }
+}
+void sl_end(void) {
+    if (!sl_on || sl_map)
+        return;
+    sl_on = 0;
+    lock();
+    sl_print("setup");
     unlock();
     free(sl_ptr), free(sl_size), free(sl_site);
+}
+/* gov_sites_map: the same from two minutes after the first [perf] line on, printed every five minutes. */
+void sl_minute(void) { /* once per [perf] line, 10 s */
+    static int k = -1;
+    if (k < 0 && !port_flag("gov_sites_map"))
+        k = 1 << 20;
+    if (k >= 1 << 20)
+        return;
+    k++;
+    if (k == 12) {
+        sl_begin();
+        sl_map = sl_on;
+    } else if (k > 12 && sl_map && k % 30 == 0) {
+        lock();
+        sl_print("map");
+        unlock();
+    }
 }
