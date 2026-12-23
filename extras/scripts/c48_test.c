@@ -30,6 +30,11 @@
  *     meshes, gets no pairs from a damaged cold part; same vectors with other groups: another entry; a
  *     damaged ext part and a wrong key count leave the mesh empty; weights or keys written after the
  *     reload keep it resident; skinout_chk's test; dropped LOD meshes.
+ * 10. Shaded scene copies (both runs): copies with every mix of changed colour words are compacted; the
+ *     vertex buffer sent from fill_buffers_hook equals the one made from the full copy (base resident or
+ *     on the card), only once per dirty mark; the full copy comes back identical; not compacted: other
+ *     data changed, skinned, merged materials, unknown base; no memory for the colours, the buffer or
+ *     the full copy; ~rglMesh; re-eviction of the bases; no block left.
  */
 #define _GNU_SOURCE /* pthread_timedjoin_np */
 #include "c48_host/vita_stub.h"
@@ -41,7 +46,10 @@ static volatile long live_blocks; /* every block from the mock allocator still a
 static volatile long soft_blocks;
 
 /* allocator mocks: a 16 B header holds the size */
+static int host_malloc_fail; /* the nth next block fails; -1: all */
 void *malloc_warband(size_t n) {
+    if (host_malloc_fail < 0 || (host_malloc_fail && --host_malloc_fail == 0))
+        return NULL;
     uint8_t *p = malloc(n + 16);
     if (!p)
         return NULL;
@@ -165,6 +173,7 @@ volatile uint32_t hz_us[HZ_N], hz_n[HZ_N];
 volatile int lp_win;
 volatile int port_boot_done = 1; /* sections 2-7 run after boot (no write buffer); 8 sets it to 0 */
 volatile int memgov_in_mission;
+volatile uint32_t c87_bd_regs[3];
 volatile uint32_t pg_mesh_render_n, pg_mesh_render_sk_n;
 volatile int pg_in_sk;
 static int flag_nolzone, flag_nolzpf, flag_nolodkeep;
@@ -229,6 +238,11 @@ static int pwrite_count(SceUID fd, const void *b, SceSize n, SceOff off) {
 #define OFF_GRP   0x258
 #define OFF_IPO   0x280
 #define OFF_IPON  0x290
+#define OFF_MAT   0x138
+#define OFF_STAGE 0x28
+#define OFF_QUEUE 0x840
+#define OFF_RECMESH 0x838
+static inline const uint8_t *mat_shader(const uint8_t *mat) { return *(const uint8_t *const *)(mat + 0x150); }
 #include "lazymesh.c"
 #undef sceIoPread
 #undef sceIoPwrite
@@ -814,6 +828,265 @@ static void test_ext(void) {
     a = ext_gone(&L) && live_blocks == lb && *(uint32_t *)(L.m + OFF_IPON) == L.nk;
     CHECK(a, "9i: dropped LOD: %ld blocks left", live_blocks - lb);
     printf("9i. dropped LOD mesh: nothing left, key count stays: %s\n", a ? "ok" : "FAIL");
+}
+
+/* ---- 10: shaded scene copies ---- */
+static uint32_t gl_next = 0x100, gl_sent, gl_dels, gl_bound, gl_bytes;
+static uint8_t gl_data[1 << 20];
+void glGenBuffers_mt(int n, uint32_t *ids) { (void)n; *ids = gl_next += 4; }
+void glDeleteBuffers_mt(int n, const uint32_t *ids) { (void)n; (void)ids; gl_dels++; }
+void glBindBuffer_mt(uint32_t t, uint32_t id) { (void)t; gl_bound = id; }
+void glBufferData_mt(uint32_t t, int size, const void *d, uint32_t u) {
+    (void)t; (void)u;
+    gl_sent++;
+    gl_bytes = (uint32_t)size;
+    memcpy(gl_data, d, (size_t)size);
+}
+uint32_t c87_fb_before(uint8_t *r, const unsigned *c) { (void)r; (void)c; return 0; }
+void c87_fb_after(uint8_t *r, const unsigned *c, uint32_t t) { (void)r; (void)c; (void)t; }
+static uint8_t host_mat[0x200] __attribute__((aligned(8))), host_sh[0x300] __attribute__((aligned(8)));
+/* rglMesh::set_vb_callback for the layouts 0x02000053 and 0x02000153 */
+static uint8_t *host_vb_need; /* the other thread asks for this mesh's full copy meanwhile */
+static void host_vb(uint8_t *m, uint8_t *out, const uint32_t *fl) {
+    if (host_vb_need) {
+        lazymesh_need(host_vb_need);
+        host_vb_need = NULL;
+    }
+    const evec *cv = (const evec *)(m + OFF_VEC0), *vv = (const evec *)(m + OFF_VEC1);
+    const uint8_t *sh = mat_shader(*(const uint8_t **)(m + OFF_MAT));
+    int col = (*(const uint32_t *)(sh + 0x2f4) & 31) == 24 ? 16 : 15;
+    uint32_t *o = (uint32_t *)out;
+    for (const uint8_t *c = cv->b; c < cv->e; c += 72) {
+        const uint32_t *w = (const uint32_t *)c;
+        uint16_t ix;
+        memcpy(&ix, c + 56, 2);
+        memcpy(o, vv->b + ix * 24 + 12, 12);
+        memcpy(o + 3, w + 9, 12);
+        o[6] = w[col];
+        o[7] = w[17];
+        memcpy(o + 8, w + 12, 8);
+        o += 10;
+        if (*fl & 0x100) {
+            memcpy(o, w + 3, 24);
+            o += 6;
+        }
+    }
+}
+static uint32_t eng_empty; /* the engine's pass met a dirty compact copy (no buffer made before it) */
+static uint8_t rend_mem[0x840 + 676 * 2 + 64] __attribute__((aligned(16)));
+static int host_fill(uint8_t *rend, const unsigned *count, uint8_t *flag) {
+    (void)flag; (void)count;
+    uint8_t **b = *(uint8_t ***)(rend + OFF_QUEUE), **e = *(uint8_t ***)(rend + OFF_QUEUE + 8);
+    for (; b < e; b++) {
+        uint8_t *m = *(uint8_t **)(*b + OFF_RECMESH);
+        eng_empty += vb_dirty(m) && !*(void **)(m + OFF_VEC0);
+    }
+    return 1;
+}
+static void draw(uint8_t *m) { /* one frame with this mesh in the queue twice */
+    static uint8_t rec[0x850] __attribute__((aligned(16)));
+    static uint8_t *q[2] = { rec, rec };
+    unsigned count = 1;
+    *(uint8_t **)(rec + OFF_RECMESH) = m;
+    *(uint8_t ***)(rend_mem + OFF_QUEUE) = q;
+    *(uint8_t ***)(rend_mem + OFF_QUEUE + 8) = q + 2;
+    fill_buffers_hook(rend_mem, &count, NULL);
+}
+#define NS 60
+static void shade_copy(tmesh *d, tmesh *src, int i) { /* what shade_mesh leaves; expected data in orig */
+    memset(d, 0, sizeof(*d));
+    d->m[OFF_OWN_C] = 1;
+    d->m[0x210] = 1;
+    *(uint8_t **)(d->m + OFF_BASE) = src->m;
+    *(uint8_t **)(d->m + OFF_MAT) = host_mat;
+    for (int k = 0; k < 2; k++) {
+        evec *s = (evec *)(src->m + vec_off[k]);
+        d->sz[k] = evec_len(s);
+        vec_of((evec *)(d->m + vec_off[k]), s->b, d->sz[k]);
+    }
+    uint32_t *c = *(uint32_t **)(d->m + OFF_VEC0), n = d->sz[0] / 72;
+    for (int k = 0; k < 3; k++) { /* every mix of: as the base, one value, one per corner */
+        int mode = (i / (k == 0 ? 1 : k == 1 ? 3 : 9)) % 3;
+        uint32_t one = rnd();
+        for (uint32_t j = 0; mode && j < n; j++)
+            c[j * 18 + 15 + k] = mode == 1 ? one : rnd();
+    }
+    for (int k = 0; k < 2; k++) {
+        d->orig[k] = malloc(d->sz[k] + 1);
+        if (d->sz[k])
+            memcpy(d->orig[k], *(void **)(d->m + vec_off[k]), d->sz[k]);
+    }
+}
+static int copy_same(tmesh *d) {
+    int ok = 1;
+    for (int k = 0; k < 2; k++)
+        ok &= vec_same((evec *)(d->m + vec_off[k]), d->orig[k], d->sz[k]);
+    return ok;
+}
+static int sent_right(tmesh *d) { /* the buffer sent last = the one of the full copy */
+    static uint8_t want[1 << 20];
+    uint64_t f8[0x310 / 8] = { 0 };
+    uint8_t *f = (uint8_t *)f8;
+    uint32_t sf = *(uint32_t *)(host_sh + 0xa0), fl = sf & 0x40000000 ? 0x02000153 : 0x02000053;
+    *(uint8_t **)(f + OFF_MAT) = host_mat;
+    for (int k = 0; k < 2; k++) {
+        evec *v = (evec *)(f + vec_off[k]);
+        v->b = d->orig[k];
+        v->e = v->c = d->orig[k] + d->sz[k];
+    }
+    host_vb(f, want, &fl);
+    uint32_t by = d->sz[0] / 72 * (fl & 0x100 ? 64 : 40);
+    return gl_bytes == by && !memcmp(gl_data, want, by) && gl_bound == *(uint32_t *)(d->m + 0x214) &&
+           *(uint32_t *)(d->m + 0x21c) == d->sz[0] / 72;
+}
+static void free_copy(tmesh *d) { /* ~rglMesh */
+    lazymesh_forget(d->m);
+    for (int k = 0; k < 2; k++) {
+        free_warband(*(void **)(d->m + vec_off[k]));
+        free(d->orig[k]);
+    }
+}
+static void test_shade(void) {
+    static tmesh B[8], S[NS], O;
+    lazy_reevict_t o;
+    long base0 = 0;
+    int a, ok = 1;
+    memgov_in_mission = 1;
+    lz_ready = 1;
+    sh_on = 1;
+    sh_vb_cb = host_vb;
+    fill_buffers_orig = host_fill;
+    *(uint8_t **)(host_mat + 0x150) = host_sh;
+    *(uint32_t *)(host_sh + 0xa0) = 0x80;
+    int xs = xt_on, es = ext_run;
+    ext_run = 0; /* scene pieces: no weights or keys */
+    for (int i = 0; i < 8; i++) {
+        do
+            make_mesh(&B[i], 9000 + i);
+        while (!B[i].sz[0] || !B[i].sz[1]);
+        uint32_t *c = *(uint32_t **)(B[i].m + OFF_VEC0), nv = B[i].sz[1] / 24;
+        for (uint32_t j = 0; j < B[i].sz[0] / 72; j++) { /* valid vertex numbers */
+            c[j * 18 + 14] = rnd() % nv;
+            memcpy(B[i].orig[0] + j * 72 + 56, &c[j * 18 + 14], 4);
+        }
+        lazymesh_evict_ex(B[i].m, 1, 0);
+    }
+    ext_run = es;
+    base0 = live_blocks;
+    for (int i = 0; i < 8; i++)
+        lazymesh_need(B[i].m);
+    long bres = live_blocks - base0;
+    for (int i = 0; i < NS; i++) {
+        shade_copy(&S[i], &B[i % 8], i);
+        sh_compact(S[i].m);
+        ok &= sh_empty(S[i].m) && !*(void **)(S[i].m + OFF_VEC1);
+    }
+    ok &= sh_n == NS && live_blocks == base0 + bres + NS;
+    CHECK(ok, "10a: %u compact of %d, %ld blocks", sh_n, NS, live_blocks - base0 - bres);
+    printf("10a. %d copies compacted, %u KB to %u KB of colours: %s\n", NS, sh_live_kb, sh_col_b >> 10, ok ? "ok" : "FAIL");
+
+    /* buffers: bases resident, then on the card; both colour words; both layouts */
+    ok = 1;
+    for (int i = 0; i < NS; i++) {
+        *(uint32_t *)(host_sh + 0x2f4) = i & 1 ? 24 : 0;
+        *(uint32_t *)(host_sh + 0xa0) = i & 2 ? 0x60000080 : 0x80;
+        if (i == NS / 2) {
+            lazymesh_reevict(&o, LZ_REEVICT_SHADE);
+            CHECK(o.n == 8 && o.changed == 0, "10b: bases re-evicted %u, changed %u", o.n, o.changed);
+        }
+        uint32_t s0 = gl_sent;
+        draw(S[i].m);
+        ok &= gl_sent == s0 + 1 && sent_right(&S[i]) && sh_empty(S[i].m) && !vb_dirty(S[i].m);
+        draw(S[i].m); /* clean: nothing sent */
+        ok &= gl_sent == s0 + 1;
+        S[i].m[0x210] = 1; /* c87.c asks again */
+        draw(S[i].m);
+        ok &= gl_sent == s0 + 2 && sent_right(&S[i]);
+    }
+    ok &= !eng_empty && !sh_full_n && live_blocks == base0 + bres + NS;
+    CHECK(ok, "10b: buffers (engine met %u empty, full %u)", eng_empty, sh_full_n);
+    printf("10b. buffers from base and colours, base resident or on the card: %u sent, equal to the full copy's: %s\n",
+           gl_sent, ok ? "ok" : "FAIL");
+
+    /* the full copy back: a reader, a writer, base on the card */
+    lazymesh_reevict(&o, LZ_REEVICT_SHADE);
+    ok = o.n == 8;
+    for (int i = 0; i < NS / 2; i++) {
+        lazymesh_need(S[i].m);
+        ok &= !sh_empty(S[i].m) && copy_same(&S[i]);
+    }
+    ok &= sh_n == NS - NS / 2 && sh_full_n == NS / 2;
+    CHECK(ok, "10c: full copies back");
+    printf("10c. full copies back (base from the card): %u identical: %s\n", sh_full_n, ok ? "ok" : "FAIL");
+
+    /* no memory */
+    uint32_t f0 = sh_fail_n;
+    long lb = live_blocks;
+    host_malloc_fail = 1;
+    a = !sh_full(S[NS - 1].m) && sh_empty(S[NS - 1].m);
+    host_malloc_fail = 2;
+    a &= !sh_full(S[NS - 1].m) && sh_empty(S[NS - 1].m) && live_blocks == lb && sh_fail_n == f0 + 2;
+    S[NS - 1].m[0x210] = 1;
+    host_malloc_fail = -1; /* the staging block */
+    draw(S[NS - 1].m);
+    a &= vb_dirty(S[NS - 1].m) && live_blocks == lb && sh_fail_n >= f0 + 3;
+    host_malloc_fail = 0;
+    draw(S[NS - 1].m);
+    a &= sent_right(&S[NS - 1]) && sh_full(S[NS - 1].m) && copy_same(&S[NS - 1]);
+    shade_copy(&O, &B[0], 26);
+    host_malloc_fail = 1;
+    sh_compact(O.m);
+    host_malloc_fail = 0;
+    a &= !sh_empty(O.m) && copy_same(&O) && sh_skip_n[SK_MEM] == 1;
+    lb = live_blocks;
+    S[NS - 2].m[0x210] = 1;
+    host_vb_need = S[NS - 2].m;
+    draw(S[NS - 2].m);
+    a &= sent_right(&S[NS - 2]) && copy_same(&S[NS - 2]) && live_blocks == lb + 1; /* + 2 vectors - colours */
+    CHECK(a, "10d: no memory, or the full copy taken during the upload");
+    printf("10d. no memory for the colours, the buffer, the full copy: nothing lost; full copy taken during an upload: %s\n", a ? "ok" : "FAIL");
+
+    /* not compacted */
+    uint32_t *c = *(uint32_t **)(O.m + OFF_VEC0);
+    c[18 * (O.sz[0] / 72 - 1) + 3] ^= 1; /* a tangent of the last corner */
+    sh_compact(O.m);
+    a = sh_skip_n[SK_DIFF] == 1;
+    c[18 * (O.sz[0] / 72 - 1) + 3] ^= 1;
+    (*(uint32_t **)(O.m + OFF_VEC1))[2] ^= 1;
+    sh_compact(O.m);
+    a &= sh_skip_n[SK_DIFF] == 2;
+    (*(uint32_t **)(O.m + OFF_VEC1))[2] ^= 1;
+    *(uint32_t *)(host_mat + 0xa4) = 0x40000;
+    sh_compact(O.m);
+    *(uint32_t *)(host_mat + 0xa4) = 0;
+    a &= sh_skip_n[SK_MERGE] == 1;
+    *(uint32_t *)(O.m + OFF_IPON) = 1;
+    sh_compact(O.m);
+    *(uint32_t *)(O.m + OFF_IPON) = 0;
+    a &= sh_skip_n[SK_SKIN] == 1;
+    *(uint8_t **)(O.m + OFF_BASE) = S[0].m; /* not a resource mesh */
+    S[0].m[OFF_OWN_F] = 1;
+    sh_compact(O.m);
+    S[0].m[OFF_OWN_F] = 0;
+    a &= sh_skip_n[SK_BASE] == 1 && copy_same(&O);
+    *(uint8_t **)(O.m + OFF_BASE) = B[0].m;
+    sh_compact(O.m);
+    a &= sh_empty(O.m);
+    CHECK(a, "10e: kept as full copies: base %u merge %u skin %u diff %u", sh_skip_n[SK_BASE], sh_skip_n[SK_MERGE],
+          sh_skip_n[SK_SKIN], sh_skip_n[SK_DIFF]);
+    printf("10e. other data changed, merged material, keyed, unknown base: full copies kept: %s\n", a ? "ok" : "FAIL");
+
+    /* the base gone: never filled from other data */
+    lazymesh_forget(B[0].m);
+    a = !sh_full(O.m) && sh_empty(O.m);
+    free_copy(&O);
+    for (int i = 0; i < NS; i++)
+        free_copy(&S[i]);
+    a &= sh_n == 0 && !sh_live_kb && !sh_col_b && live_blocks == base0 + bres;
+    CHECK(a, "10f: end of the mission: %u records, %ld blocks", sh_n, live_blocks - base0 - bres);
+    printf("10f. base gone: refused; meshes destroyed: no record, no block left: %s\n", a ? "ok" : "FAIL");
+    lazymesh_shade_stats("test");
+    xt_on = xs;
 }
 
 /* 8f: reads random entries (entry_read: one pread or a copy from a buffer, XXH3 check) */
@@ -1412,6 +1685,8 @@ int main(int argc, char **argv) {
         CHECK(live_blocks - live1 == want, "8: blocks %ld, want %ld (a buffer left?)", live_blocks - live1, want);
         lz_ready = 1; /* section 5 re-evicts */
     }
+
+    test_shade();
 
     /* 5. a damaged entry */
     {
