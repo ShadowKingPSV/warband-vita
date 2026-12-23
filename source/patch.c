@@ -485,6 +485,24 @@ static int sl_enqueue_hook(void *out) {
 	return sl_enqueue_orig(out);
 }
 
+/* The engine's Turkish suffixes (TurkceEkler: {.nin}, {.de}, {.i}...) keep the six Turkish letters in
+ * strings that were encoded to UTF-8 twice, so "Meriga{.nin}" came out with two wrong characters and
+ * a name's last vowel was not recognised when it was one of them. Put right in place, before the
+ * static constructors copy them. */
+static void turkish_letters_patch(void) {
+	static const unsigned char bad[30] = "\xc3\x83\xc2\xa7\0\xc3\x84\xc5\xb8\0\xc3\x84\xc2\xb1\0"
+	                                     "\xc3\x83\xc2\xb6\0\xc3\x85\xc5\xb8\0\xc3\x83\xc2\xbc";
+	static const unsigned char good[30] = "\xc3\xa7\0\0\0\xc4\x9f\0\0\0\xc4\xb1\0\0\0"
+	                                      "\xc3\xb6\0\0\0\xc5\x9f\0\0\0\xc3\xbc";
+	uintptr_t at = so_mod.text_base + 0x3aa7ac;
+	if (memcmp((void *)at, bad, sizeof(bad))) {
+		sceClibPrintf("[lang] Turkish suffix letters: not found, left as they are\n");
+		return;
+	}
+	kuKernelCpuUnrestrictedMemcpy((void *)at, good, sizeof(good));
+	sceClibPrintf("[lang] Turkish suffix letters put right\n");
+}
+
 void so_patch(void) {
 	kuser_patch();
 	{
@@ -566,6 +584,7 @@ void so_patch(void) {
 	// GLSL sources from one pack file instead of ~460 card lookups (glslpack.c).
 	void glslpack_patch(void);
 	glslpack_patch();
+	turkish_letters_patch();
 	if (vtext_patch)
 		vtext_patch();
 	else
