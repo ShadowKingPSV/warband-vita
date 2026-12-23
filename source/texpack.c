@@ -60,6 +60,8 @@ void free_warband(void *p);
 /* warband.c: read by glCompressedTexImage2D_warband, set by fopen_warband for .dds opens. */
 extern char last_dds[64];
 extern int last_dds_levels;
+int port_module_is_native(void);        /* modsel.c */
+void modtex_note(void);                 /* modflora.c */
 int hiresgear_cap(void);          /* hiresgear.c */
 void hiresgear_bypass_pack(void);
 
@@ -469,6 +471,13 @@ static int lff_hook2(void *self, void *name, int k, int *trimmed) {
 static int lff_hook(void *self, void *name) {
     int k = mc_take(), trimmed = 0;
     int r = lff_hook2(self, name, k, &trimmed);
+    /* A mod's texture with k levels or fewer (Floris's sky: one) keeps its last one: the engine would
+     * upload nothing and draw it black. The other way in, p > 0 in d3dx itself: modflora.c. */
+    if (k > 0 && !trimmed && r == 1 && last_dds_levels > 0 && k >= last_dds_levels && !port_module_is_native() &&
+        !port_flag("nomodmip")) {
+        k = last_dds_levels - 1;
+        modtex_note();
+    }
     if (k > 0 && !trimmed && r == 1) /* d3dx treats 1 as success; on failure it uploads nothing */
         loader_trim((uint8_t *)self, k);
     return r;

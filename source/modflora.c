@@ -47,7 +47,8 @@ static int patch_call(uint32_t site, uint32_t target, void *fn) {
  * does not look at how many levels the file has. With one level nothing is uploaded and the texture
  * is black: Floris's sky, horses and weapons of Nordlar. Native's one-level files have the bit.
  * At the get_mipmap_levels call after the file is read, the drop count (the caller's stack
- * argument, [sp, #676]) is limited to the file's levels - 1. */
+ * argument, [sp, #676]) is limited to the file's levels - 1. With mipcut on (texpack.c, the normal
+ * case) the levels are dropped before that; lff_hook there has the same limit. */
 extern int last_dds_levels;             /* warband.c: of the file just read, 0 = not a DDS */
 static int (*mip_levels)(void *ldr);
 static unsigned mip_fixed;
@@ -69,6 +70,7 @@ __attribute__((naked, target("arm"))) static void mip_stub(void) {
 }
 
 unsigned modtex_fixed(void) { return mip_fixed; }
+void modtex_note(void) { __sync_fetch_and_add(&mip_fixed, 1); } /* texpack.c lff_hook */
 
 void modflora_patch(void) {
     if (port_module_is_native())
