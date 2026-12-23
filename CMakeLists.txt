@@ -205,6 +205,7 @@ set(SOURCES
     source/perfgame.c
     source/perfgame2.c
     source/perfgame3.c
+    source/farcull.c
     source/perfmap.c
     source/shadowauto.c
     source/memgov.c

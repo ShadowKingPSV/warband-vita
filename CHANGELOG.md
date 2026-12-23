@@ -7,6 +7,7 @@
 - PC mods, single player (experimental): `tools/mods/prepare_mod.py` turns a PC module folder into one the port can run, and the settings screen starts it. Each module keeps its own saves. See `tools/mods/README.md`.
 - Chinese (`cns` or `cnt` in `ux0:data/warband/language.txt`). The in-game choice stays English / Türkçe.
 - Large towns and sieges need less memory: the game no longer keeps the collision data of every building loaded for the whole session.
+- Very crowded sieges (mostly in mods): arrows a few pixels long and weapons of soldiers more than 60 m away are not drawn. Zooming in brings them back. Off with an empty `nofarcull` file.
 - Gamepad: lists follow the cursor when it moves past the edge, left/right changes combo boxes and number boxes.
 - Fixed a start where the game sometimes ignored all buttons and touches.
 - Turkish: names followed by a suffix no longer show wrong letters, and the inventory hints (Al/Ver, Kuşan) are translated.

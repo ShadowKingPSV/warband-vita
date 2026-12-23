@@ -286,8 +286,10 @@ static uint64_t stick_hook(uint32_t a0, uint32_t a1) {
 }
 static uint64_t (*disp_orig)(uint32_t);
 void pg3_morph_frame(void); /* perfgame3.c: map morph cap, per-frame budget and pause state */
+void farcull_frame(void); /* farcull.c */
 static uint64_t disp_hook(uint32_t a0) {
     pg3_morph_frame();
+    farcull_frame();
     pg_phase = 4;
     int lp_t = lp_enter(LPB_DISPLAY); /* [loadprof] */
 #ifndef WARBAND_RELEASE
@@ -305,9 +307,16 @@ static uint64_t disp_hook(uint32_t a0) {
     return r;
 }
 
-#ifndef WARBAND_RELEASE
+int farcull_skip(const uint8_t *mm, const uint8_t *ctx, const float *frame, uintptr_t lr); /* farcull.c */
+#ifdef WARBAND_RELEASE
+static uint64_t (*mmr_orig)(uint8_t *, uint32_t, uint32_t);
+static uint64_t mmr_hook(uint8_t *mm, uint32_t ctx, uint32_t frame) {
+    if (farcull_skip(mm, (const uint8_t *)ctx, (const float *)frame, (uintptr_t)__builtin_return_address(0)))
+        return 0;
+    return mmr_orig(mm, ctx, frame);
+}
+#else
 /* ---- rglMeta_mesh::render: LOD histogram and the far options' camera ----------------------- */
-/* Release has no [gth] line and attfar/attsmall stay off (file_int), so the hook is not installed. */
 static volatile uint32_t lodh[5], lod_capable; /* capable: meta mesh has >= 4 levels (a .lod3) */
 static uint32_t lodh_last[5], lod_capable_last;
 static uint64_t (*mmr_orig)(uint8_t *, uint32_t, uint32_t);
@@ -315,6 +324,8 @@ int pg3_mmr_skip(const uint8_t *mm, const uint8_t *ctx, const float *frame, uint
 static uint64_t mmr_hook(uint8_t *mm, uint32_t ctx, uint32_t frame) {
     /* visible options attfar/attsmall (default off; counts distance bands always) */
     if (pg3_mmr_skip(mm, (const uint8_t *)ctx, (const float *)frame, (uintptr_t)__builtin_return_address(0)))
+        return 0;
+    if (farcull_skip(mm, (const uint8_t *)ctx, (const float *)frame, (uintptr_t)__builtin_return_address(0)))
         return 0;
     int lod = *(int *)(mm + 0x74), n = *(int *)(mm + 0x70);
     lodh[lod < 0 ? 0 : lod > 4 ? 4 : lod]++;
@@ -439,10 +450,8 @@ void perfgame_patch(void) {
 #endif
     HOOK("_ZN8rglScene4tickEf", stick_hook, stick_orig, 0xE92D4FF0, 0xE24DD00C);
     HOOK("_ZN17rglWindow_manager7displayEv", disp_hook, disp_orig, 0xE92D4FF0, 0xED2D8B0E);
-#ifndef WARBAND_RELEASE /* measurement only: [gth] LOD histogram, attfar/attsmall counts and camera */
     HOOK("_ZN12rglMeta_mesh6renderEP17rglRender_contextRK15rglMatrix_frame", mmr_hook, mmr_orig, 0xE92D48F0,
          0xE24DD040);
-#endif
 #ifdef WARBAND_RELEASE
     if (failed)
         sceClibPrintf("[perfgame] %d engine hooks failed\n", failed);
