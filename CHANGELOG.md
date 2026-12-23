@@ -1,10 +1,13 @@
 # Changelog
 
-## Unreleased
+## v2.0
+
+Install the new `warband.vpk` over your current version with VitaShell. Your game data and saves stay.
+The first start after the update takes about a minute longer: the model cache is made again.
 
 - LiveArea manual: the book icon on the LiveArea screen opens a short guide to controls, cheats, options and tips. English pages first, Turkish from page 8.
 - Settings screen before the game starts: choose the module and switch the options that used to need an empty file in `ux0:data/warband/`. The layout follows [warband_nx](https://github.com/Kaays/warband_nx) by [Kaays](https://github.com/Kaays). An empty `nolauncher` file skips it.
-- PC mods, single player (experimental): `tools/mods/prepare_mod.py` turns a PC module folder into one the port can run, and the settings screen starts it. Each module keeps its own saves. See `tools/mods/README.md`.
+- PC mods, single player (experimental): `tools/mods/prepare_mod.py` turns a PC module folder into one the port can run, and the settings screen starts it. Each module keeps its own saves. Tried on the Vita: Diplomacy 4.3, Nordların Yükselişi, Rigale, Floris 2.55, Gekokujo and Anno Domini 1257. See `tools/mods/README.md`.
 - Chinese, simplified and traditional: the Language row of the settings screen (or `cns` / `cnt` in `ux0:data/warband/language.txt`). The in-game choice stays English / Türkçe.
 - Large towns and sieges need less memory: the game no longer keeps the collision data of every building loaded for the whole session. In a story siege measured before and after, free memory went from 17 to 104 MB and the slow first minutes (15-19 fps) are gone.
 - More free memory everywhere, most of all in big mods: compiled scripts are stored in a compact form and battles, towns and sieges use the empty parts of the map party and scene records (about 20 MB in Native, more in big mods). Saves are unchanged. Skin weights, morph keys and vertex groups of models that are not on screen stay on the card, and faces no longer keep the slider shapes they were made from.
