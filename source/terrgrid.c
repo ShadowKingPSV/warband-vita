@@ -102,6 +102,9 @@ static void normals_hook(uint8_t *t) {
 }
 
 static void build_hook(uint8_t *t, void *scene, uint8_t *paint, int made) {
+    /* The longjmp out of the first pass skips build_terrain's vpop, and newlib's setjmp does not keep the
+     * VFP registers: this makes the compiler save d8-d15 here and give the caller its own back. */
+    __asm__ volatile("" ::: "d8", "d9", "d10", "d11", "d12", "d13", "d14", "d15");
     p_from = terrgrid_from;
     p_to = terrgrid_to;
     terrgrid_from = terrgrid_to = 0;
