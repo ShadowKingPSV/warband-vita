@@ -186,7 +186,7 @@ static uint32_t *load_dds(const char *name, int w, int h) {
 }
 
 /* ---- test builds: shot.req, press.req, quit.req --------------------------------------------- */
-#ifndef WARBAND_RELEASE
+#if !defined(WARBAND_RELEASE) || defined(WARBAND_REMOTE)
 int bmp_write(const char *path, int w, int h, void (*row)(int y, uint8_t *bgr, void *ctx), void *ctx); /* convshot.c */
 
 static void shot_row(int y, uint8_t *o, void *ctx) {
@@ -311,7 +311,7 @@ static void save_changes(void) {
     }
 }
 
-#ifndef WARBAND_RELEASE
+#if !defined(WARBAND_RELEASE) || defined(WARBAND_REMOTE)
 /* test builds: where the screen's loop is, logged every 5 s (a freeze shows as a frame that stays) */
 static volatile int lw_stage, lw_frame, lw_run;
 static int lw_thread(SceSize a, void *b) {
@@ -337,7 +337,7 @@ static void run(uint32_t *base) {
     lg_row rows[R_N];
     for (;;) {
         STAGE(1);
-#ifndef WARBAND_RELEASE /* players: the system's own sleep setting applies here */
+#if !defined(WARBAND_RELEASE) || defined(WARBAND_REMOTE) /* players: the system's own sleep setting applies here */
         if (frame % 60 == 0)
             sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND); /* no sleep, the OLED may turn off */
 #endif
@@ -345,7 +345,7 @@ static void run(uint32_t *base) {
         ignore &= held;
         uint32_t down = held & ~prev & ~ignore;
         prev = held;
-#ifndef WARBAND_RELEASE
+#if !defined(WARBAND_RELEASE) || defined(WARBAND_REMOTE)
         lw_frame = frame;
         STAGE(2);
         if (frame % 30 == 0)
@@ -417,7 +417,7 @@ static void run(uint32_t *base) {
 
 void launcher_run(void) {
     SceInt64 t0 = sceKernelGetProcessTimeWide();
-#ifndef WARBAND_RELEASE
+#if !defined(WARBAND_RELEASE) || defined(WARBAND_REMOTE)
     sceIoRemove(DD "quit.req"); /* a stale request must not end this run (main.c does the same later) */
 #endif
     if (!file_there("install.ok") || file_there("install.run")) {
@@ -475,14 +475,14 @@ void launcher_run(void) {
     sceClibPrintf("[launcher] shown%s after %u ms: %d module(s) besides Native, module %s, language %s\n",
                   l || r ? " (L/R held)" : "", (unsigned)((sceKernelGetProcessTimeWide() - t0) / 1000), n_mods - 1,
                   mods[val[R_MODULE]], lt_code[val[R_LANG]]);
-#ifndef WARBAND_RELEASE
+#if !defined(WARBAND_RELEASE) || defined(WARBAND_REMOTE)
     lw_run = 1;
     SceUID lw = sceKernelCreateThread("launcher_watch", lw_thread, 0x10000100, 0x4000, 0, 0, NULL);
     if (lw >= 0)
         sceKernelStartThread(lw, 0, NULL);
 #endif
     run(base);
-#ifndef WARBAND_RELEASE
+#if !defined(WARBAND_RELEASE) || defined(WARBAND_REMOTE)
     lw_run = 0;
 #endif
     free(base);

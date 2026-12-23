@@ -47,7 +47,7 @@ void java_init_gamepad(void);
 
 void warband_spill_init(void);
 
-#ifndef WARBAND_RELEASE
+#if !defined(WARBAND_RELEASE) || defined(WARBAND_REMOTE) /* RELEASE_REMOTE, CMakeLists.txt */
 /* Remote control for device tests (shot.req, press.req, quit.req, heapmap.req, convshot, [pwr]):
  * not in the release build, up to the #endif after remote_thread. */
 /* Remote screenshot: creating ux0:data/warband/shot.req (over FTP) makes the
@@ -305,13 +305,13 @@ extern volatile int port_quit_requested;
  * input runs, i.e. until do_load is done (port_boot_done, bootload.c: shaders, meshcache) and inside
  * Mission::setup_battle_scene (port_in_setup, warband.c); otherwise the system's own sleep setting
  * applies. The installer keeps its own tick (install/installer.c). */
-#ifdef WARBAND_RELEASE
+#if defined(WARBAND_RELEASE) && !defined(WARBAND_REMOTE)
 extern volatile int port_boot_done; /* bootload.c */
 #endif
 static int power_tick_thread(SceSize args, void *argp) {
     wd_register("power_tick");
     for (;;) {
-#ifdef WARBAND_RELEASE
+#if defined(WARBAND_RELEASE) && !defined(WARBAND_REMOTE)
         if (!port_boot_done || port_in_setup > 0)
 #endif
         sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND); // no sleep, but the OLED may dim and turn off
@@ -320,7 +320,7 @@ static int power_tick_thread(SceSize args, void *argp) {
     return 0;
 }
 
-#ifndef WARBAND_RELEASE /* remote control part 2 */
+#if !defined(WARBAND_RELEASE) || defined(WARBAND_REMOTE) /* remote control part 2 */
 
 /* [pwr]: battery temperature, charge and charger state every 60 s (remote thread: the
  * ScePower calls stay off the game and GL threads). scePowerGetBatteryTemp is degrees C * 100
@@ -365,6 +365,7 @@ static int remote_thread(SceSize args, void *argp) {
         }
         if (sceIoGetstat("ux0:data/warband/press.req", &st) >= 0)
             remote_press();
+#ifndef WARBAND_RELEASE
         /* one newlib heap census ([heapmap] lines); holds the malloc lock for its walk */
         if (sceIoGetstat("ux0:data/warband/heapmap.req", &st) >= 0) {
             extern void warband_heapmap(const char *why);
@@ -372,6 +373,7 @@ static int remote_thread(SceSize args, void *argp) {
             warband_heapmap("request");
         }
         convshot_poll(); /* writes the capture once it is complete (convshot.c) */
+#endif
         pwr_line();
         sceKernelDelayThread(1 * 1000 * 1000);
     }
@@ -406,14 +408,14 @@ int main() {
     log_release_init(); /* again: the screen may have changed log_off */
 #endif
     bootcuts_init(); /* switch files (one listing) before anything reads them */
-#ifndef WARBAND_RELEASE
+#if !defined(WARBAND_RELEASE) || defined(WARBAND_REMOTE)
     sceIoRemove("ux0:data/warband/quit.req"); /* a stale request must not end this run */
     stallwd_start();
 #endif
     SceUID tick = sceKernelCreateThread("power_tick", power_tick_thread, 64, 0x2000, 0, 0, NULL);
     if (tick >= 0)
         sceKernelStartThread(tick, 0, NULL);
-#ifndef WARBAND_RELEASE
+#if !defined(WARBAND_RELEASE) || defined(WARBAND_REMOTE)
     /* just below the engine threads (p159) */
     SceUID rem = sceKernelCreateThread("remote", remote_thread, 160, 0x4000, 0, 0, NULL);
     if (rem >= 0)

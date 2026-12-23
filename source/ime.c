@@ -307,7 +307,7 @@ static SceUInt64 ime_test_t;
 static SceWChar16 ime_test_buf[TEXT_MAX + 1];
 
 static int ime_test_text(void) {
-#ifdef WARBAND_RELEASE
+#if defined(WARBAND_RELEASE) && !defined(WARBAND_REMOTE)
     return 0; /* release: no remote test text */
 #else
     SceUInt64 tn = now_us();

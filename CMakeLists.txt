@@ -25,6 +25,8 @@ set(VITA_MKSFOEX_FLAGS "-d ATTRIBUTE2=12")
 # a small log.txt (off with ux0:data/warband/log_off). Functional fixes stay. Device only.
 #   cmake -DCMAKE_BUILD_TYPE=Debug -DPERF_BUILD=ON -DRELEASE=ON <src>
 option(RELEASE "Release build: no test hooks" OFF)
+# Release code with the remote control left in, to try the release paths from a PC. Never publish it.
+option(RELEASE_REMOTE "RELEASE plus shot/press/quit.req" OFF)
 if (RELEASE)
   set(VITA_VERSION "01.02")
 endif()
@@ -155,6 +157,9 @@ if (RELEASE)
         message(WARNING "RELEASE: use CMAKE_BUILD_TYPE=Debug and PERF_BUILD=ON, the configuration tried on the device")
     endif()
     add_compile_definitions(WARBAND_RELEASE WARBAND_VERSION="${VITA_VERSION}")
+    if (RELEASE_REMOTE)
+        add_compile_definitions(WARBAND_REMOTE)
+    endif()
 endif()
 # __FILE__ (assert messages) relative to the repo, so the eboot carries no builder's home path
 add_compile_options(-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=)

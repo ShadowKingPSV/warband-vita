@@ -357,6 +357,8 @@ void perf_swap(unsigned us);
 #ifndef WARBAND_RELEASE /* test captures: not in release */
 extern volatile int convshot_state;
 void convshot_swap(uint32_t sw);
+#endif
+#if !defined(WARBAND_RELEASE) || defined(WARBAND_REMOTE)
 extern volatile int shot_want;          /* main.c, shot.req */
 void shot_swap_hold(uint32_t sw);
 #endif
@@ -380,6 +382,8 @@ EGLBoolean eglSwapBuffers_mt(EGLDisplay display, EGLSurface surface) {
 #ifndef WARBAND_RELEASE
 	if (convshot_state == 1 || convshot_state == 2) /* test capture (convshot.c), off without the file */
 		convshot_swap(gl_swap_count);
+#endif
+#if !defined(WARBAND_RELEASE) || defined(WARBAND_REMOTE)
 	if (shot_want == 1) { /* shot.req (main.c): hold this frame on screen while the BMP is written */
 		glFinish();
 		shot_swap_hold(gl_swap_count);
@@ -394,7 +398,7 @@ EGLBoolean eglSwapBuffers_mt(EGLDisplay display, EGLSurface surface) {
 	perfthr_tick(); /* source/perfthr.c: [thr] and [glt] lines every 10 s */
 	gl_mt_frame_end(); /* gl_mt.c: per-frame vitaGL counters, starts the lock-free owner path after boot */
 	if (vglPairCacheRelease) vglPairCacheRelease(); /* frees vitaGL's shader pair bundle once shader loading is over */
-#ifndef WARBAND_RELEASE /* remote control: quit.req sets the flag (main.c, test builds only) */
+#if !defined(WARBAND_RELEASE) || defined(WARBAND_REMOTE) /* remote control: quit.req sets the flag (main.c, test builds only) */
 	if (port_quit_requested) { /* remote quit (test builds; release: never set): GPU idle, between frames */
 		glFinish();
 		lazymesh_commit_final(1500); /* was done on the remote thread before the flag was set */
