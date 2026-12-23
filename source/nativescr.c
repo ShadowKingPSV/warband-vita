@@ -143,8 +143,7 @@ float sqrtf_vfp(float x); /* perfgame2.c: the engine's sqrtf */
 #define SREG_SZ 144
 #define SCR_SZ 308
 #define SCR_BLK 152
-extern int port_op_size; /* opwidth.c */
-#define OP_SZ port_op_size
+#include "opwidth.h"
 
 uintptr_t nscr_ret_call, nscr_ret_game;
 static uint8_t *a_cur_game, *a_basic, *a_smgr, *a_flags;
@@ -487,7 +486,7 @@ static void undo_all(void) {
 }
 
 static inline const uint8_t *opat(const NC *c, int k) {
-    return ldp(c->blk) + k * OP_SZ;
+    return ldp(c->blk) + k * port_op_size((const uint8_t *)c->blk);
 }
 static inline int can_bail(const NC *c) {
     return c->hand ? c->can_bail : wseq == c->w0;
@@ -1768,7 +1767,7 @@ static uint32_t blk_hash(const uint8_t *blk) {
     int n = ld32(blk + 4);
     uint32_t h = fnv(0x811c9dc5u, (uint32_t)n);
     for (int i = 0; i < n; i++) {
-        const uint8_t *op = ops + i * OP_SZ;
+        const uint8_t *op = ops + i * port_op_size(blk);
         int k = ld32(op + 8);
         h = fnv(h, (uint32_t)ld32(op));
         h = fnv(h, (uint32_t)k);
