@@ -45,6 +45,7 @@
 #include <psp2/kernel/threadmgr.h>
 #include "hitch.h"
 #include "strigspread.h"
+#include "longscript.h"
 #include "loadprof.h"
 #include "nativescr.h"
 #include <psp2/kernel/processmgr.h>
@@ -249,6 +250,7 @@ static uint64_t h_P_RUNAUX(W12P) {
         }
     }
 #ifndef WARBAND_RELEASE
+    int ls_ = longscript_enter((const uint8_t *)a0);
     if (hz_run_depth)
         r_ = o_P_RUNAUX(W12A);
     else {
@@ -259,6 +261,7 @@ static uint64_t h_P_RUNAUX(W12P) {
         hz_us[HZ_SCRIPT] += NOW() - t0_;
         hz_n[HZ_SCRIPT]++;
     }
+    longscript_leave(ls_);
 #else
     r_ = o_P_RUNAUX(W12A); /* release: no [hitch] line, no script timing */
 #endif

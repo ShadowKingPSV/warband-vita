@@ -207,6 +207,8 @@ set(SOURCES
     source/perfgame3.c
     source/farcull.c
     source/partypath.c
+    source/opwidth.c
+    source/longscript.c
     source/perfmap.c
     source/shadowauto.c
     source/memgov.c

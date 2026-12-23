@@ -8,7 +8,7 @@
 
 int port_flag(const char *name);
 
-#define SL_N 262144u
+static unsigned sl_n = 262144u; /* a power of two; gov_sites_boot: 1 M */
 #define SL_S 250
 volatile int sl_on;
 static uint32_t *sl_ptr;
@@ -26,7 +26,7 @@ static void unlock(void) {
     __sync_lock_release(&sl_lock);
 }
 static unsigned h32(uint32_t p) {
-    return (p >> 3) * 2654435761u >> 14;
+    return ((p >> 3) * 2654435761u >> 12) & (sl_n - 1);
 }
 void sl_alloc(void *p, uint32_t size, uintptr_t lr) {
     if (!p)
@@ -43,7 +43,7 @@ void sl_alloc(void *p, uint32_t size, uintptr_t lr) {
     else
         sl_tab[s].lr = lr;
     unsigned i = h32((uint32_t)p);
-    for (k = 0; k < 256; k++, i = (i + 1) & (SL_N - 1))
+    for (k = 0; k < 256; k++, i = (i + 1) & (sl_n - 1))
         if (sl_ptr[i] <= 1)
             break;
     if (k == 256) {
@@ -62,7 +62,7 @@ void sl_free(void *p) {
         return;
     lock();
     unsigned i = h32((uint32_t)p);
-    for (unsigned k = 0; k < 256 && sl_ptr[i]; k++, i = (i + 1) & (SL_N - 1))
+    for (unsigned k = 0; k < 256 && sl_ptr[i]; k++, i = (i + 1) & (sl_n - 1))
         if (sl_ptr[i] == (uint32_t)p) {
             sl_ptr[i] = 1;
             sl_tab[sl_site[i]].live -= (int)sl_size[i];
@@ -74,9 +74,9 @@ void sl_free(void *p) {
 void sl_begin(void) {
     if (sl_on || (!port_flag("gov_sites") && !port_flag("gov_sites_map")))
         return;
-    sl_ptr = calloc(SL_N, 4);
-    sl_size = calloc(SL_N, 4);
-    sl_site = calloc(SL_N, 1);
+    sl_ptr = calloc(sl_n, 4);
+    sl_size = calloc(sl_n, 4);
+    sl_site = calloc(sl_n, 1);
     if (!sl_ptr || !sl_size || !sl_site) {
         free(sl_ptr), free(sl_size), free(sl_site);
         return;
@@ -85,7 +85,7 @@ void sl_begin(void) {
     sl_full = 0;
     sl_on = 1;
 }
-static int sl_map;
+static int sl_map, sl_boot;
 static void sl_print(const char *what) {
     static uint8_t used[SL_S + 1];
     int total = 0;
@@ -114,8 +114,34 @@ void sl_end(void) {
     free(sl_ptr), free(sl_size), free(sl_site);
 }
 /* gov_sites_map: the same from two minutes after the first [perf] line on, printed every five minutes. */
+/* gov_sites_boot: everything the engine holds, from the start of the game on, printed every minute (the
+ * table takes 9 MB). */
+static int sl_start(void) {
+    sl_ptr = calloc(sl_n, 4);
+    sl_size = calloc(sl_n, 4);
+    sl_site = calloc(sl_n, 1);
+    if (!sl_ptr || !sl_size || !sl_site)
+        return 0;
+    sl_on = 1;
+    return 1;
+}
+void sl_from_boot(void) {
+    if (!port_flag("gov_sites_boot"))
+        return;
+    sl_n = 1u << 20;
+    sl_boot = sl_map = sl_start();
+    sceClibPrintf("[sites] listing from boot %s\n", sl_boot ? "on" : "FAILED");
+}
 void sl_minute(void) { /* once per [perf] line, 10 s */
     static int k = -1;
+    if (sl_boot) {
+        if (++k % 6 == 5) {
+            lock();
+            sl_print("game");
+            unlock();
+        }
+        return;
+    }
     if (k < 0 && !port_flag("gov_sites_map"))
         k = 1 << 20;
     if (k >= 1 << 20)

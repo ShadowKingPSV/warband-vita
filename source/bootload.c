@@ -35,6 +35,7 @@ static unsigned boot_tex_batch = BOOT_TEX_BATCH_OLD;
 
 /* 0 until the loading window has finished (read by fopen_warband). */
 volatile int port_boot_done;
+void opwidth_loaded(void);           /* opwidth.c */
 void hiresgear_boot_done(void); /* hiresgear.c */
 void texstream_start(void);           /* texpack.c, texstream */
 void texstream_stop(const char *why);
@@ -111,6 +112,7 @@ static int do_load_hook(uint8_t *win) {
     boot_state(*state);
     if (r != 0 && !port_boot_done) {
         port_boot_done = 1;
+        opwidth_loaded();
         sceClibPrintf("[boot] do_load done at %u ms\n", (unsigned)(sceKernelGetProcessTimeWide() / 1000));
         hiresgear_boot_done();
         readahead_finish("do_load done"); /* no-op if state 2 already ended it */

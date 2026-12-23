@@ -143,7 +143,8 @@ float sqrtf_vfp(float x); /* perfgame2.c: the engine's sqrtf */
 #define SREG_SZ 144
 #define SCR_SZ 308
 #define SCR_BLK 152
-#define OP_SZ 152
+extern int port_op_size; /* opwidth.c */
+#define OP_SZ port_op_size
 
 uintptr_t nscr_ret_call, nscr_ret_game;
 static uint8_t *a_cur_game, *a_basic, *a_smgr, *a_flags;

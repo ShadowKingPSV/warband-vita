@@ -562,6 +562,12 @@ void so_patch(void) {
 	memgov_patch();
 	void partypath_patch(void);
 	partypath_patch();
+	void opwidth_patch(void);
+	opwidth_patch();
+#ifndef WARBAND_RELEASE
+	void sl_from_boot(void);
+	sl_from_boot();
+#endif
 	// Engine bug fixes from MNBTool's published sources (enginefix.c).
 	void enginefix_patch(void);
 	enginefix_patch();

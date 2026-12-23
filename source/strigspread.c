@@ -92,6 +92,7 @@
 #include "bootcuts.h"
 #include "hitch.h"
 #include "strigspread.h"
+#include "longscript.h"
 
 extern so_module so_mod;
 
@@ -464,10 +465,11 @@ void sp_leave(int tok) {
  * of Operation::run; the operation is this->ops + index * 152, its first word the opcode with the
  * neg / this_or_next flags in the top 4 bits */
 static uint64_t (*rop_orig)(uint32_t, uint32_t, uint32_t, uint32_t);
+extern int port_op_size; /* opwidth.c */
 static uint64_t rop_hook(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
     if (!sp_act)
         return rop_orig(a0, a1, a2, a3);
-    const uint8_t *op = *(const uint8_t *const *)a0 + *(const int *)a2 * 152;
+    const uint8_t *op = *(const uint8_t *const *)a0 + *(const int *)a2 * port_op_size;
     uint32_t code = *(const uint32_t *)op & 0x0fffffffu;
     uint32_t prev = sp_cur_op;
     sp_ops++;
@@ -507,6 +509,9 @@ static int sp_thread(SceSize args, void *argp) {
 }
 
 static void sp_init(int hooks_ok, int code_ok) {
+#ifndef WARBAND_RELEASE
+    longscript_init();
+#endif
     if (port_flag("nostrigprof")) {
         sceClibPrintf("[strig] slow trigger profile off (nostrigprof)\n");
         return;
