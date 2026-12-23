@@ -16,7 +16,7 @@ static const lt_text texts[2] = {
           "Log file (log.txt)", "Repair at every start", "This screen at start", "Quit" },
         { "Saves the changes and starts the game.",
           "The module to play: Native, or a mod folder in ux0:data/warband/patch/Modules/ that has a module.ini.",
-          "The language of the game and of this screen. The same setting as the Türkçe row in the game's Options.",
+          "The language of the game. English and Türkçe can also be changed in the game's Options, Chinese only here.",
           "Character shadows switch on by themselves in small battles on open ground. Off: never (noshadowauto).",
           "For L2/R2 grips: in battle the rear panel's upper left picks the next shield, its upper right the next weapon (reartouch).",
           "A small log.txt for bug reports. Off: no log (log_off).",
@@ -30,7 +30,7 @@ static const lt_text texts[2] = {
           "Kayıt dosyası (log.txt)", "Her açılışta onarım", "Açılışta bu ekran", "Çıkış" },
         { "Değişiklikleri kaydeder ve oyunu başlatır.",
           "Native ya da ux0:data/warband/patch/Modules/ içinde module.ini dosyası olan bir mod.",
-          "Oyunun ve bu ekranın dili. Oyundaki Seçenekler menüsünün Türkçe satırıyla aynı ayar.",
+          "Oyunun dili. English ve Türkçe oyundaki Seçenekler menüsünden de değişir, Çince yalnız buradan.",
           "Açık arazideki küçük savaşlarda karakter gölgeleri kendiliğinden açılır. Kapalı: hiç açılmaz (noshadowauto).",
           "L2/R2 kılıfları için: savaşta arka panelin sol üstü sonraki kalkanı, sağ üstü sonraki silahı seçer (reartouch).",
           "Hata bildirimi için küçük bir log.txt. Kapalı: log tutulmaz (log_off).",
@@ -41,6 +41,8 @@ static const lt_text texts[2] = {
     },
 };
 
-static const char *const lang_name[2] = { "English", "Türkçe" };
+#define LT_LANGS 4
+static const char *const lang_name[LT_LANGS] = { "English", "Türkçe", "Chinese (Simplified)", "Chinese (Traditional)" };
+static const char *const lt_code[LT_LANGS] = { "en", "tr", "cns", "cnt" };
 
 #endif

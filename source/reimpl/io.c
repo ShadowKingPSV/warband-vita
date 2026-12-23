@@ -1420,6 +1420,13 @@ int stat_soloader(const char * path, stat64_bionic * buf) {
 static int stat_impl(const char * path, stat64_bionic * buf) {
     char sbuf[256], pbuf[256], tbuf[256], vbuf[256], mbuf[256];
     path = fix_path(path, pbuf, sizeof(pbuf));
+    /* rglTexture::init_Imp asks for a language's own font by "Textures/languages/<lang>/font.dds", without
+     * a folder in front (the later read gets main/ from rglDDS_texture); not found, it takes the Latin
+     * one. */
+    char lbuf[256];
+    if (path && !strncmp(path, "Textures/languages/", 19) &&
+        snprintf(lbuf, sizeof(lbuf), DATA_PATH "main/%s", path) < (int)sizeof(lbuf))
+        path = lbuf;
     path = snd_redirect(path, sbuf, sizeof(sbuf));
     path = vtext_redirect(path, vbuf, sizeof(vbuf));
     path = modui_redirect(path, mbuf, sizeof(mbuf));

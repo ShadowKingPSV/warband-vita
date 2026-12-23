@@ -7,7 +7,7 @@
  *   Start the game
  *   Module       Native, or a folder in ux0:data/warband/patch/Modules/ with a module.ini whose
  *                name modsel.c accepts; writes module.txt (Native: removes it). modsel.c reads it.
- *   Language     English / Türkçe: language.txt through lang.c (port_lang_set), the file the
+ *   Language     English / Türkçe / Chinese (cns, cnt): language.txt through lang.c (port_lang_set), the file the
  *                game's Options "Türkçe" row writes, so both show the same value. The screen's own
  *                texts follow this row.
  *   the player's switch files (README "What is in ux0:data/warband"; read directly, not through
@@ -253,7 +253,7 @@ static uint32_t remote_next(void) {
 
 /* ---- the screen ----------------------------------------------------------------------------- */
 
-static int val[R_N], val0[R_N]; /* switches 0/1, R_MODULE index in mods[], R_LANG 0 en / 1 tr */
+static int val[R_N], val0[R_N]; /* switches 0/1, R_MODULE index in mods[], R_LANG index in lt_code[] */
 
 /* buttons, with the left stick as Up / Down (a failed read: nothing held, stick centred) */
 static uint32_t pad(void) {
@@ -273,6 +273,8 @@ static uint32_t pad(void) {
 static void change(int row, int dir) {
     if (row == R_MODULE)
         val[row] = (val[row] + dir + n_mods) % n_mods;
+    else if (row == R_LANG)
+        val[row] = (val[row] + dir + LT_LANGS) % LT_LANGS;
     else
         val[row] ^= 1;
 }
@@ -292,7 +294,7 @@ static void save_changes(void) {
         }
     }
     if (val[R_LANG] != val0[R_LANG])
-        port_lang_set(val[R_LANG] ? "tr" : "en"); /* logs "[lang] chosen ..." */
+        port_lang_set(lt_code[val[R_LANG]]); /* logs "[lang] chosen ..." */
     for (int i = 0; i < N_SW; i++) {
         int r = sw[i].row;
         if (val[r] == val0[r])
@@ -389,7 +391,7 @@ static void run(uint32_t *base) {
             }
         }
         if (dirty) {
-            const lt_text *t = &texts[val[R_LANG]];
+            const lt_text *t = &texts[val[R_LANG] == 1]; /* Chinese: the English texts */
             for (int i = 0; i < R_N; i++) {
                 rows[i].label = t->label[i];
                 rows[i].kind = i == R_START ? LG_START : i == R_QUIT ? LG_QUIT : LG_OPTION;
@@ -461,7 +463,10 @@ void launcher_run(void) {
     }
 
     val[R_MODULE] = list_modules();
-    val[R_LANG] = port_lang()[0] == 't';
+    val[R_LANG] = 0;
+    for (int i = 1; i < LT_LANGS; i++)
+        if (!strcmp(port_lang(), lt_code[i]))
+            val[R_LANG] = i;
     for (int i = 0; i < N_SW; i++)
         val[sw[i].row] = file_there(sw[i].file) == sw[i].on_if_there;
     if (file_there("log_on"))
@@ -469,7 +474,7 @@ void launcher_run(void) {
     memcpy(val0, val, sizeof(val));
     sceClibPrintf("[launcher] shown%s after %u ms: %d module(s) besides Native, module %s, language %s\n",
                   l || r ? " (L/R held)" : "", (unsigned)((sceKernelGetProcessTimeWide() - t0) / 1000), n_mods - 1,
-                  mods[val[R_MODULE]], val[R_LANG] ? "tr" : "en");
+                  mods[val[R_MODULE]], lt_code[val[R_LANG]]);
 #ifndef WARBAND_RELEASE
     lw_run = 1;
     SceUID lw = sceKernelCreateThread("launcher_watch", lw_thread, 0x10000100, 0x4000, 0, 0, NULL);
