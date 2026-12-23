@@ -197,3 +197,48 @@ int dxt_decode(int fmt, const uint8_t *src, int w, int h, uint8_t *rgba) {
         }
     return 1;
 }
+
+/* DXT3 with one colour block everywhere (the Chinese fonts: white, the letters are in the alpha):
+ * alpha only, as BC4, half the size. In place: every output block is written behind the input.
+ * Returns the new size, 0 if the colour blocks differ (nothing changed then). */
+int dxt3_white_to_bc4(uint8_t *b, int size) {
+    static uint8_t idx[16][16][16]; /* [max][min][alpha]: BC4 index */
+    int n = size / 16;
+    if (n < 1)
+        return 0;
+    const uint8_t *c0 = b + 8;
+    if ((c0[1] & 0xF8) != 0xF8 || memcmp(c0 + 4, "\0\0\0\0", 4)) /* red full, index 0 (colour 0) */
+        return 0;
+    for (int i = 1; i < n; i++)
+        if (memcmp(b + i * 16 + 8, c0, 8))
+            return 0;
+    for (int hi = 1; hi < 16; hi++)
+        for (int lo = 0; lo < hi; lo++)
+            for (int a = lo; a <= hi; a++) {
+                int k = ((hi - a) * 14 + (hi - lo)) / (2 * (hi - lo)); /* 0 = max .. 7 = min, nearest */
+                idx[hi][lo][a] = k == 0 ? 0 : k == 7 ? 1 : k + 1;
+            }
+    for (int i = 0; i < n; i++) {
+        uint64_t a, o;
+        memcpy(&a, b + i * 16, 8);
+        if (a == 0) {
+            o = 0;
+        } else if (a == ~0ull) {
+            o = 0xFFFF;
+        } else {
+            int hi = 0, lo = 15;
+            for (uint64_t t = a, k = 0; k < 16; k++, t >>= 4) {
+                int v = (int)(t & 15);
+                hi = v > hi ? v : hi;
+                lo = v < lo ? v : lo;
+            }
+            o = 0;
+            if (hi != lo)
+                for (int k = 15; k >= 0; k--)
+                    o = o << 3 | idx[hi][lo][a >> (4 * k) & 15];
+            o = o << 16 | (uint64_t)(lo * 17) << 8 | (uint64_t)(hi * 17);
+        }
+        memcpy(b + i * 8, &o, 8);
+    }
+    return n * 8;
+}

@@ -2794,6 +2794,7 @@ static int is_ui_texture(const char *n) {
  * loading backgrounds go to 512, everything else to TEX_MAX.                */
 int dxt_downscale(int fmt, const uint8_t *src, int w, int h, int s, uint8_t *dst, int dst_cap);
 extern int last_dds_levels;
+int dxt3_white_to_bc4(uint8_t *b, int size); /* dxtscale.c */
 static uint8_t dxt_buf[256 * 1024];
 
 static int is_backdrop(const char *n) {
@@ -2849,8 +2850,19 @@ static void tex_upload(GLenum target, GLint level, GLenum fmt, GLsizei w, GLsize
                 while (pw < (unsigned)w) pw <<= 1;
                 while (ph < (unsigned)h) ph <<= 1;
                 unsigned bpp8 = fmt == GL_COMPRESSED_RGB_S3TC_DXT1_EXT || fmt == GL_COMPRESSED_RGBA_S3TC_DXT1_EXT ? 4 : 8;
-                sceClibPrintf("[lang] font texture %dx%d fmt %x: level 0 about %u KB of GPU memory\n", w, h, fmt,
-                              pw * ph / 8 * bpp8 / 1024);
+                /* white letters in the alpha only: BC4 read as alpha R, colour 1 (GXM names run A, B, G, R), half the memory */
+                int n = fmt == GL_COMPRESSED_RGBA_S3TC_DXT3_EXT && last_dds_levels == 1 && data
+                            ? dxt3_white_to_bc4((uint8_t *)(uintptr_t)data, size) : 0;
+                sceClibPrintf("[lang] font texture %dx%d fmt %x%s: level 0 about %u KB of GPU memory\n", w, h, fmt,
+                              n ? " as BC4" : "", pw * ph / 8 * (n ? 4 : bpp8) / 1024);
+                if (n) {
+                    tex_skip[id] = 0;
+                    glCompressedTexImage2D(target, 0, GL_COMPRESSED_RED_RGTC1, w, h, border, n, data);
+                    SceGxmTexture *gt = vglGetGxmTexture(target);
+                    if (gt)
+                        sceGxmTextureSetFormat(gt, SCE_GXM_TEXTURE_FORMAT_UBC4_R111);
+                    return;
+                }
             }
             if (level == 0 && is_ui_texture(last_dds)) {
                 tex_skip[id] = 0;
