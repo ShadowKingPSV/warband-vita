@@ -3152,7 +3152,9 @@ static volatile unsigned lend_free_ok, lend_free_mis;
  * long session's snow battle the tier had 18-20 MB free the whole time while 264 requests were
  * refused. When the engine's other tiers are healthy (spill PHYCONT free and newlib free >= 3.5 MB)
  * the cap is 8 MB and the keep 8 MB (noc87_lendwide: always 3/12). fill_buffers' VB/IB of an
- * agent or item mesh (c87.c c87_prio_request) may go 4 MB past the cap (noc87_lendprio). Outside
+ * agent or item mesh (c87.c c87_prio_request) may go 4 MB past the cap (noc87_lendprio). The mpbss tier
+ * counts with PHYCONT: it takes the engine's small requests (1257 AD's largest town: PHYCONT 1985 KB
+ * and mpbss 13 MB free, 685 stand-in draws while the lend was narrow). Outside
  * missions nothing changed (6 MB cap, 8 MB keep).
  * Every refusal has a reason (cap: the mission/global cap; keep: the tier would keep less than
  * the keep; mspace: the tier's allocator found no block, fragmentation), counted and logged with the
@@ -3194,13 +3196,15 @@ static volatile int lend_wide_state;
 static volatile unsigned lend_wide_flips;
 static void lend_mis_limits(int prio, size_t *cap, size_t *keep, int *wide) {
     size_t phy = spill_phy_free_now(), nf = lend_nfree_now();
+    if (mpb_state == 1 && !mpb_stop && mpb_pool.size > mpb_pool.used)
+        phy += mpb_pool.size - mpb_pool.used;
     size_t th = lend_wide_state ? LEND_HEALTHY_OFF : LEND_HEALTHY;
     int w = c87_lendwide_on && phy >= th && nf >= th;
     if (w != lend_wide_state) {
         lend_wide_state = w;
         unsigned k = ++lend_wide_flips;
         if (k <= 16 || (k % 64) == 0)
-            sceClibPrintf("[lend] c87 mission lend %s (spill phy free %u KB, newlib free %u KB; wide from %u KB, narrow "
+            sceClibPrintf("[lend] c87 mission lend %s (spill phy + mpbss free %u KB, newlib free %u KB; wide from %u KB, narrow "
                           "under %u MB; %u switches)\n",
                           w ? "wide: 8 MB cap / 8 MB keep" : "narrow: 3 MB cap / 12 MB keep", (unsigned)(phy >> 10),
                           (unsigned)(nf >> 10), LEND_HEALTHY >> 10, LEND_HEALTHY_OFF >> 20, k);
