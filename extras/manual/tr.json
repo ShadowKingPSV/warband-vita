@@ -177,18 +177,22 @@
     "Türkçe",
     "Oyunun dilini Türkçe yapar"
    ],
-   "#ux0:data/warband içindeki boş dosyalar (VitaShell: Üçgen, Yeni, Yeni dosya)",
+   "#Oyundan önceki ayar ekranı (Yukarı/Aşağı, Sol/Sağ, START)",
    [
-    "reartouch",
-    "L2/R2 kılıfları için arka dokunmatik: sol üst sonraki kalkan, sağ üst sonraki silah, yalnız savaşta"
+    "Modül",
+    "Native ya da hazırladığınız bir PC modu: github.com/ShadowKingPSV/warband-vita, tools/mods"
    ],
    [
-    "noshadowauto",
-    "Karakter gölgeleri hiçbir yerde açılmaz"
+    "Dil",
+    "İngilizce, Türkçe ya da Çince (basitleştirilmiş, geleneksel)"
    ],
    [
-    "log_off",
-    "log.txt yazılmaz"
+    "Arka dokunmatik",
+    "L2/R2 kılıfları için, yalnız savaşta: sol üst sonraki kalkan, sağ üst sonraki silah"
+   ],
+   [
+    "Açılışta bu ekran",
+    "Kapalıysa oyun hemen başlar. Ekranı yeniden görmek için oyun açılırken L ya da R basılı tutun"
    ],
    "rgl_config.txt dosyasını yalnızca oyun kapalıyken düzenleyin. Hasar, deneyim gibi bildirimler oradan açılıp kapanır."
   ],

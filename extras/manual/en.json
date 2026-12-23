@@ -181,18 +181,22 @@
     "Türkçe (Turkish)",
     "Switch the game to Turkish"
    ],
-   "#Empty files in ux0:data/warband (VitaShell: Triangle, New, New file)",
+   "#Settings screen before the game starts (Up/Down, Left/Right, START)",
    [
-    "reartouch",
-    "Rear touch for L2/R2 grips: upper left = next shield, upper right = next weapon, battle only"
+    "Module",
+    "Native, or a PC mod you prepared: github.com/ShadowKingPSV/warband-vita, tools/mods"
    ],
    [
-    "noshadowauto",
-    "Keep character shadows off everywhere"
+    "Language",
+    "English, Türkçe or Chinese (simplified, traditional)"
    ],
    [
-    "log_off",
-    "Do not write log.txt"
+    "Rear touch weapon switch",
+    "For L2/R2 grips, battle only: upper left = next shield, upper right = next weapon"
+   ],
+   [
+    "This screen at start",
+    "Off: the game starts at once. Hold L or R while it starts to see the screen again"
    ],
    "Edit rgl_config.txt only while the game is closed. Reports (damage, experience...) are turned on and off there."
   ],
