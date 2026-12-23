@@ -129,7 +129,7 @@ static int interesting(const char *n) {
            !strcasecmp(n, "nolzgamma") ||
            /* lazymesh.c: skin weights, morph keys and vertex groups stay in RAM (noskinout); test builds:
             * readers of them are checked (skinout_chk) */
-           !strcasecmp(n, "noskinout") || !strcasecmp(n, "skinout_chk") ||
+           !strcasecmp(n, "noskinout") || !strcasecmp(n, "nofacekeys") || !strcasecmp(n, "skinout_chk") ||
            /* patch.c: audio output thread keeps the default priority (noaudioprio); warband.c: no
             * vitaGL buffer lend from the CDRAM spill (novgllend) */
            !strcasecmp(n, "noaudioprio") || !strcasecmp(n, "novgllend") ||

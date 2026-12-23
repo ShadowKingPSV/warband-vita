@@ -585,6 +585,8 @@ void so_patch(void) {
 	// Scene prop kinds: free the boot collision copy (propbody.c).
 	void propbody_patch(void);
 	propbody_patch();
+	void facekeys_patch(void);
+	facekeys_patch();
 	// Character shadows on/off per mission, rgl_config.txt keeps the user's values (shadowauto.c).
 	void shadowauto_patch(void);
 	shadowauto_patch();

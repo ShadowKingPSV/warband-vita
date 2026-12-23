@@ -193,6 +193,7 @@ set(SOURCES
     source/modui.c
         source/modflora.c
     source/propbody.c
+    source/facekeys.c
     source/glslpack.c
     source/bootload.c
     source/readahead.c
