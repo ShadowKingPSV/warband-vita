@@ -1941,7 +1941,8 @@ static const uint32_t *sh_col(const sh_blob *b, int k, uint32_t *step) {
 /* what the vertex buffer's layout depends on (fill_buffers 0x1ed90c, set_vb_callback) */
 static inline uint32_t sh_layout(const uint8_t *mat) {
     const uint8_t *sh = mat_shader(mat);
-    return (*(const uint32_t *)(sh + 0xa0) & 0xE0000000u) | ((*(const uint32_t *)(sh + 0x2f4) & 31) == 24);
+    uint32_t sf = *(const uint32_t *)(sh + 0xa0);
+    return ((sf & 0x20000000) ? sf >> 30 : 0) | ((*(const uint32_t *)(sh + 0x2f4) & 31) == 24) << 2;
 }
 /* game thread, right after shade_mesh */
 static void sh_compact(uint8_t *mesh) {
@@ -1986,6 +1987,18 @@ static void sh_compact(uint8_t *mesh) {
                    (bmat == mat || sh_layout(bmat) == sh_layout(mat))) {
             ref = 1;
         } else {
+#ifndef WARBAND_RELEASE
+            static int said;
+            if (!(diff[0] | diff[1] | diff[2]) && said < 12) {
+                said++;
+                sceClibPrintf("[shadeout] kept own buffer: %u KB, material %p of base %p; shader flags %08X/%08X, "
+                              "%08X/%08X\n", (unsigned)((n * 72 + nv * 24) >> 10), mat, bmat,
+                              (unsigned)*(const uint32_t *)(mat_shader(mat) + 0xa0),
+                              bmat && mat_shader(bmat) ? (unsigned)*(const uint32_t *)(mat_shader(bmat) + 0xa0) : 0,
+                              (unsigned)*(const uint32_t *)(mat_shader(mat) + 0x2f4),
+                              bmat && mat_shader(bmat) ? (unsigned)*(const uint32_t *)(mat_shader(bmat) + 0x2f4) : 0);
+            }
+#endif
             uint32_t w = 0;
             for (int k = 0; k < 3; k++)
                 w += !diff[k] ? 0 : var[k] ? n : 1;
