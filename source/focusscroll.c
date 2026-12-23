@@ -28,6 +28,8 @@ int port_flag(const char *name);
 #define F(p, o) (*(float *)((uint8_t *)(p) + (o)))
 #define P(p, o) (*(uint8_t **)((uint8_t *)(p) + (o)))
 
+void prsnav_step(uint8_t *ctl, uint8_t *was);    /* prsnav.c */
+
 static void (*update_orig)(uint8_t *ctl, int window);
 static uint8_t *last_cur, *last_ctl;
 static int logged;
@@ -75,7 +77,9 @@ static void follow(uint8_t *cur) {
 }
 
 static void update_hook(uint8_t *ctl, int window) {
+    uint8_t *was = *(uint8_t **)ctl;
     update_orig(ctl, window);
+    prsnav_step(ctl, was);
     uint8_t *cur = *(uint8_t **)ctl;
     if (cur == last_cur && ctl == last_ctl)
         return;

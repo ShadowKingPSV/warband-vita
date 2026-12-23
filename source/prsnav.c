@@ -13,6 +13,12 @@
  * built again (a value change restarts it) it stays on the same widget. A screen without such
  * widgets keeps the engine's links. Native is not touched. Off: ux0:data/warband/noprsnav.
  *
+ * Left/right on a combo (type 5) or number box (type 11) changes its value, as the engine itself
+ * does for its own combo labels and sliders (0x128618..0x128908): Cross only opens the combo's list,
+ * and the D-pad cannot enter it. The controller does not tell the direction afterwards, so these
+ * widgets get two marker widgets as left/right neighbours: prsnav_step, called right after update()
+ * (focusscroll.c), sees which one the focus went to, puts it back and changes the value.
+ *
  * Window: +4 presentation id, +0x140 controller, +0x1c0/+0x1c4 widget vector. Controller and widget
  * offsets: see cbnav.c. activate (0x27ff44) is the only caller of create_window (0x27ff68).
  */
@@ -36,7 +42,11 @@ static void (*ctl_clear)(uint8_t *ctl);
 static uint8_t *(*map_emplace)(void *tree, void *hint, const void *pc, void *ktuple, void *empty);
 
 static uint8_t *use[MAXW];
+static uint8_t *mark[MAXW][2];     /* combo / number box: its left and right markers */
 static int nuse;
+static uint8_t *nav_ctl;
+static void (*combo_set)(void *w, int v), (*num_set)(void *w, int v);
+static int (*num_get)(void *w);
 static int last_id = -1, seen_idx = -1;
 static uint8_t *seen_cur;
 static int logged;
@@ -61,7 +71,35 @@ static int vec(uint8_t *w, uint8_t ***b) {
     return *b && e > *b && e - *b < 8192 ? (int)(e - *b) : 0;
 }
 
-static void link_all(uint8_t *ctl) {
+/* After rglWidget_gamepad_controller::update: the focus was on `was`. */
+void prsnav_step(uint8_t *ctl, uint8_t *was) {
+    uint8_t *cur = P(ctl, 0);
+    if (!cw_orig || !was || cur == was || ctl != nav_ctl)
+        return;
+    int i = 0;
+    while (i < nuse && use[i] != was)
+        i++;
+    if (i == nuse || !mark[i][0] || (cur != mark[i][0] && cur != mark[i][1]))
+        return;
+    int d = cur == mark[i][1] ? 1 : -1;
+    P(ctl, 0) = was;
+    if (wtype(was) == 5) {
+        int n = (int)(P(was, 0x2e0) - P(was, 0x2dc)) / 144, v = *(int *)(was + 0x2b0);
+        if (n < 2)
+            return;
+        combo_set(was, (v + d + n) % n);
+    } else {
+        int v = num_get(was);
+        num_set(was, v + d);
+        if (num_get(was) == v)
+            return;
+        was = P(was, 0x36c); /* the box's events are its inner text box's (get_event 0x1d2414) */
+    }
+    ((void (*)(void *, int))(*(void ***)was)[0x60 / 4])(was, 0x10000); /* value changed */
+}
+
+static void link_all(uint8_t *ctl, uint8_t **all, int n) {
+    nav_ctl = ctl;
     for (int i = 0; i < nuse; i++) {
         uint8_t *a = use[i], *best[4] = { 0 };          /* left, right, up, down */
         float score[4] = { 1e9f, 1e9f, 1e9f, 1e9f }, ax = cx(a), ay = cy(a);
@@ -82,6 +120,18 @@ static void link_all(uint8_t *ctl) {
                     score[k] = s, best[k] = use[j];
             }
         }
+        mark[i][0] = mark[i][1] = NULL;
+        int t = wtype(a);
+        if ((t == 5 && combo_set) || (t == 11 && num_set && num_get)) {
+            uint8_t *m[2] = { 0 };
+            for (int j = 0, k = 0; j < n && k < 2; j++)
+                if (all[j] && all[j] != a && all[j] != best[2] && all[j] != best[3] && !(all[j][0x1bc] & 3))
+                    m[k++] = all[j];
+            if (m[1]) {
+                best[0] = mark[i][0] = m[0];
+                best[1] = mark[i][1] = m[1];
+            }
+        }
         void *key = a, *ktuple = &key;
         uint32_t dummy = 0;
         uint8_t *node = map_emplace(ctl + 4, ctl + 8, &dummy, &ktuple, &dummy);
@@ -94,6 +144,7 @@ static void link_all(uint8_t *ctl) {
 static void cw_hook(uint8_t *w) {
     int id = *(int *)(w + 4), keep = id == last_id ? seen_idx : -1;
     uint8_t *ctl = w + 0x140, **b;
+    nav_ctl = NULL;
     ctl_clear(ctl);     /* the engine leaves the links of widgets that are gone */
     cw_orig(w);
     last_id = id;
@@ -119,7 +170,7 @@ static void cw_hook(uint8_t *w) {
     logged++;
     if (nuse) {
         ctl_clear(ctl);
-        link_all(ctl);
+        link_all(ctl, b, n);
         uint8_t *cur = keep >= 0 && keep < n && b[keep] && usable(b[keep]) ? b[keep] : top;
         P(ctl, 0) = cur;
         P(ctl, 0x4c) = cur;
@@ -164,6 +215,9 @@ void prsnav_patch(void) {
         sceClibPrintf("[prsnav] symbols do not match, off\n");
         return;
     }
+    combo_set = (void *)so_symbol(&so_mod, "_ZN15rglCombo_button11set_value_iEi");       /* 0x1b9844 */
+    num_set = (void *)so_symbol(&so_mod, "_ZN13rglNumber_box11set_value_iEi");           /* 0x1d23e4 */
+    num_get = (void *)so_symbol(&so_mod, "_ZN13rglNumber_box11get_value_iEv");           /* 0x1d23fc */
     check_orig = (void *)make_trampoline(ck, (uintptr_t)&check_hook, ckx);
     if (check_orig)
         cw_orig = (void *)make_trampoline(cw, (uintptr_t)&cw_hook, cwx);
