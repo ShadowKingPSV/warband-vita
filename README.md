@@ -411,6 +411,8 @@ SDK, the libraries, vitaGL with the port's patch, the installer metadata and the
 - **[u/imtru9989](https://www.reddit.com/user/imtru9989/)**: battle frame rate measurements with and without shadows, which led to the automatic shadow fix.
 - **[remixer-dec](https://github.com/remixer-dec)**: engine bug fixes ported from [MNBTool](https://github.com/remixer-dec/MNBTool) (render target leak, random video memory refresh, bone index checks) and help with the long session crash (#5).
 - **[Ater-Solis](https://github.com/Ater-Solis)**: long session crash report with logs (#5).
+- **[Kaays](https://github.com/Kaays)**: [warband_nx](https://github.com/Kaays/warband_nx), the Nintendo Switch port. The settings screen follows its layout and drawing code.
+- **EB Garamond** (Georg Duffner): the font of the settings screen.
 - **DejaVu fonts**: the installer font.
 - The libraries built into the port: zlib, libogg, libvorbis, Opus, libFLAC, libsndfile, mpg123,
   LAME, vitaShaRK, OpenSL ES for PS Vita and math-neon (see `THIRD_PARTY.md`).
@@ -727,6 +729,8 @@ Kaynak kodu derlemek için Linux (veya WSL) ve VitaSDK'nın **softfp** sürümü
 - **[u/imtru9989](https://www.reddit.com/user/imtru9989/):** Savaşta gölgeli ve gölgesiz FPS ölçümleri. Otomatik gölge düzeltmesi bu ölçümlerle yapıldı.
 - **[remixer-dec](https://github.com/remixer-dec):** [MNBTool](https://github.com/remixer-dec/MNBTool)'dan alınan motor düzeltmeleri (render hedefi sızıntısı, rastgele video belleği yenileme, kemik indeksi kontrolleri) ve uzun oturum çökmesinde yardım (#5).
 - **[Ater-Solis](https://github.com/Ater-Solis):** Uzun oturum çökmesini loglarla bildirdi (#5).
+- **[Kaays](https://github.com/Kaays):** Nintendo Switch portu [warband_nx](https://github.com/Kaays/warband_nx). Ayarlar ekranı onun düzenini ve çizim kodunu izliyor.
+- **EB Garamond** (Georg Duffner): Ayarlar ekranında kullanılan yazı tipi.
 - **DejaVu fonts:** Kurulum ekranında kullanılan yazı tipi.
 - Porta dahil edilen kütüphaneler: zlib, libogg, libvorbis, Opus, libFLAC, libsndfile, mpg123, LAME, vitaShaRK, OpenSL ES for PS Vita ve math-neon (bkz. `THIRD_PARTY.md`).
 
