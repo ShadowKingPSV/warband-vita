@@ -2,14 +2,14 @@
 """Turn a PC Warband module (mod) into a folder for the Vita port.
 
 Usage:
-  python3 -I tools/mods/prepare_mod.py <pc module dir> <out dir> --native <Android Native module dir>
-                                       --game <game dir> [options]
+  python3 tools/mods/prepare_mod.py <pc module dir> <out dir> --game <game dir> [options]
 
 <pc module dir>  the mod's folder (the one with module.ini), as extracted on a PC
 <out dir>        new or empty folder; its name is the module name on the Vita
---native DIR     the Android game's patch/Modules/Native (from your own copy of the game)
---game DIR       the Android game folder with main/ (CommonRes, Textures) and patch/
+--game DIR       the folder with your two OBB files (main.40... and patch.60...); the first run extracts them
+                 there into main/ and patch/ (gamefiles.py)
 Options:
+  --native DIR         the Android Native module (default <game dir>/patch/Modules/Native)
   --tex-budget MB      texture memory target (default: Native's estimate x 1.10)
   --trees auto|mod|native   world map trees (default auto, see trees.py)
   --tree-ratio X       auto: switch to Native trees above X times Native's vertices (1.3)
@@ -59,6 +59,7 @@ sys.path.insert(0, HERE)
 import bodies       # noqa: E402
 import brf          # noqa: E402
 import decimate     # noqa: E402
+import gamefiles    # noqa: E402
 import plants       # noqa: E402
 import materials
 import meshtrim     # noqa: E402
@@ -106,12 +107,33 @@ def parse_args(a):
         else:
             pos.append(k)
             i += 1
-    if len(pos) != 2 or not o['native'] or not o['game']:
+    if len(pos) != 2 or not o['game']:
         print(__doc__)
         sys.exit(2)
     if o['trees'] not in ('auto', 'mod', 'native'):
         die('--trees auto|mod|native')
     return pos[0], pos[1], o, flags
+
+
+def check_tools(flags):
+    """What the later steps need, asked before minutes of work."""
+    if '--no-tex' not in flags:
+        try:
+            import io
+            from PIL import Image
+            b = io.BytesIO()
+            Image.new('RGBA', (8, 8)).save(b, 'DDS', pixel_format='DXT1')
+            if b.getvalue()[84:88] != b'DXT1':
+                raise ValueError
+        except ImportError:
+            die('Pillow is missing: python3 -m pip install --upgrade Pillow')
+        except Exception:
+            die('this Pillow cannot write DXT textures: python3 -m pip install --upgrade Pillow')
+    if '--no-audio' not in flags:
+        for x in ('ffmpeg', 'ffprobe'):
+            if not shutil.which(x):
+                die('%s is not on the PATH (both come with FFmpeg; --no-audio does without, but the music then '
+                    'uses much more of the Vita\'s memory)' % x)
 
 
 def du(p):
@@ -963,16 +985,13 @@ def write_report(out, name, rep):
 # ---------------------------------------------------------------- main
 
 def main(argv):
+    if sys.version_info < (3, 9):
+        die('Python 3.9 or newer is needed (this is %s)' % sys.version.split()[0])
     src, out, o, flags = parse_args(argv)
-    src, out = os.path.abspath(src), os.path.abspath(out)
-    nat, game = os.path.abspath(o['native']), os.path.abspath(o['game'])
+    src, out, game = os.path.abspath(src), os.path.abspath(out), os.path.abspath(o['game'])
+    nat = os.path.abspath(o['native'] or os.path.join(game, 'patch', 'Modules', 'Native'))
     if not meshtrim.find_ci(src, 'module.ini'):
         die('%s has no module.ini' % src)
-    if not os.path.isfile(os.path.join(nat, 'module.ini')):
-        die('%s has no module.ini (give the Android patch/Modules/Native)' % nat)
-    common = os.path.join(game, 'main', 'CommonRes')
-    if not os.path.isdir(common) or not os.path.isdir(os.path.join(game, 'main', 'Textures')):
-        die('%s has no main/CommonRes or main/Textures' % game)
     if os.path.exists(out) and os.listdir(out):
         die('%s is not empty' % out)
     if out.startswith(src + os.sep) or src.startswith(out + os.sep):
@@ -980,6 +999,17 @@ def main(argv):
     name = os.path.basename(out)
     if not re.fullmatch(r'[A-Za-z0-9 _.-]+', name) or name.startswith('.') or name == 'Native':
         die('out folder name %r cannot be a module name on the Vita (letters, digits, space, _ - .)' % name)
+    check_tools(flags)
+    try:
+        gamefiles.ready(game)
+    except ValueError as e:
+        die(str(e))
+    common = os.path.join(game, 'main', 'CommonRes')
+    if not os.path.isfile(os.path.join(nat, 'module.ini')):
+        die('%s has no module.ini (give the Android patch/Modules/Native)' % nat)
+    with open(os.path.join(nat, 'module.ini'), encoding='latin1') as f:
+        if not re.search(r'^\s*load_resource\s*=\s*(warband_)?gamepad', f.read(), re.M | re.I):
+            die('%s is not the Android game\'s Native module (no gamepad art in module.ini)' % nat)
     data_fallback = [d for d in (os.path.join(game, 'patch', 'Data'), os.path.join(game, 'main', 'Data'))
                      if os.path.isdir(d)]
     rep = {'src': src, 'warnings': [], 'native_dir': nat, 'src_size': du(src)}

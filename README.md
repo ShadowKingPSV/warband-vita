@@ -334,7 +334,8 @@ The Custom Battle numbers are from the Farmhouse scene. Other scenes can differ.
 - The first start takes about 5 to 6 minutes (installation with shader preparation, then about 1
   minute until the main menu). Once only.
 - Music that is not converted yet is silent.
-- Only the Native module runs. Large mods do not fit in the Vita's memory.
+- PC mods are experimental: some do not run (WSE mods never do), and big ones can run out of memory in
+  large scenes. See [PC mods](#pc-mods-experimental).
 - No multiplayer.
 - Only version 1.071 of the Android game works.
 - The damage, shot difficulty, experience and casualty report rows are not in Options (see
@@ -704,7 +705,7 @@ Portun hedefi **30 FPS**. Aşağıdaki değerler geliştirme sırasında gerçek
 
 - Kurulum ve shader hazırlığı dahil ilk açılış yaklaşık 5-6 dakika sürer (kurulumun ardından ana menüye ulaşmak yaklaşık 1 dakika). Bu işlem yalnızca bir kez yapılır.
 - Dönüştürülmesi henüz tamamlanmamış müzik parçaları çalmaz.
-- Şu an yalnızca orijinal Native modülü çalışıyor. Büyük modlar Vita'nın bellek kapasitesini aşıyor.
+- PC modları deneysel: Bazıları çalışmaz (WSE isteyenler hiç çalışmaz), büyük olanların belleği kalabalık sahnelerde yetmeyebilir.
 - Multiplayer desteği bulunmuyor.
 - Yalnızca oyunun Android 1.071 sürümü destekleniyor.
 - Hasar, atış zorluğu, deneyim ve kayıp bildirimlerine ilişkin ayarlar Seçenekler menüsünde yer almıyor. Bunları değiştirmek için [Porta özel oyun ayarları](#porta-özel-oyun-ayarları) bölümüne bakın.
