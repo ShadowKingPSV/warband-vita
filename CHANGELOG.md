@@ -8,6 +8,7 @@
 - Chinese, simplified and traditional: the Language row of the settings screen (or `cns` / `cnt` in `ux0:data/warband/language.txt`). The in-game choice stays English / Türkçe.
 - Large towns and sieges need less memory: the game no longer keeps the collision data of every building loaded for the whole session.
 - More free memory everywhere, most of all in big mods: compiled scripts are stored in a compact form and battles, towns and sieges use the empty parts of the map party and scene records (about 20 MB in Native, more in big mods). Saves are unchanged. Skin weights, morph keys and vertex groups of models that are not on screen stay on the card, and faces no longer keep the slider shapes they were made from.
+- Module scripts: the most used script operations run in native code instead of the engine's interpreter. Off with an empty `nofastscr` file.
 - Very crowded world maps (over 900 parties, only in mods): parties and smoke far from you and from the camera are updated in turns. 1257 AD went from 18 to 30 fps.
 - Very crowded sieges (mostly in mods): arrows a few pixels long and weapons of soldiers more than 60 m away are not drawn. Zooming in brings them back. Off with an empty `nofarcull` file.
 - Gamepad: lists follow the cursor when it moves past the edge, left/right changes combo boxes and number boxes.
