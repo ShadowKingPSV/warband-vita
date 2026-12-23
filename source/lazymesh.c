@@ -68,8 +68,8 @@ static const char *cache_path(int i);
 #define INDEX_TMP   cache_path(2)
 #define LAZY_MIN    (8 * 1024)    /* smaller meshes stay in RAM */
 #define TABLE_SIZE  16384         /* power of two, > number of meshes */
-#define ENT_MAX     8192          /* cache entries (~2600 per run) */
-#define ENT_LOAD_MAX (ENT_MAX / 4 * 3) /* bigger index on disk: start fresh (Floris alone: 4253) */
+#define ENT_MAX     12288         /* cache entries (Native ~2600 per run, 1257 AD 6390) */
+#define ENT_LOAD_MAX (ENT_MAX / 6 * 5) /* bigger index on disk: start fresh. A module over it writes its whole cache at every start */
 #define EMAP_SIZE   16384         /* power of two, > ENT_MAX */
 #define IDX_MAGIC   0x58495A4Cu   /* "LZIX" */
 #define IDX_VER     2

@@ -203,6 +203,7 @@ int fputs_warband(const char *s, void *f) {
 }
 
 #include "saveasync.h"
+#include "holeheap.h"
 size_t fwrite_warband(const void *p, size_t sz, size_t n, void *f) {
     if (f && f == (void *)sv_wf) return savefast_fwrite(p, sz, n, f); /* the save capture, into RAM */
     if (is_std_stream(f)) { log_std(p, sz * n); return n; }
@@ -807,9 +808,10 @@ static size_t mpb_free_locked(void *p) {
 
 /* ---- party record tier ------------------------------------------------------------------------
  * partypath.c leaves [+0xD20, +0x5318) of every map party record unused. The records come in chunks of
- * 16 (one new[] of PH_CHUNK bytes); each free part is an mspace of its own. Chunks in newlib only (a
- * chunk that had to go to the CDRAM spill stays an ordinary block). A deleted chunk is kept for the
- * next add_new_chunk. ph_pg: chunk numbers + 1 by 64 KB page (at most two chunks touch a page).
+ * 16 (one new[] of PH_CHUNK bytes); each free part is a small heap of its own (holeheap.h; the system
+ * refuses to make that many mspaces). A chunk may itself lie in a spill pool: the parts of one in CDRAM
+ * (uncached, ph_cold) are the very last tier. A deleted chunk is kept for the next add_new_chunk.
+ * ph_pg: chunk numbers + 1 by 64 KB page from 0x60000000 (at most two chunks touch a page).
  *
  * Second source, same allocator: the Site array of Game::load_module_data (one record per scene). With
  * visitors.c "visout" nothing touches [+0x3A0, +0x41A0) of a Site any more. The array then comes from
@@ -823,7 +825,6 @@ static size_t mpb_free_locked(void *p) {
 #define PH_MAX    128
 #define PH_REQ    (16u * 1024)
 #define PH_MINREQ 192u                   /* early use: smaller blocks stay in newlib */
-#define PH_MAGIC  0x50415254u
 #define PH_NH     (PH_MAX * 16u)         /* party holes; the site holes follow */
 #define VR_STRIDE 17576u
 #define VR_LO     0x3A0u
@@ -839,9 +840,11 @@ static int ph_state;                     /* 0 off, 1 on, 2 canary */
 static volatile int ph_want, ph_n;
 static uint8_t *ph_base[PH_MAX];
 static uint8_t ph_idle[PH_MAX];
-static uint8_t ph_pg[0x2000][2];
-static SceClibMspace ph_ms[PH_NH + VR_MAX];
-static uint16_t ph_used[PH_NH + VR_MAX]; /* 0xFFFF: no mspace */
+#define PH_PGS 0x4000u                   /* 0x60000000..0x9FFFFFFF */
+#define PH_PG(p) (((uintptr_t)(p) >> 16) - 0x6000u)
+static uint8_t ph_pg[PH_PGS][2];
+static uint8_t ph_cold[PH_MAX];          /* the chunk lies in CDRAM */
+static uint16_t ph_head[PH_NH + VR_MAX], ph_big[PH_NH + VR_MAX]; /* holeheap.h; ph_big 0: takes nothing */
 static volatile int ph_live;             /* some hole takes blocks */
 static int vr_state;                     /* 0 off, 1 on, 2 canary */
 static uint8_t *vr_base;                 /* the array's new[] block, never given back */
@@ -852,7 +855,7 @@ static unsigned vr_blocks, vr_bad;
 static size_t vr_used, vr_used_max;
 static unsigned ph_hint, ph_blocks, ph_blocks_max, ph_bad, ph_early_n;
 static size_t ph_used_max;
-static size_t ph_fail_min = (size_t)-1;
+static size_t ph_fail_min = (size_t)-1, ph_fail_cold = (size_t)-1;
 static spill_pool ph_pool = { "party", 0, 0, NULL, 0, 0, 0 };
 int warband_ph_early = 1;
 
@@ -873,10 +876,14 @@ static inline uint8_t *ph_hole(unsigned h) {
 static inline unsigned ph_span(unsigned h) {
     return h >= PH_NH ? VR_SPAN : PH_SPAN;
 }
+static void ph_hole_init(unsigned h) {
+    uint8_t *r = ph_hole(h);
+    hh_init(hh_start(r), hh_units(r, ph_span(h)), &ph_head[h], &ph_big[h], h);
+}
 /* hole number of an address, -1: not in a free part */
 static inline int ph_find(const void *p) {
-    uintptr_t pg = ((uintptr_t)p >> 16) - 0x8000u;
-    if (pg >= 0x2000u)
+    uintptr_t pg = PH_PG(p);
+    if (pg >= PH_PGS)
         return -1;
     for (int k = 0; k < 2; k++) {
         unsigned c = ph_pg[pg][k];
@@ -923,7 +930,7 @@ static void *ph_chunk_new(uintptr_t lr) {
     ph_want = 0;
     if (!ph_state)
         return NULL;
-    void *p = NULL;
+    uint8_t *p = NULL;
     plk_lock(&spill_mutex, PLK_SPILL);
     for (int c = 0; c < ph_n && !p; c++)
         if (ph_idle[c]) {
@@ -934,21 +941,21 @@ static void *ph_chunk_new(uintptr_t lr) {
     if (p || ph_n >= PH_MAX)
         return p;
     p = alloc_impl(PH_CHUNK, lr);
-    if (!p || in_spill(p) || is_emerg(p) || ((uintptr_t)p & 7))
+    if (!p || is_emerg(p) || ((uintptr_t)p & 7))
         return p;
-    uintptr_t a = ((uintptr_t)p >> 16) - 0x8000u, e = (((uintptr_t)p + PH_CHUNK - 1) >> 16) - 0x8000u;
-    if (e >= 0x2000u)
+    uintptr_t a = PH_PG(p), e = PH_PG(p + PH_CHUNK - 1);
+    if (a >= PH_PGS || e >= PH_PGS)
         return p;
+    for (uintptr_t g = a; g <= e; g++)
+        if (ph_pg[g][1])
+            return p; /* cannot happen: three blocks of this size on one page */
     plk_lock(&spill_mutex, PLK_SPILL);
-    int c = ph_n, ok = 1;
+    int c = ph_n;
     ph_base[c] = p;
-    for (unsigned i = 0; i < 16 && ph_state == 1; i++) {
-        ph_ms[c * 16 + i] = sceClibMspaceCreate(ph_hole((unsigned)c * 16 + i), PH_SPAN);
-        ph_used[c * 16 + i] = ph_ms[c * 16 + i] ? 0 : 0xFFFF;
-        ok = ok && ph_ms[c * 16 + i];
-    }
-    if (ph_state == 2) /* the site holes may be in use while this run only checks the parties */
-        memset(&ph_used[c * 16], 0xFF, 16 * sizeof(ph_used[0]));
+    ph_cold[c] = (uintptr_t)p < 0x70000000u;
+    if (ph_state == 1)
+        for (unsigned i = 0; i < 16; i++)
+            ph_hole_init((unsigned)c * 16 + i);
     for (uintptr_t g = a; g <= e; g++)
         ph_pg[g][ph_pg[g][0] ? 1 : 0] = (uint8_t)(c + 1);
     if (ph_state == 2)
@@ -958,10 +965,8 @@ static void *ph_chunk_new(uintptr_t lr) {
     if (ph_state == 1)
         ph_live = 1;
     ph_pool.size += 16 * PH_SPAN;
-    ph_fail_min = (size_t)-1;
+    ph_fail_min = ph_fail_cold = (size_t)-1;
     plk_unlock(&spill_mutex, PLK_SPILL);
-    if (!ok)
-        sceClibPrintf("[party] chunk %d: an mspace was refused\n", c);
     return p;
 }
 /* The Site array's new[]. NULL: the caller goes on as without this tier (newlib has no room, or a
@@ -982,26 +987,23 @@ static void *vr_array_new(size_t size) {
     }
     /* counted now: the estimate behind nl_ok is still 0 when a module loads */
     uint8_t *p = nl_refresh() >= size + nl_floor ? malloc(size) : NULL;
-    uintptr_t a = ((uintptr_t)p >> 16) - 0x8000u, e = (((uintptr_t)p + size - 1) >> 16) - 0x8000u;
-    if (!p || a >= 0x2000u || e >= 0x2000u || ((uintptr_t)p & 7)) {
+    uintptr_t a = PH_PG(p), e = PH_PG(p + size - 1);
+    if (!p || a >= PH_PGS || e >= PH_PGS || ((uintptr_t)p & 7)) {
         if (p)
             free(p);
         sceClibPrintf("[visout] site table of %u KB: no room in newlib, free parts not used\n", (unsigned)(size >> 10));
         return NULL;
     }
     nl_add((int)malloc_usable_size(p));
-    unsigned n = (unsigned)((size - 8) / VR_STRIDE), bad = 0;
+    unsigned n = (unsigned)((size - 8) / VR_STRIDE);
     if (n > VR_MAX)
         n = VR_MAX;
     plk_lock(&spill_mutex, PLK_SPILL);
     vr_base = p;
     vr_size = size;
-    for (unsigned i = 0; i < n; i++) {
-        SceClibMspace m = vr_state == 1 ? sceClibMspaceCreate(ph_hole(PH_NH + i), VR_SPAN) : NULL;
-        ph_ms[PH_NH + i] = m;
-        ph_used[PH_NH + i] = m ? 0 : 0xFFFF;
-        bad += !m;
-    }
+    if (vr_state == 1)
+        for (unsigned i = 0; i < n; i++)
+            ph_hole_init(PH_NH + i);
     for (uintptr_t g = a; g <= e; g++)
         ph_pg[g][ph_pg[g][0] ? 1 : 0] = VR_ID;
     __sync_synchronize();
@@ -1014,9 +1016,9 @@ static void *vr_array_new(size_t size) {
     plk_unlock(&spill_mutex, PLK_SPILL);
     if (vr_state == 2)
         vr_fill(0);
-    sceClibPrintf("[visout] site table %u KB in newlib at %p, %u free parts x %u B = %u KB %s (%u refused)\n",
+    sceClibPrintf("[visout] site table %u KB in newlib at %p, %u free parts x %u B = %u KB %s\n",
                   (unsigned)(size >> 10), p, n, VR_SPAN, (unsigned)(n * VR_SPAN >> 10),
-                  vr_state == 2 ? "filled for the canary" : "for blocks", vr_state == 2 ? 0 : bad);
+                  vr_state == 2 ? "filled for the canary" : "for blocks");
     return p;
 }
 /* free() of a chunk: kept. */
@@ -1025,8 +1027,8 @@ static int ph_chunk_free(const void *p) {
         vr_idle = 1;
         return 1;
     }
-    uintptr_t pg = ((uintptr_t)p >> 16) - 0x8000u;
-    if (pg >= 0x2000u)
+    uintptr_t pg = PH_PG(p);
+    if (pg >= PH_PGS)
         return 0;
     for (int k = 0; k < 2; k++) {
         unsigned c = ph_pg[pg][k];
@@ -1039,12 +1041,12 @@ static int ph_chunk_free(const void *p) {
     }
     return 0;
 }
-/* Under spill_mutex. */
-static void *ph_alloc_locked(size_t size) {
-    unsigned np = (unsigned)ph_n * 16, n = np + vr_n;
-    if (!ph_live || size > PH_REQ || size >= ph_fail_min)
+/* Under spill_mutex. cold: the parts of the chunks in CDRAM, else all the others. */
+static void *ph_alloc_locked(size_t size, int cold) {
+    unsigned np = (unsigned)ph_n * 16, n = cold ? np : np + vr_n, need = hh_need(size);
+    size_t *fail = cold ? &ph_fail_cold : &ph_fail_min;
+    if (!ph_live || size > PH_REQ || size >= *fail)
         return NULL;
-    size_t need = size + SPILL_HDR + 16;
     if (ph_hint >= n)
         ph_hint = 0;
     for (unsigned t = 0; t < n; t++) {
@@ -1052,16 +1054,12 @@ static void *ph_alloc_locked(size_t size) {
         if (j >= n)
             j -= n;
         unsigned i = j < np ? j : j - np + PH_NH;
-        if (ph_used[i] + need + 1024 > ph_span(i))
+        if (ph_big[i] < need || (j < np ? ph_cold[i >> 4] : 0) != cold)
             continue;
-        uint8_t *b = sceClibMspaceMalloc(ph_ms[i], size + SPILL_HDR);
+        uint8_t *r = ph_hole(i), *b = hh_alloc(hh_start(r), hh_units(r, ph_span(i)), &ph_head[i], &ph_big[i], i, size);
         if (!b)
             continue;
         ph_hint = j;
-        *(size_t *)b = size;
-        ((uint32_t *)b)[2] = PH_MAGIC;
-        ((uint32_t *)b)[3] = i;
-        ph_used[i] += (uint16_t)need;
         if (i >= PH_NH) {
             vr_blocks++;
             vr_used += size;
@@ -1073,31 +1071,28 @@ static void *ph_alloc_locked(size_t size) {
             ph_used_max = ph_pool.used;
         if (++ph_blocks > ph_blocks_max)
             ph_blocks_max = ph_blocks;
-        return b + SPILL_HDR;
+        return b;
     }
-    ph_fail_min = size;
+    *fail = size;
     return NULL;
 }
 /* Under spill_mutex. 0: header damaged, leaked. */
-static size_t ph_free_locked(void *p) {
-    uint32_t *h = (uint32_t *)((uint8_t *)p - SPILL_HDR);
+static int ph_free_locked(void *p) {
     int i = ph_find(p);
-    if (i < 0 || h[2] != PH_MAGIC || h[3] != (uint32_t)i) {
+    size_t sz = ((uint32_t *)p)[-4];
+    uint8_t *r = i < 0 ? NULL : ph_hole((unsigned)i);
+    if (!r || !hh_free(hh_start(r), hh_units(r, ph_span((unsigned)i)), &ph_head[i], &ph_big[i], (unsigned)i, p)) {
         ph_bad++;
         return 0;
     }
-    size_t sz = h[0], need = sz + SPILL_HDR + 16;
-    h[2] = 0;
-    ph_used[i] = ph_used[i] > need ? (uint16_t)(ph_used[i] - need) : 0;
     ph_pool.used -= sz;
     ph_blocks--;
     if (i >= (int)PH_NH) {
         vr_blocks--;
         vr_used -= sz;
     }
-    sceClibMspaceFree(ph_ms[i], h);
-    ph_fail_min = (size_t)-1;
-    return sz;
+    ph_fail_min = ph_fail_cold = (size_t)-1;
+    return 1;
 }
 static void warband_vr_log(const char *where) {
     void visitors_stats(unsigned *live, unsigned *total, unsigned *stray);
@@ -1118,29 +1113,30 @@ void warband_ph_log(const char *where) {
     warband_vr_log(where);
     if (!ph_state)
         return;
-    unsigned a, b, c, d, idle = 0;
+    unsigned a, b, c, d, idle = 0, cold = 0;
     partypath_stats(&a, &b, &c, &d);
     for (int i = 0; i < ph_n; i++) {
         idle += ph_idle[i];
+        cold += ph_cold[i];
         if (ph_state == 2)
             ph_fill(i, 1);
     }
-    sceClibPrintf("[party] %s: %d chunks (%u idle) = %u KB, free parts %u KB, in use %u KB in %u blocks (most, with site parts, %u KB), bad %u | "
+    sceClibPrintf("[party] %s: %d chunks (%u idle, %u in CDRAM) = %u KB, free parts %u KB, in use %u KB in %u blocks (most, with site parts, %u KB), bad %u | "
                   "paths %u, mean %u, longest %u, cut %u%s\n",
-                  where, ph_n, idle, (unsigned)(ph_n * PH_CHUNK >> 10), (unsigned)(ph_n * 16 * PH_SPAN >> 10),
+                  where, ph_n, idle, cold, (unsigned)(ph_n * PH_CHUNK >> 10), (unsigned)(ph_n * 16 * PH_SPAN >> 10),
                   (unsigned)((ph_pool.used - vr_used) >> 10), ph_blocks - vr_blocks, (unsigned)(ph_used_max >> 10), ph_bad,
                   a, b, c, d,
                   ph_state == 2 ? " | canary run" : "");
 }
 
 static inline spill_pool *spill_owner(const void *p) {
+    if (ph_live && ph_find(p) >= 0) /* first: its chunk may lie in one of the pools below */
+        return &ph_pool;
     for (unsigned i = 0; i < SPILL_POOLS; i++)
         if ((uintptr_t)p >= spill_pools[i].lo && (uintptr_t)p < spill_pools[i].hi)
             return &spill_pools[i];
     if (mpb_state == 1 && (uintptr_t)p >= mpb_pool.lo && (uintptr_t)p < mpb_pool.hi)
         return &mpb_pool;
-    if (ph_live && ph_find(p) >= 0)
-        return &ph_pool;
     return NULL;
 }
 
@@ -1226,7 +1222,7 @@ static void *spill_alloc_locked(size_t size, size_t *log_kb, int cold) {
      * PHYCONT tier, which keeps its contiguous room for the bigger ones); any other request up to
      * MPB_MAXREQ tries it after the regular tiers. Cold sites (cold == 2) stay CDRAM only. */
     int mpb_first = !cold && size <= MPB_SMALL;
-    void *m = !cold || cold == 3 ? ph_alloc_locked(size) : NULL;
+    void *m = !cold || cold == 3 ? ph_alloc_locked(size, 0) : NULL;
     if (!m && cold == 3)
         return NULL;
     if (!m && mpb_first)
@@ -1248,7 +1244,7 @@ static void *spill_alloc_locked(size_t size, size_t *log_kb, int cold) {
             }
             return b + SPILL_HDR;
         }
-        if (mpb_first || cold == 2 || !(m = mpb_alloc_locked(size)))
+        if (cold == 2 || ((mpb_first || !(m = mpb_alloc_locked(size))) && !(m = ph_alloc_locked(size, 1))))
             return NULL;
     }
     spill_used += size;
@@ -1266,7 +1262,7 @@ static void spill_free(void *p) {
     unsigned lr = ((const uint32_t *)p)[-3];
     if (sp == &mpb_pool || sp == &ph_pool) {
         /* the tier keeps its own counts; a damaged header is leaked, never freed */
-        size_t f = sp == &ph_pool ? ph_free_locked(p) : mpb_free_locked(p);
+        int f = sp == &ph_pool ? ph_free_locked(p) : mpb_free_locked(p) != 0;
         if (!f) {
             unsigned bad = sp == &ph_pool ? ph_bad : mpb_bad_hdr;
             plk_unlock(&spill_mutex, PLK_SPILL);
@@ -2108,6 +2104,8 @@ static void free_warband_lr(void *p, uintptr_t lr) {
         ent_scratch_busy[((uintptr_t)p - (uintptr_t)ent_scratch) / sizeof(ent_scratch[0])] = 0;
         return;
     }
+    if ((ph_n || vr_base) && ph_chunk_free(p)) /* kept, wherever it lies */
+        return;
     if (in_spill(p)) {
         size_t sz = spill_size(p);
         if (cold_live && is_cold_site(((const uint32_t *)p)[-3], sz))
@@ -2121,8 +2119,6 @@ static void free_warband_lr(void *p, uintptr_t lr) {
         emerg_free(p);
         return;
     }
-    if ((ph_n || vr_base) && ph_chunk_free(p))
-        return;
     if (qc_active && qc_push(p)) /* kept for the next request of this newlib size */
         return;
     size_t sz = malloc_usable_size(p);
