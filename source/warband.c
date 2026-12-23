@@ -833,7 +833,7 @@ static size_t mpb_free_locked(void *p) {
 #define VR_LR     0x30B5C0u              /* new[] of the Site array in Game::load_module_data */
 static void *alloc_impl(size_t size, uintptr_t lr);
 static inline int in_spill(const void *p);
-static int nl_ok(size_t size);
+static size_t nl_refresh(void);
 static inline void nl_add(int bytes);
 static int ph_state;                     /* 0 off, 1 on, 2 canary */
 static volatile int ph_want, ph_n;
@@ -980,7 +980,8 @@ static void *vr_array_new(size_t size) {
                           (unsigned)(size >> 10), (unsigned)(vr_size >> 10), vr_idle ? "is smaller" : "is in use");
         return p;
     }
-    uint8_t *p = nl_ok(size) ? malloc(size) : NULL;
+    /* counted now: the estimate behind nl_ok is still 0 when a module loads */
+    uint8_t *p = nl_refresh() >= size + nl_floor ? malloc(size) : NULL;
     uintptr_t a = ((uintptr_t)p >> 16) - 0x8000u, e = (((uintptr_t)p + size - 1) >> 16) - 0x8000u;
     if (!p || a >= 0x2000u || e >= 0x2000u || ((uintptr_t)p & 7)) {
         if (p)
