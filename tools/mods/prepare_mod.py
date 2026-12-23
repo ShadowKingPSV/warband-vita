@@ -405,7 +405,8 @@ def remake_pictures(out, rep):
     """DDS files the port cannot upload are written again as DXT: 24/32 bit ones (Rigale's
     loadscreen2 was a black loading screen) and DXT ones with a side that is not a multiple of 4
     (1257AD's menu pictures). Mipless files keep their size, rounded and at most FULLRES_MAX; files
-    with mip levels get power of two sides and new levels."""
+    with mip levels and full screen pictures get power of two sides (prepare_textures replaces
+    others with Native's)."""
     import io
     try:
         from PIL import Image
@@ -428,7 +429,7 @@ def remake_pictures(out, rep):
             im.load()
             alpha = im.mode in ('RGBA', 'LA', 'PA') and im.convert('RGBA').getextrema()[3][0] < 255
             im = im.convert('RGBA' if alpha else 'RGB')
-            if mips > 1:
+            if mips > 1 or n.lower().startswith(('loadscreen', 'load_screen', 'main_menu')):
                 nw, nh = (min(1024, 1 << max(2, round(math.log2(x)))) for x in (w, h))
             else:
                 s = min(1, tx.FULLRES_MAX / max(w, h))
