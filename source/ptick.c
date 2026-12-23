@@ -131,6 +131,9 @@ int ptk_cur_idx = -1;
 static int tn_on, tn_live;
 static unsigned tn_tick, tn_calls, tn_skip, tn_all;
 static float tn_acc[PT_MAX];
+#define LB_SLOTS 4096
+static uint32_t lb_gen = 1;          /* Game::tick count (never 0) */
+static uint32_t lb_sel[LB_SLOTS];    /* == lb_gen: picked for this tick */
 static uint32_t tn_id[PT_MAX]; /* whose time tn_acc is: a slot can get a new party */
 static float tn_me[2];
 static float lb_cam[3];
@@ -164,7 +167,9 @@ int ptk_turn(uintptr_t p, uint32_t *dt) {
         float a = x - tn_me[0], b = y - tn_me[1], c = x - lb_cam[0], d = y - lb_cam[1], e = rdf(p + 0x138) - lb_cam[2];
         unsigned every = (rd32(p + 0x230) & 0x400u) || rdi(p + 0x264) >= 0 ? 4 : 2;
         tn_all++;
-        if (a * a + b * b > TN_ME2 && c * c + d * d + e * e > TN_CAM2 && ((unsigned)i + tn_tick) % every) {
+        /* a party picked for a new label (lb_tick, just before) keeps its tick, or the pick is lost */
+        int label = i < LB_SLOTS && lb_sel[i] == lb_gen;
+        if (!label && a * a + b * b > TN_ME2 && c * c + d * d + e * e > TN_CAM2 && ((unsigned)i + tn_tick) % every) {
             tn_acc[i] += t;
             tn_skip++;
             return 1;
@@ -353,10 +358,7 @@ int ptk_party_hook_wanted(void) {
  * once, as before. Off (test builds): noptlabel. */
 #define LB_N     8
 #define LB_OLD   2
-#define LB_SLOTS 4096
 #define LB_OLD_TICKS 30 /* a label waiting longer than this gets an LB_OLD pick */
-static uint32_t lb_gen = 1;          /* Game::tick count (never 0) */
-static uint32_t lb_sel[LB_SLOTS];    /* == lb_gen: picked for this tick */
 static uint32_t lb_wait[LB_SLOTS];   /* tick its label started waiting (0: not waiting) */
 static float lb_cd2[LB_SLOTS];       /* this tick's waiting list: camera distance^2 */
 static uint16_t lb_ci[LB_SLOTS];     /* ... and slot index */
