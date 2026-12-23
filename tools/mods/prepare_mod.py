@@ -15,6 +15,7 @@ Options:
   --tree-ratio X       auto: switch to Native trees above X times Native's vertices (1.3)
   --no-trim            keep every mesh (no BRF trimming)
   --slim-props         clear collision bodies of unreferenced scene props (props.py)
+  --keep-items         item meshes as the mod has them (default: decimate.py makes missing distance models)
   --no-audio           leave Music/Sounds as they are
   --no-tex             leave textures as they are (no budget either)
   --keep-all-tex       keep texture files no loaded BRF names (default: left out)
@@ -51,6 +52,7 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import brf          # noqa: E402
+import decimate     # noqa: E402
 import materials
 import meshtrim     # noqa: E402
 import opscan       # noqa: E402
@@ -84,7 +86,7 @@ def parse_args(a):
                 die('%s needs a value' % k)
             o[k.lstrip('-')] = a[i + 1]
             i += 2
-        elif k in ('--no-trim', '--slim-props', '--no-audio', '--no-tex', '--keep-all-tex'):
+        elif k in ('--no-trim', '--slim-props', '--no-audio', '--no-tex', '--keep-all-tex', '--keep-items'):
             flags.add(k)
             i += 1
         elif k.startswith('-'):
@@ -540,6 +542,35 @@ def leaf_edges(out, data_fallback, brfs, rep):
         rep['warnings'].append('plant textures with light transparent texels, recoloured (%d): %s' % (len(done), ', '.join(done)))
 
 
+def reduce_items(out, rep):
+    """decimate.py on the mod's own BRF files."""
+    items = decimate.item_meshes(os.path.join(out, 'item_kinds1.txt'))
+    log, files = [], 0
+    res = os.path.join(out, 'Resource')
+    for n in sorted(os.listdir(res)) if os.path.isdir(res) else ():
+        if not n.lower().endswith('.brf'):
+            continue
+        try:
+            new = decimate.new_bytes(brf.read(os.path.join(res, n)), items, log)
+        except (brf.BRFError, ValueError) as e:
+            rep['warnings'].append('item meshes of %s left as they are: %s' % (n, e))
+            continue
+        if new:
+            tmp = os.path.join(res, n + '.tmp')
+            with open(tmp, 'wb') as f:
+                f.write(new)
+            os.replace(tmp, os.path.join(res, n))
+            files += 1
+    cut = sorted(((o, g[0], n) for n, o, g in log if g and g[0] < o), reverse=True)
+    lods = sum(1 for _, _, g in log if g and len(g) > 1)
+    left = [n for n, _, g in log if not g]
+    if files:
+        rep['warnings'].append('item meshes: %d given distance models, %d reduced (%s)%s' % (
+            lods, len(cut), ', '.join('%s %d -> %d' % (n, o, g) for o, g, n in cut[:8]),
+            '; not readable, left whole: ' + ', '.join(left[:8]) if left else ''))
+    print('      items: %d distance models made, %d meshes reduced, %d files' % (lods, len(cut), files))
+
+
 def menu_panel(out, rep):
     """The engine writes the main menu in black at the left (30..246 x 52..506 of 960x544). Over a
     dark picture (Nordlar) it cannot be read: a light panel is painted there."""
@@ -808,6 +839,8 @@ def main(argv):
         if rep['trim']['unreadable']:
             rep['warnings'].append('BRF files not read (left whole): ' + '; '.join(rep['trim']['unreadable']))
         print('[4/7] meshes: %s MB trimmed' % mb(rep['trim']['bytes_saved']))
+    if '--keep-items' not in flags:
+        reduce_items(out, rep)
     if '--slim-props' in flags:
         rep['props'] = props.run(out)
         print('[4/7] props: %s' % rep['props']['why'])
