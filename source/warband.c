@@ -432,7 +432,8 @@ static void vgl_lend_init(void); /* below warband_spare_free */
  * spill (CDRAM first, like FMOD data) in every mode, so newlib keeps room for hot data. Measured
  * [big] lines (camp1/camp2): Game::load_module_data new[] of the Site table (554 x 17.2 KB, read at
  * scene setup, by visitor ops and Mission::tick_entries) and Conversation_manager::read (dialog
- * text, read when a dialog is shown). Off: ux0:data/warband/nocoldsite. */
+ * text, read when a dialog is shown). With "visout" the Site table comes from newlib and lands here only
+ * when that has no room (vr_array_new). Off: ux0:data/warband/nocoldsite. */
 static int coldsite_on = 1;
 static const uint32_t cold_sites[] = {
     0x30B5C0, /* Game::load_module_data+0x8d8: Site table, 9508 KB */
@@ -808,7 +809,13 @@ static size_t mpb_free_locked(void *p) {
  * partypath.c leaves [+0xD20, +0x5318) of every map party record unused. The records come in chunks of
  * 16 (one new[] of PH_CHUNK bytes); each free part is an mspace of its own. Chunks in newlib only (a
  * chunk that had to go to the CDRAM spill stays an ordinary block). A deleted chunk is kept for the
- * next add_new_chunk. ph_pg: chunk numbers + 1 by 64 KB page (at most two chunks touch a page). */
+ * next add_new_chunk. ph_pg: chunk numbers + 1 by 64 KB page (at most two chunks touch a page).
+ *
+ * Second source, same allocator: the Site array of Game::load_module_data (one record per scene). With
+ * visitors.c "visout" nothing touches [+0x3A0, +0x41A0) of a Site any more. The array then comes from
+ * newlib instead of the CDRAM tier (is_cold_site): the free parts must be cached memory. It is kept
+ * when the engine deletes it and handed out again for the next load; blocks in it may outlive a game.
+ * Holes PH_NH.. are the sites' free parts, page entry VR_ID. */
 #define PH_STRIDE 23824u
 #define PH_CHUNK  (16u * PH_STRIDE + 8u)
 #define PH_LO     0xD20u
@@ -817,15 +824,32 @@ static size_t mpb_free_locked(void *p) {
 #define PH_REQ    (16u * 1024)
 #define PH_MINREQ 192u                   /* early use: smaller blocks stay in newlib */
 #define PH_MAGIC  0x50415254u
+#define PH_NH     (PH_MAX * 16u)         /* party holes; the site holes follow */
+#define VR_STRIDE 17576u
+#define VR_LO     0x3A0u
+#define VR_SPAN   15872u
+#define VR_MAX    1024u                  /* sites used; later ones stay idle */
+#define VR_ID     255u
+#define VR_LR     0x30B5C0u              /* new[] of the Site array in Game::load_module_data */
 static void *alloc_impl(size_t size, uintptr_t lr);
 static inline int in_spill(const void *p);
+static int nl_ok(size_t size);
+static inline void nl_add(int bytes);
 static int ph_state;                     /* 0 off, 1 on, 2 canary */
 static volatile int ph_want, ph_n;
 static uint8_t *ph_base[PH_MAX];
 static uint8_t ph_idle[PH_MAX];
 static uint8_t ph_pg[0x2000][2];
-static SceClibMspace ph_ms[PH_MAX * 16];
-static uint16_t ph_used[PH_MAX * 16];
+static SceClibMspace ph_ms[PH_NH + VR_MAX];
+static uint16_t ph_used[PH_NH + VR_MAX]; /* 0xFFFF: no mspace */
+static volatile int ph_live;             /* some hole takes blocks */
+static int vr_state;                     /* 0 off, 1 on, 2 canary */
+static uint8_t *vr_base;                 /* the array's new[] block, never given back */
+static size_t vr_size;
+static volatile unsigned vr_n;           /* its holes */
+static int vr_idle;
+static unsigned vr_blocks, vr_bad;
+static size_t vr_used, vr_used_max;
 static unsigned ph_hint, ph_blocks, ph_blocks_max, ph_bad, ph_early_n;
 static size_t ph_used_max;
 static size_t ph_fail_min = (size_t)-1;
@@ -838,8 +862,16 @@ void warband_ph_on(int canary) {
 void warband_ph_want(int on) {
     ph_want = on;
 }
+void warband_vr_on(int canary) {
+    vr_state = canary ? 2 : 1;
+}
 static inline uint8_t *ph_hole(unsigned h) {
+    if (h >= PH_NH)
+        return vr_base + 8 + (h - PH_NH) * VR_STRIDE + VR_LO;
     return ph_base[h >> 4] + 8 + (h & 15) * PH_STRIDE + PH_LO;
+}
+static inline unsigned ph_span(unsigned h) {
+    return h >= PH_NH ? VR_SPAN : PH_SPAN;
 }
 /* hole number of an address, -1: not in a free part */
 static inline int ph_find(const void *p) {
@@ -850,6 +882,12 @@ static inline int ph_find(const void *p) {
         unsigned c = ph_pg[pg][k];
         if (!c)
             return -1;
+        if (c == VR_ID) {
+            uintptr_t o = (uintptr_t)p - (uintptr_t)vr_base - 8;
+            if (o < vr_n * VR_STRIDE)
+                return o % VR_STRIDE - VR_LO < VR_SPAN ? (int)(PH_NH + o / VR_STRIDE) : -1;
+            continue;
+        }
         uintptr_t off = (uintptr_t)p - (uintptr_t)ph_base[c - 1] - 8;
         if (off < 16u * PH_STRIDE)
             return off % PH_STRIDE - PH_LO < PH_SPAN ? (int)((c - 1) * 16 + off / PH_STRIDE) : -1;
@@ -865,6 +903,17 @@ static void ph_fill(int c, int check) {
                     sceClibPrintf("[party] CANARY: chunk %d record %u +0x%X = %08X\n", c, i, (unsigned)(PH_LO + k * 4), w[k]);
                 break;
             }
+            w[k] = 0xA5A5A5A5u;
+        }
+    }
+}
+/* counts every changed word and restores it */
+static void vr_fill(int check) {
+    for (unsigned i = 0; i < vr_n; i++) {
+        uint32_t *w = (uint32_t *)ph_hole(PH_NH + i);
+        for (unsigned k = 0; k < VR_SPAN / 4; k++) {
+            if (check && w[k] != 0xA5A5A5A5u && ++vr_bad <= 8)
+                sceClibPrintf("[visout] CANARY: site %u +0x%X = %08X\n", i, (unsigned)(VR_LO + k * 4), w[k]);
             w[k] = 0xA5A5A5A5u;
         }
     }
@@ -898,12 +947,16 @@ static void *ph_chunk_new(uintptr_t lr) {
         ph_used[c * 16 + i] = ph_ms[c * 16 + i] ? 0 : 0xFFFF;
         ok = ok && ph_ms[c * 16 + i];
     }
+    if (ph_state == 2) /* the site holes may be in use while this run only checks the parties */
+        memset(&ph_used[c * 16], 0xFF, 16 * sizeof(ph_used[0]));
     for (uintptr_t g = a; g <= e; g++)
         ph_pg[g][ph_pg[g][0] ? 1 : 0] = (uint8_t)(c + 1);
     if (ph_state == 2)
         ph_fill(c, 0);
     __sync_synchronize();
     ph_n = c + 1;
+    if (ph_state == 1)
+        ph_live = 1;
     ph_pool.size += 16 * PH_SPAN;
     ph_fail_min = (size_t)-1;
     plk_unlock(&spill_mutex, PLK_SPILL);
@@ -911,14 +964,72 @@ static void *ph_chunk_new(uintptr_t lr) {
         sceClibPrintf("[party] chunk %d: an mspace was refused\n", c);
     return p;
 }
+/* The Site array's new[]. NULL: the caller goes on as without this tier (newlib has no room, or a
+ * larger array than the kept one, which only another module could ask for). */
+static void *vr_array_new(size_t size) {
+    if (vr_base) {
+        void *p = NULL;
+        plk_lock(&spill_mutex, PLK_SPILL);
+        if (vr_idle && size <= vr_size) {
+            vr_idle = 0;
+            p = vr_base;
+        }
+        plk_unlock(&spill_mutex, PLK_SPILL);
+        if (!p)
+            sceClibPrintf("[visout] site table of %u KB: the kept one (%u KB) %s, ordinary block\n",
+                          (unsigned)(size >> 10), (unsigned)(vr_size >> 10), vr_idle ? "is smaller" : "is in use");
+        return p;
+    }
+    uint8_t *p = nl_ok(size) ? malloc(size) : NULL;
+    uintptr_t a = ((uintptr_t)p >> 16) - 0x8000u, e = (((uintptr_t)p + size - 1) >> 16) - 0x8000u;
+    if (!p || a >= 0x2000u || e >= 0x2000u || ((uintptr_t)p & 7)) {
+        if (p)
+            free(p);
+        sceClibPrintf("[visout] site table of %u KB: no room in newlib, free parts not used\n", (unsigned)(size >> 10));
+        return NULL;
+    }
+    nl_add((int)malloc_usable_size(p));
+    unsigned n = (unsigned)((size - 8) / VR_STRIDE), bad = 0;
+    if (n > VR_MAX)
+        n = VR_MAX;
+    plk_lock(&spill_mutex, PLK_SPILL);
+    vr_base = p;
+    vr_size = size;
+    for (unsigned i = 0; i < n; i++) {
+        SceClibMspace m = vr_state == 1 ? sceClibMspaceCreate(ph_hole(PH_NH + i), VR_SPAN) : NULL;
+        ph_ms[PH_NH + i] = m;
+        ph_used[PH_NH + i] = m ? 0 : 0xFFFF;
+        bad += !m;
+    }
+    for (uintptr_t g = a; g <= e; g++)
+        ph_pg[g][ph_pg[g][0] ? 1 : 0] = VR_ID;
+    __sync_synchronize();
+    vr_n = n;
+    if (vr_state == 1) {
+        ph_live = 1;
+        ph_pool.size += n * VR_SPAN;
+        ph_fail_min = (size_t)-1;
+    }
+    plk_unlock(&spill_mutex, PLK_SPILL);
+    if (vr_state == 2)
+        vr_fill(0);
+    sceClibPrintf("[visout] site table %u KB in newlib at %p, %u free parts x %u B = %u KB %s (%u refused)\n",
+                  (unsigned)(size >> 10), p, n, VR_SPAN, (unsigned)(n * VR_SPAN >> 10),
+                  vr_state == 2 ? "filled for the canary" : "for blocks", vr_state == 2 ? 0 : bad);
+    return p;
+}
 /* free() of a chunk: kept. */
 static int ph_chunk_free(const void *p) {
+    if (p == vr_base) {
+        vr_idle = 1;
+        return 1;
+    }
     uintptr_t pg = ((uintptr_t)p >> 16) - 0x8000u;
     if (pg >= 0x2000u)
         return 0;
     for (int k = 0; k < 2; k++) {
         unsigned c = ph_pg[pg][k];
-        if (c && ph_base[c - 1] == p) {
+        if (c && c != VR_ID && ph_base[c - 1] == p) {
             plk_lock(&spill_mutex, PLK_SPILL);
             ph_idle[c - 1] = 1;
             plk_unlock(&spill_mutex, PLK_SPILL);
@@ -929,24 +1040,33 @@ static int ph_chunk_free(const void *p) {
 }
 /* Under spill_mutex. */
 static void *ph_alloc_locked(size_t size) {
-    unsigned n = (unsigned)ph_n * 16;
-    if (ph_state != 1 || !n || size > PH_REQ || size >= ph_fail_min)
+    unsigned np = (unsigned)ph_n * 16, n = np + vr_n;
+    if (!ph_live || size > PH_REQ || size >= ph_fail_min)
         return NULL;
     size_t need = size + SPILL_HDR + 16;
+    if (ph_hint >= n)
+        ph_hint = 0;
     for (unsigned t = 0; t < n; t++) {
-        unsigned i = ph_hint + t;
-        if (i >= n)
-            i -= n;
-        if (ph_used[i] + need + 1024 > PH_SPAN)
+        unsigned j = ph_hint + t;
+        if (j >= n)
+            j -= n;
+        unsigned i = j < np ? j : j - np + PH_NH;
+        if (ph_used[i] + need + 1024 > ph_span(i))
             continue;
         uint8_t *b = sceClibMspaceMalloc(ph_ms[i], size + SPILL_HDR);
         if (!b)
             continue;
-        ph_hint = i;
+        ph_hint = j;
         *(size_t *)b = size;
         ((uint32_t *)b)[2] = PH_MAGIC;
         ((uint32_t *)b)[3] = i;
         ph_used[i] += (uint16_t)need;
+        if (i >= PH_NH) {
+            vr_blocks++;
+            vr_used += size;
+            if (vr_used > vr_used_max)
+                vr_used_max = vr_used;
+        }
         ph_pool.used += size;
         if (ph_pool.used > ph_used_max)
             ph_used_max = ph_pool.used;
@@ -970,12 +1090,31 @@ static size_t ph_free_locked(void *p) {
     ph_used[i] = ph_used[i] > need ? (uint16_t)(ph_used[i] - need) : 0;
     ph_pool.used -= sz;
     ph_blocks--;
+    if (i >= (int)PH_NH) {
+        vr_blocks--;
+        vr_used -= sz;
+    }
     sceClibMspaceFree(ph_ms[i], h);
     ph_fail_min = (size_t)-1;
     return sz;
 }
+static void warband_vr_log(const char *where) {
+    void visitors_stats(unsigned *live, unsigned *total, unsigned *stray);
+    unsigned live, total, stray;
+    if (!vr_state)
+        return;
+    visitors_stats(&live, &total, &stray);
+    if (vr_state == 2)
+        vr_fill(1);
+    sceClibPrintf("[visout] %s: site table %u KB%s, free parts %u KB, in use %u KB in %u blocks (most %u KB), bad %u | "
+                  "visitor records of %u sites (%u built so far), stray %u%s\n",
+                  where, (unsigned)(vr_size >> 10), !vr_base ? " (not in newlib)" : vr_idle ? " (idle)" : "",
+                  (unsigned)(vr_n * VR_SPAN >> 10), (unsigned)(vr_used >> 10), vr_blocks, (unsigned)(vr_used_max >> 10),
+                  vr_bad, live, total, stray, vr_state == 2 ? " | canary run" : "");
+}
 void warband_ph_log(const char *where) {
     void partypath_stats(unsigned *paths, unsigned *mean, unsigned *longest, unsigned *cut);
+    warband_vr_log(where);
     if (!ph_state)
         return;
     unsigned a, b, c, d, idle = 0;
@@ -985,10 +1124,11 @@ void warband_ph_log(const char *where) {
         if (ph_state == 2)
             ph_fill(i, 1);
     }
-    sceClibPrintf("[party] %s: %d chunks (%u idle) = %u KB, free parts %u KB, in use %u KB in %u blocks (most %u KB), bad %u | "
+    sceClibPrintf("[party] %s: %d chunks (%u idle) = %u KB, free parts %u KB, in use %u KB in %u blocks (most, with site parts, %u KB), bad %u | "
                   "paths %u, mean %u, longest %u, cut %u%s\n",
-                  where, ph_n, idle, (unsigned)(ph_n * PH_CHUNK >> 10), (unsigned)(ph_pool.size >> 10),
-                  (unsigned)(ph_pool.used >> 10), ph_blocks, (unsigned)(ph_used_max >> 10), ph_bad, a, b, c, d,
+                  where, ph_n, idle, (unsigned)(ph_n * PH_CHUNK >> 10), (unsigned)(ph_n * 16 * PH_SPAN >> 10),
+                  (unsigned)((ph_pool.used - vr_used) >> 10), ph_blocks - vr_blocks, (unsigned)(ph_used_max >> 10), ph_bad,
+                  a, b, c, d,
                   ph_state == 2 ? " | canary run" : "");
 }
 
@@ -998,7 +1138,7 @@ static inline spill_pool *spill_owner(const void *p) {
             return &spill_pools[i];
     if (mpb_state == 1 && (uintptr_t)p >= mpb_pool.lo && (uintptr_t)p < mpb_pool.hi)
         return &mpb_pool;
-    if (ph_state == 1 && ph_n && ph_find(p) >= 0)
+    if (ph_live && ph_find(p) >= 0)
         return &ph_pool;
     return NULL;
 }
@@ -1454,6 +1594,11 @@ static void *malloc_warband_lr(size_t size, uintptr_t lr) {
 }
 static void *new_warband_lr(size_t size, uintptr_t lr) {
     site_note(lr, size);
+    if (size >= 256 * 1024 && vr_state && lr == so_mod.text_base + VR_LR) {
+        void *a = vr_array_new(size);
+        if (a)
+            return a;
+    }
     if (is_cold_site(lr, size)) {
         void *c = spill_alloc_lr_ex(size, 0, lr, 2);
         if (c) {
@@ -1677,8 +1822,8 @@ static void *alloc_impl(size_t size, uintptr_t lr) {
     void *p;
     if (__builtin_expect(ph_want, 0) && size == PH_CHUNK && (p = ph_chunk_new(lr)))
         return p;
-    /* small blocks of a loading scene go to the party records first; newlib keeps its room for the rest */
-    if (port_in_setup && ph_state == 1 && size >= PH_MINREQ && size < ph_fail_min && size <= PH_REQ && warband_ph_early &&
+    /* small blocks of a loading scene go to the party and site records first; newlib keeps its room for the rest */
+    if (port_in_setup && ph_live && size >= PH_MINREQ && size < ph_fail_min && size <= PH_REQ && warband_ph_early &&
         (p = spill_alloc_lr_ex(size, 0, lr, 3))) {
         ph_early_n++;
         return p;
@@ -1975,7 +2120,7 @@ static void free_warband_lr(void *p, uintptr_t lr) {
         emerg_free(p);
         return;
     }
-    if (ph_n && ph_chunk_free(p))
+    if ((ph_n || vr_base) && ph_chunk_free(p))
         return;
     if (qc_active && qc_push(p)) /* kept for the next request of this newlib size */
         return;

@@ -150,6 +150,7 @@ static int interesting(const char *n) {
             * this listing, so the release build sees it too) */
            !strcasecmp(n, "nolauncher") || !strcasecmp(n, "nofarcull") ||
            !strcasecmp(n, "nopartypath") || !strcasecmp(n, "noopwidth") || !strcasecmp(n, "gov_sites_boot") || !strcasecmp(n, "ph_canary") ||
+           !strcasecmp(n, "novisout") || !strcasecmp(n, "vis_canary") ||
            /* c87.c / warband.c / memgov.c graphics memory: noc87_acct, noc87_lendwhy, noc87_glfree,
             * noc87_retry, noc87_lendprio, noc87_lendwide, noc87_tablow, noc87_extgate */
            !strncasecmp(n, "noc87_", 6);
