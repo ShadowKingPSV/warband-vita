@@ -6,7 +6,46 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <so_util/so_util.h>
+#include "utils/utils.h"
 int port_flag(const char *name);
+extern so_module so_mod;
+
+/* call chains of the sites in ch_site: return addresses found on the stack (words that follow a
+ * branch-and-link in the game library), bytes and count per chain; printed with the listing */
+#define CH_N 96
+#define CH_D 7
+static const uint32_t ch_site[] = { 0xaa3c4, 0xaaf90, 0xad170 };
+static struct { uint32_t k[CH_D]; int kb16, n; } ch_tab[CH_N];
+static int ch_lost;
+static void chain(uint32_t size, uintptr_t lr) {
+    uint32_t t = so_mod.text_base, e = t + so_mod.text_size, off = (uint32_t)lr - t, k[CH_D] = { 0 };
+    unsigned i, d = 1;
+    for (i = 0; i < sizeof(ch_site) / 4 && ch_site[i] != off; i++)
+        ;
+    if (i == sizeof(ch_site) / 4)
+        return;
+    k[0] = off;
+    const uint32_t *sp = __builtin_frame_address(0);
+    for (i = 0; i < 700 && d < CH_D; i++) {
+        uint32_t a = sp[i];
+        if ((a & 3) || a <= t + 4 || a >= e || a - t == off || a - t == k[d - 1])
+            continue;
+        uint32_t in = *(const uint32_t *)(a - 4);
+        if ((in & 0x0F000000) == 0x0B000000 || (in & 0x0FFFFFF0) == 0x012FFF30)
+            k[d++] = a - t;
+    }
+    for (i = 0; i < CH_N; i++)
+        if (!ch_tab[i].n || !memcmp(ch_tab[i].k, k, sizeof(k)))
+            break;
+    if (i == CH_N) {
+        ch_lost++;
+        return;
+    }
+    memcpy(ch_tab[i].k, k, sizeof(k));
+    ch_tab[i].kb16 += (size + 63) >> 6;
+    ch_tab[i].n++;
+}
 
 static unsigned sl_n = 262144u; /* a power of two; gov_sites_boot: 1 M */
 #define SL_S 250
@@ -32,6 +71,7 @@ void sl_alloc(void *p, uint32_t size, uintptr_t lr) {
     if (!p)
         return;
     lock();
+    chain(size, lr);
     unsigned s = ((uint32_t)lr >> 2) * 2654435761u >> 24, k;
     for (k = 0; k < SL_S; k++, s++) {
         s %= SL_S;
@@ -82,6 +122,8 @@ void sl_begin(void) {
         return;
     }
     memset(sl_tab, 0, sizeof(sl_tab));
+    memset(ch_tab, 0, sizeof(ch_tab));
+    ch_lost = 0;
     sl_full = 0;
     sl_on = 1;
 }
@@ -103,6 +145,24 @@ static void sl_print(const char *what) {
         sceClibPrintf("[sites] lr %06x: %d KB in %d\n", (unsigned)sl_tab[b].lr, sl_tab[b].live >> 10, sl_tab[b].n);
         used[b] = 1;
     }
+    for (int r = 0; r < 24; r++) { /* allocated, not live */
+        int b = 0;
+        for (int i = 1; i < CH_N; i++)
+            if (ch_tab[i].kb16 > ch_tab[b].kb16)
+                b = i;
+        if (ch_tab[b].kb16 < 100 * 16)
+            break;
+        const uint32_t *k = ch_tab[b].k;
+        sceClibPrintf("[chain] %d KB in %d: %x < %x < %x < %x < %x < %x < %x\n", ch_tab[b].kb16 >> 4, ch_tab[b].n,
+                      (unsigned)k[0], (unsigned)k[1], (unsigned)k[2], (unsigned)k[3], (unsigned)k[4], (unsigned)k[5],
+                      (unsigned)k[6]);
+        ch_tab[b].kb16 = -ch_tab[b].kb16;
+    }
+    for (int i = 0; i < CH_N; i++)
+        if (ch_tab[i].kb16 < 0)
+            ch_tab[i].kb16 = -ch_tab[i].kb16;
+    if (ch_lost)
+        sceClibPrintf("[chain] table full, %d not counted\n", ch_lost);
 }
 void sl_end(void) {
     if (!sl_on || sl_map)
