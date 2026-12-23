@@ -3,6 +3,13 @@
 ## Unreleased
 
 - LiveArea manual: the book icon on the LiveArea screen opens a short guide to controls, cheats, options and tips. English pages first, Turkish from page 8.
+- Settings screen before the game starts: choose the module and switch the options that used to need an empty file in `ux0:data/warband/`. The layout follows [warband_nx](https://github.com/Kaays/warband_nx) by [Kaays](https://github.com/Kaays). An empty `nolauncher` file skips it.
+- PC mods, single player (experimental): `tools/mods/prepare_mod.py` turns a PC module folder into one the port can run, and the settings screen starts it. Each module keeps its own saves. See `tools/mods/README.md`.
+- Chinese (`cns` or `cnt` in `ux0:data/warband/language.txt`). The in-game choice stays English / Türkçe.
+- Large towns and sieges need less memory: the game no longer keeps the collision data of every building loaded for the whole session.
+- Gamepad: lists follow the cursor when it moves past the edge, left/right changes combo boxes and number boxes.
+- Fixed a start where the game sometimes ignored all buttons and touches.
+- Turkish: names followed by a suffix no longer show wrong letters, and the inventory hints (Al/Ver, Kuşan) are translated.
 
 ## v1.0.2
 
