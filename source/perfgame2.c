@@ -48,6 +48,7 @@
 #include "longscript.h"
 #include "loadprof.h"
 #include "nativescr.h"
+#include "fastscr.h"
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/clib.h>
 #include <psp2/io/stat.h>
@@ -228,6 +229,13 @@ static uint64_t h_P_STRIG(W12P) {
     return r_;
 }
 static uint64_t (*o_P_RUNAUX)(W12P);
+/* the block's operations in C (fastscr.c), else by the engine */
+static inline uint64_t run_blk(W12P) {
+    int r_;
+    if (fastscr_run((uint8_t *)a0, (int)a1, (int)a2, (const int *)a3, (const int64_t *)a4, &r_))
+        return (uint32_t)r_;
+    return o_P_RUNAUX(W12A);
+}
 static uint64_t h_P_RUNAUX(W12P) {
     uintptr_t ra_ = (uintptr_t)__builtin_return_address(0);
     /* a due simple trigger over the frame's budget is deferred (its stamp already restored) */
@@ -241,7 +249,7 @@ static uint64_t h_P_RUNAUX(W12P) {
     uint64_t r_;
     /* a call_script into a native module script runs as C (nativescr.c) */
     int ns_ = 0, nr_ = 0;
-    if (nscr_ret_call && (ra_ == nscr_ret_call || ra_ == nscr_ret_game)) { /* + the engine's skill modifier call */
+    if (nscr_ret_call && !fastscr_busy && (ra_ == nscr_ret_call || ra_ == nscr_ret_game)) { /* + the engine's skill modifier call */
         ns_ = nscr_pre((uint8_t *)a0, (int)a1, (int)a2, (const int *)a3, (const int64_t *)a4, &nr_);
         if (ns_ == 1) {
             if (sp_)
@@ -252,18 +260,18 @@ static uint64_t h_P_RUNAUX(W12P) {
 #ifndef WARBAND_RELEASE
     int ls_ = longscript_enter((const uint8_t *)a0);
     if (hz_run_depth)
-        r_ = o_P_RUNAUX(W12A);
+        r_ = run_blk(W12A);
     else {
         uint32_t t0_ = NOW();
         hz_run_depth = 1;
-        r_ = o_P_RUNAUX(W12A);
+        r_ = run_blk(W12A);
         hz_run_depth = 0;
         hz_us[HZ_SCRIPT] += NOW() - t0_;
         hz_n[HZ_SCRIPT]++;
     }
     longscript_leave(ls_);
 #else
-    r_ = o_P_RUNAUX(W12A); /* release: no [hitch] line, no script timing */
+    r_ = run_blk(W12A); /* release: no [hitch] line, no script timing */
 #endif
     if (ns_ == 2)
         nscr_post((int)(uint32_t)r_);
@@ -2343,6 +2351,7 @@ void perfgame2_patch(void) {
 #endif
     ss_init(o_P_STRIG && o_P_RUNAUX);
     nscr_init(o_P_RUNAUX != NULL);
+    fastscr_init(o_P_RUNAUX != NULL);
     /* skeleton evaluation overlapped with the scene tick (skelasync, skelearly) */
     tick2_ret = so_mod.text_base + 0xe5890;
     ska_on = skmt_on && drm_o && skd_o && frz_o && !dev_file(DATA_PATH "noskelasync");

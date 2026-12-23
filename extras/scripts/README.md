@@ -34,8 +34,8 @@ keeps only a few kinds of lines (build, boot, load, installer, memory and errors
 
 ## Host tests (internal)
 
-The `*_test.sh` and `*_test.c` files, `nativescr_plant.sh`, `vita_rename_shim.c`, `nscr_host.h`
-and `c48_host/` are the developer's tests. They compile parts of `source/` on Linux and compare
+The `*_test.sh` and `*_test.c` files, `nativescr_plant.sh`, `vita_rename_shim.c`, `nscr_host.h`,
+`c48_host/` and `fastscr_host/` are the developer's tests. They compile parts of `source/` on Linux and compare
 the results with known outputs. They are kept for reference and are not needed to build or use
 the port.
 
@@ -45,6 +45,9 @@ the port.
   `release_hotpath_check.sh` needs no game files either: with VITASDK and the patched vitaGL
   headers it compiles the GL and perfgame wrappers for both configurations and checks that
   RELEASE drops the measurement-only code while the test build keeps it.
+- `fastscr_test.sh` compares `source/fastscr.c` with the engine's own code: it runs `run_aux` of your
+  `libMBExpMobile.so` in a small ARM interpreter (`fastscr_host/armemu.c`) and needs that file, the `scripts.txt`
+  of the modules to test and VITASDK.
 - The other `inst_*_test.sh` scripts and `menutex_test.sh` compare against reference outputs made
   on the developer's machine (files checked by md5). Without those files they cannot run as
   written.

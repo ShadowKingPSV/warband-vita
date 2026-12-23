@@ -47,6 +47,7 @@ static void read_hook(uint8_t *blk, void *st) {
     const uintptr_t *vt = *(const uintptr_t *const *)st;
     rd_fn rd_int = (rd_fn)vt[16], rd_i64 = (rd_fn)vt[17], rd_code = (rd_fn)vt[19];
     blk[8] = 0;
+    blk[10] = blk[11] = 0; /* fastscr.c: not looked at yet */
     if (*(void **)blk) {
         op_del(*(void **)blk);
         *(void **)blk = NULL;
@@ -165,6 +166,7 @@ static void tab_hook(uint8_t *dst, uint8_t *src) {
     memcpy(ops, *(void **)(src + 184), n * size);
     *(void **)(dst + 184) = ops;
     dst[193] = (uint8_t)size;
+    dst[194] = dst[195] = 0;
 }
 
 /* loading is done: every block of the module has been read */
