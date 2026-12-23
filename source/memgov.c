@@ -128,6 +128,7 @@ static int gov_g1keep_on = 1;
 #define PF_CAP_BIG    (4u << 20)
 #define PF_END_KEEP_KB (24 * 1024)
 #define PF_END_KEEP_BIG_KB (48 * 1024) /* sieges, town sieges, town centres */
+#define SHADE_NFREE   (16u << 20)      /* setup done below this: bases of shaded copies re-evicted */
 static unsigned g_music_kb, g_lazy_kb;
 static char g_scene[40];
 static unsigned g_edges_kb_saved;
@@ -1260,6 +1261,20 @@ void memgov_setup_done(void *mission) {
     warband_mpb_check("setup done");
     gov_head_t h;
     head_now(&h);
+    if (h.nfree < SHADE_NFREE) { /* the shaded scene copies' bases go: drawn ones come back from the card */
+        lazy_reevict_t o;
+        unsigned waited = 0, before = KB(h.nfree);
+        memset(&o, 0, sizeof(o));
+        pg3_m2m_barrier();
+        int closed = gl_gate_close(200, &waited);
+        if (closed) {
+            lazymesh_reevict(&o, LZ_REEVICT_SHADE);
+            gl_gate_open();
+        }
+        head_now(&h);
+        sceClibPrintf("[shadeout] setup done, nfree %u KB: bases %s %u (%u KB, %u changed), nfree %u KB\n", before,
+                      closed ? "evicted" : "kept (GL thread busy)", o.n, o.kb, o.changed, KB(h.nfree));
+    }
     size_t head = gov_head_bytes(&h);
     if (!g_scene[0])
         scene_id(mission, g_scene, sizeof(g_scene));

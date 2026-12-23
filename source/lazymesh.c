@@ -89,6 +89,9 @@ static const char *cache_path(int i);
 #define OFF_GRP     0x178         /* vector<rglVertex_group> */
 #define OFF_IPO     0x1B0         /* rglIpo<rglVertex_key>: keys, times, count */
 #define OFF_IPON    0x1B8
+#define OFF_STAGE   0x24          /* rglRenderer: staging buffer */
+#define OFF_QUEUE   0x838         /* render queue (676 B apart): records begin, end */
+#define OFF_RECMESH 0x834         /* render record: mesh */
 #endif
 
 typedef struct {
@@ -747,7 +750,9 @@ void lazymesh_init(void) {
     pf_init();
 }
 
+void lazymesh_shade_stats(const char *why);
 static void log_stats(const char *why) {
+    lazymesh_shade_stats(why);
     sceClibPrintf("[lazy] %s: %d meshes on card, evicted %u KB, reloaded %u KB, on card now %u KB; "
                   "far LOD %u meshes %u KB, reloaded %u (%u KB), cache entries %d; C37 reloaded resident %u KB, "
                   "re-evicted %u KB\n",
@@ -1307,8 +1312,10 @@ typedef struct {
     uint8_t *mesh;                /* NULL free, (uint8_t *)1 deleted */
     uint16_t ent;
     uint8_t lod;
-    uint8_t map_used;             /* needed (reloaded or looked up) outside a mission */
+    uint8_t map_used;             /* RU_MAP: needed (reloaded or looked up) outside a mission; RU_SHADE */
 } rel_rec;
+#define RU_MAP   1
+#define RU_SHADE 2                 /* base of a compacted scene copy (shaded scene copies, below) */
 static rel_rec rel[REL_SIZE];
 extern volatile int memgov_in_mission;
 #include "hitch.h"
@@ -1579,7 +1586,7 @@ static int reload_one(uint8_t *mesh) {
             x->mesh = mesh;
             x->ent = (uint16_t)ent;
             x->lod = (uint8_t)lod;
-            x->map_used = !memgov_in_mission;
+            x->map_used = memgov_in_mission ? 0 : RU_MAP;
             rel_gh[x - rel] = gk;
         }
     }
@@ -1637,7 +1644,9 @@ int lazymesh_reevict(lazy_reevict_t *o, int flags) {
         uint8_t *mesh = x->mesh;
         if (!mesh || mesh == (uint8_t *)1)
             continue;
-        if (x->map_used && !(flags & LZ_REEVICT_ALL)) {
+        if ((flags & LZ_REEVICT_SHADE) && !(x->map_used & RU_SHADE))
+            continue;
+        if ((x->map_used & RU_MAP) && !(flags & LZ_REEVICT_ALL)) {
             o->map_used++;
             continue;
         }
@@ -1731,7 +1740,7 @@ void lazymesh_split_kb(uint32_t *map_kb, uint32_t *mis_kb, uint32_t *map_n, uint
                 continue;
             const cache_ent *c = &ents[x->ent];
             uint32_t b = ent_hot(c);
-            if (x->map_used)
+            if (x->map_used & RU_MAP)
                 mk += b, mn++;
             else
                 sk += b, sn++;
@@ -1813,13 +1822,413 @@ int lazymesh_evicted_sizes(uint8_t *mesh, uint32_t sz[3]) {
     return r;
 }
 
+/* ---- shaded scene copies -------------------------------------------------------------------------
+ * Mission::shade_object_meshes (0xe44a8, in setup_battle_scene) runs rglScene::shade_mesh on every
+ * mesh of every scene object. shade_mesh takes a full copy of the base mesh's corners and vertices
+ * (copy on write, 0x111778) and writes only three colour words of each corner (+60, +64, +68).
+ * 1257 AD's town square: 804 copies, 28 MB. The copy is read for one thing, its vertex buffer.
+ * Here, as soon as shade_mesh returns, the copy is compared with its base: equal but for those
+ * words, the copy keeps the words that differ (sh_blob: per word nothing, one value, or one per
+ * corner) and its corners and vertices are freed. It still owns its corners (+0x191 = 1, vectors
+ * empty), its faces are the base's as before.
+ * - Vertex buffer (first draw, or sent again after vitaGL's stand-in): fill_buffers_hook makes it
+ *   before the engine's pass, with set_vb_callback on a stand-in mesh that points to the base's
+ *   corners, then puts the colours in. No full copy is made for it, and the engine finds a clean mesh.
+ * - Anything else that asks for the data (lazymesh_need: lookups, merges) or changes it (the vertex and
+ *   colour writers hooked below) gets the full copy back first (sh_full); that mesh is an ordinary one
+ *   again from then on.
+ * - The base is a resource mesh of the lazy tables: never destroyed in a session, reloaded from the
+ *   card when needed. Its entry is checked by hash, so the rebuilt data is the data copied from.
+ * - The record goes with the mesh (~rglMesh, lazymesh_forget).
+ * Not compacted: skinned or keyed meshes, materials the engine merges on the CPU each frame (they read
+ * the vertices), bases that are not in the lazy tables (small), copies with any other difference.
+ * Under lz_mutex. Off: ux0:data/warband/noshadeout. */
+#ifndef LZ_HOST_LAYOUT
+#define OFF_MAT 0x134
+static inline const uint8_t *mat_shader(const uint8_t *mat) { return *(const uint8_t *const *)(mat + 0x14c); }
+#endif
+typedef struct {
+    uint8_t *base;
+    uint32_t n, nv;               /* corners, vertices */
+    uint32_t bytes;               /* of this block */
+    uint8_t mode[3];              /* corner words 15, 16, 17: 0 as the base, 1 one value, 2 one per corner */
+    uint8_t busy;                 /* 1: the GL thread is reading it (sh_upload); 2: and frees it afterwards */
+    uint32_t col[];
+} sh_blob;
+typedef struct {
+    uint8_t *mesh;                /* NULL free, (uint8_t *)1 deleted */
+    sh_blob *b;
+} sh_rec;
+#define SH_SIZE 4096              /* power of two */
+static sh_rec sh_tab[SH_SIZE];
+static int sh_on;
+static volatile uint32_t sh_n;    /* live records */
+static uint32_t sh_live_kb, sh_col_b; /* live: KB freed, bytes of colours */
+static uint32_t sh_made_n, sh_made_kb, sh_vb_n, sh_vb_kb, sh_full_n, sh_full_kb, sh_fail_n;
+enum { SK_BASE, SK_MERGE, SK_SKIN, SK_DIFF, SK_MEM, SK_N };
+static uint32_t sh_skip_n[SK_N], sh_skip_kb[SK_N];
+
+static sh_rec *sh_find(const uint8_t *mesh) {
+    uint32_t h = ((uint32_t)(uintptr_t)mesh >> 4) * 2654435761u >> 20;
+    for (unsigned i = 0; i < SH_SIZE; i++) {
+        sh_rec *r = &sh_tab[(h + i) & (SH_SIZE - 1)];
+        if (r->mesh == mesh)
+            return r;
+        if (!r->mesh)
+            return NULL;
+    }
+    return NULL;
+}
+static int sh_put(uint8_t *mesh, sh_blob *b) {
+    if (sh_n >= SH_SIZE / 4 * 3)
+        return 0;
+    uint32_t h = ((uint32_t)(uintptr_t)mesh >> 4) * 2654435761u >> 20;
+    for (unsigned i = 0; i < SH_SIZE; i++) {
+        sh_rec *r = &sh_tab[(h + i) & (SH_SIZE - 1)];
+        if (!r->mesh || r->mesh == (uint8_t *)1) {
+            r->b = b;
+            r->mesh = mesh;
+            sh_n++;
+            return 1;
+        }
+    }
+    return 0;
+}
+static inline uint32_t sh_data_b(const sh_blob *b) { return b->n * 72 + b->nv * 24; }
+static void sh_del(sh_rec *r) {
+    sh_live_kb -= sh_data_b(r->b) >> 10;
+    sh_col_b -= r->b->bytes;
+    if (r->b->busy)
+        r->b->busy = 2;
+    else
+        free_warband(r->b);
+    r->b = NULL;
+    r->mesh = (uint8_t *)1;
+    if (--sh_n == 0) /* mission over: no deleted slots left behind */
+        memset(sh_tab, 0, sizeof(sh_tab));
+}
+/* Lock-free: owns its corners but has none, faces from the base. With records alive this is a compact
+ * copy (or a copy of an empty mesh, which has no record and is left alone). */
+static inline int sh_empty(uint8_t *m) {
+    return sh_n && m[OFF_OWN_C] && !m[OFF_OWN_F] && !*(void **)(m + vec_off[0]);
+}
+/* The base with its data in place, or NULL. */
+static const uint8_t *sh_base(const sh_blob *b) {
+    if (!find(b->base, 0) && !rel_find(b->base, 0))
+        return NULL;
+    reload_one(b->base);
+    rel_rec *x = rel_find(b->base, 0);
+    if (x)
+        x->map_used |= RU_SHADE;
+    if (evec_len((const evec *)(b->base + vec_off[0])) != b->n * 72 ||
+        evec_len((const evec *)(b->base + vec_off[1])) != b->nv * 24)
+        return NULL;
+    return b->base;
+}
+/* colour word k (0-2) of every corner: values v[i * step], or NULL (as the base) */
+static const uint32_t *sh_col(const sh_blob *b, int k, uint32_t *step) {
+    const uint32_t *p = b->col;
+    for (int i = 0; i < k; i++)
+        p += b->mode[i] == 2 ? b->n : b->mode[i];
+    *step = b->mode[k] == 2;
+    return b->mode[k] ? p : NULL;
+}
+
+/* game thread, right after shade_mesh */
+static void sh_compact(uint8_t *mesh) {
+    evec *cv = (evec *)(mesh + vec_off[0]), *vv = (evec *)(mesh + vec_off[1]);
+    if (!mesh[OFF_OWN_C] || mesh[OFF_OWN_F] || !cv->b)
+        return;
+    uint32_t n = evec_len(cv) / 72, nv = evec_len(vv) / 24;
+    uint8_t *base = *(uint8_t **)(mesh + OFF_BASE);
+    const uint8_t *mat = *(const uint8_t **)(mesh + OFF_MAT);
+    int why = -1;
+    sh_blob *b = NULL;
+    plk_lock(&lz_mutex, PLK_LZ);
+    rel_rec *x = NULL;
+    if (!base || !base[OFF_OWN_F] || !base[OFF_OWN_C] || !(x = rel_find(base, 0)))
+        why = SK_BASE;
+    else if (evec_len((evec *)(mesh + OFF_SKIN)) || evec_len((evec *)(mesh + OFF_GRP)) ||
+             *(uint32_t *)(mesh + OFF_IPON) || !mat || *(const int32_t *)(mat_shader(mat) + 0xa0) < 0)
+        why = SK_SKIN;
+    else if ((*(const uint32_t *)(mat + 0xa4) & 0x40000) ||
+             ((*(const uint32_t *)(mat + 0xa4) & 0x80000) && nv < 256)) /* rglMesh::render 0x1de07c, limit 30 */
+        why = SK_MERGE;
+    else {
+        const evec *bc = (const evec *)(base + vec_off[0]), *bv = (const evec *)(base + vec_off[1]);
+        int same = evec_len(cv) == n * 72 && evec_len(bc) == n * 72 && evec_len(vv) == nv * 24 &&
+                   evec_len(bv) == nv * 24 && !memcmp(vv->b, bv->b, nv * 24);
+        uint32_t diff[3] = { 0, 0, 0 }, var[3] = { 0, 0, 0 };
+        const uint32_t *c = (const uint32_t *)cv->b, *d = (const uint32_t *)bc->b, *c0 = c;
+        for (uint32_t i = 0; same && i < n; i++, c += 18, d += 18) {
+            uint32_t e = 0;
+            for (int k = 0; k < 15; k++)
+                e |= c[k] ^ d[k];
+            same = !e;
+            for (int k = 0; k < 3; k++) {
+                diff[k] |= c[15 + k] ^ d[15 + k];
+                var[k] |= c[15 + k] ^ c0[15 + k];
+            }
+        }
+        if (!same) {
+            why = SK_DIFF;
+        } else {
+            uint32_t w = 0;
+            for (int k = 0; k < 3; k++)
+                w += !diff[k] ? 0 : var[k] ? n : 1;
+            uint32_t bytes = sizeof(sh_blob) + w * 4;
+            b = malloc_warband(bytes);
+            if (b) {
+                b->base = base;
+                b->n = n;
+                b->nv = nv;
+                b->bytes = bytes;
+                b->busy = 0;
+                uint32_t *o = b->col;
+                for (int k = 0; k < 3; k++) {
+                    b->mode[k] = !diff[k] ? 0 : var[k] ? 2 : 1;
+                    uint32_t m = b->mode[k] == 2 ? n : b->mode[k];
+                    for (uint32_t i = 0; i < m; i++)
+                        *o++ = c0[i * 18 + 15 + k];
+                }
+            }
+            if (!b || !sh_put(mesh, b)) {
+                if (b)
+                    free_warband(b);
+                why = SK_MEM;
+            }
+        }
+    }
+    if (why >= 0) {
+        sh_skip_n[why]++;
+        sh_skip_kb[why] += (n * 72 + nv * 24) >> 10;
+        plk_unlock(&lz_mutex, PLK_LZ);
+        return;
+    }
+    pg3_m2m_barrier();
+    x->map_used |= RU_SHADE;
+    uint8_t *old[2] = { cv->b, vv->b };
+    cv->b = cv->e = cv->c = NULL;
+    vv->b = vv->e = vv->c = NULL;
+    __sync_synchronize();
+    free_warband(old[0]);
+    if (old[1])
+        free_warband(old[1]);
+    sh_live_kb += sh_data_b(b) >> 10;
+    sh_col_b += b->bytes;
+    sh_made_n++;
+    sh_made_kb += sh_data_b(b) >> 10;
+    plk_unlock(&lz_mutex, PLK_LZ);
+}
+
+/* The full copy again; the record goes. 0: not a compact copy, or no memory / no base (it stays empty). */
+static int sh_full(uint8_t *mesh) {
+    plk_lock(&lz_mutex, PLK_LZ);
+    sh_rec *r = sh_empty(mesh) ? sh_find(mesh) : NULL;
+    if (!r) {
+        plk_unlock(&lz_mutex, PLK_LZ);
+        return 0;
+    }
+    sh_blob *b = r->b;
+    const uint8_t *base = sh_base(b);
+    uint8_t *c = base ? malloc_warband(b->n * 72) : NULL, *v = c && b->nv ? malloc_warband(b->nv * 24) : NULL;
+    if (!c || (b->nv && !v)) {
+        if (c)
+            free_warband(c);
+        if (sh_fail_n++ < 8)
+            sceClibPrintf("[shadeout] full copy of mesh %p failed (%s, %u KB), it stays empty\n", mesh,
+                          base ? "no memory" : "base not available", (unsigned)(sh_data_b(b) >> 10));
+        lz_reload_fail_n++;
+        plk_unlock(&lz_mutex, PLK_LZ);
+        return 0;
+    }
+    memcpy(c, *(void *const *)(base + vec_off[0]), b->n * 72);
+    if (v)
+        memcpy(v, *(void *const *)(base + vec_off[1]), b->nv * 24);
+    for (int k = 0; k < 3; k++) {
+        uint32_t st;
+        const uint32_t *p = sh_col(b, k, &st);
+        for (uint32_t i = 0; p && i < b->n; i++)
+            ((uint32_t *)c)[i * 18 + 15 + k] = p[i * st];
+    }
+    pg3_m2m_barrier();
+    evec *cv = (evec *)(mesh + vec_off[0]), *vv = (evec *)(mesh + vec_off[1]);
+    vv->b = v;
+    vv->e = vv->c = v ? v + b->nv * 24 : NULL;
+    __sync_synchronize();
+    cv->e = cv->c = c + b->n * 72;
+    cv->b = c;
+    sh_full_n++;
+    sh_full_kb += sh_data_b(b) >> 10;
+    sh_del(r);
+    plk_unlock(&lz_mutex, PLK_LZ);
+    return 1;
+}
+
+/* fill_buffers' own test (0x1ed7e0..0x1ed808): will it make this owner's vertex buffer? */
+static inline int vb_dirty(const uint8_t *o) {
+    return o[0x210] || *(const uint32_t *)(o + 0x208) != *(const uint32_t *)(o + 0x20c) ||
+           *(const uint32_t *)(o + 0x200) != *(const uint32_t *)(o + 0x204);
+}
+static int stage_on; /* render staging buffer, below */
+static uint32_t stage_cap = 4u << 20;
+void glGenBuffers_mt(int n, uint32_t *ids);          /* gl_mt_gen.c, gl_mt.c: the engine's imports */
+void glDeleteBuffers_mt(int n, const uint32_t *ids);
+void glBindBuffer_mt(uint32_t target, uint32_t id);
+void glBufferData_mt(uint32_t target, int size, const void *data, uint32_t usage);
+extern volatile uint32_t c87_bd_regs[3];             /* c87.c: owner of the buffer being sent */
+static void (*sh_vb_cb)(uint8_t *mesh, uint8_t *out, const uint32_t *flags); /* set_vb_callback 0x1f160c */
+
+static void sh_release(sh_blob *b) {
+    plk_lock(&lz_mutex, PLK_LZ);
+    int gone = b->busy == 2;
+    b->busy = 0;
+    if (gone)
+        free_warband(b);
+    plk_unlock(&lz_mutex, PLK_LZ);
+}
+
+/* GL thread, in fill_buffers_hook: what fill_buffers does for a vertex buffer (0x1ed80c..0x1ed9a8). On
+ * failure the mesh is left as it is: the engine makes an empty buffer and c87_fb_after marks it for
+ * another try. */
+static void sh_upload(uint8_t *rend, uint8_t *m) {
+    const uint8_t *mat = *(const uint8_t **)(m + OFF_MAT);
+    const uint8_t *sh = mat ? mat_shader(mat) : NULL;
+    if (!sh)
+        return;
+    uint32_t sf = *(const uint32_t *)(sh + 0xa0), fl = 0x02000053;
+    if (sf & 0x20000000) { /* 0x1ed90c */
+        if (sf >> 31) {    /* a layout with skin weights: not made here */
+            sh_full(m);
+            return;
+        }
+        if (sf & 0x40000000)
+            fl = 0x02000153;
+    }
+    plk_lock(&lz_mutex, PLK_LZ);
+    sh_rec *r = sh_find(m);
+    if (!r) {
+        plk_unlock(&lz_mutex, PLK_LZ);
+        return;
+    }
+    sh_blob *b = r->b;
+    const uint8_t *base = sh_base(b); /* stays: re-eviction closes the GL gate first */
+    b->busy = 1;
+    plk_unlock(&lz_mutex, PLK_LZ);
+    /* position 3, normal 3, colour 1, second colour 1, uv 2 words, tangents 6 */
+    uint32_t stride = 10 + ((fl & 0x100) ? 6 : 0), bytes = b->n * stride * 4;
+    uint8_t *tmp = NULL, *buf = stage_on && bytes <= stage_cap ? *(uint8_t **)(rend + OFF_STAGE) : NULL;
+    if (base && !buf)
+        buf = tmp = malloc_warband(bytes);
+    if (!base || !buf) {
+        if (sh_fail_n++ < 8)
+            sceClibPrintf("[shadeout] vertex buffer of mesh %p failed (%s, %u KB)\n", m,
+                          base ? "no memory" : "base not available", (unsigned)(bytes >> 10));
+        lz_reload_fail_n++;
+        sh_release(b);
+        return;
+    }
+    uint64_t s8[0x310 / 8]; /* stand-in mesh: the copy's material, the base's data */
+    uint8_t *s = (uint8_t *)s8;
+    memset(s, 0, sizeof(s8));
+    memcpy(s + OFF_MAT, m + OFF_MAT, sizeof(void *));
+    s[OFF_OWN_C] = s[OFF_OWN_F] = 1;
+    for (int k = 0; k < 2; k++)
+        memcpy(s + vec_off[k], base + vec_off[k], sizeof(evec));
+    sh_vb_cb(s, buf, &fl);
+    int col = (*(const uint32_t *)(sh + 0x2f4) & 31) == 24; /* set_vb_callback: +64 or +60 */
+    for (int k = 0; k < 2; k++) {
+        uint32_t st;
+        const uint32_t *p = sh_col(b, k ? 2 : col, &st);
+        uint32_t *o = (uint32_t *)buf + 6 + k;
+        for (uint32_t i = 0; p && i < b->n; i++, o += stride)
+            *o = p[i * st];
+    }
+    uint32_t n = b->n;
+    sh_release(b);
+    uint32_t *id = (uint32_t *)(m + 0x214), *cap = (uint32_t *)(m + 0x21c);
+    if (*id && !(n <= *cap && *(uint32_t *)(m + 0x20c) == 1)) {
+        glDeleteBuffers_mt(1, id);
+        *id = 0;
+    }
+    if (!*id) {
+        uint32_t ni = 0;
+        glGenBuffers_mt(1, &ni);
+        *id = ni;
+        *cap = n;
+    }
+    glBindBuffer_mt(0x8892, *id);
+    c87_bd_regs[0] = (uint32_t)(uintptr_t)m;
+    c87_bd_regs[2] = (uint32_t)(so_mod.text_base + 0x1ed994);
+    glBufferData_mt(0x8892, (int)bytes, buf, *(uint32_t *)(m + 0x208) == 1 ? 0x88E8 : 0x88E4);
+    m[0x210] = 0;
+    *(uint32_t *)(m + 0x20c) = *(uint32_t *)(m + 0x208);
+    *(uint32_t *)(m + 0x204) = *(uint32_t *)(m + 0x200);
+    if (tmp)
+        free_warband(tmp);
+    sh_vb_n++;
+    sh_vb_kb += bytes >> 10;
+}
+
+/* A mesh goes: its record with it. Under lz_mutex. */
+static void sh_forget(uint8_t *mesh) {
+    sh_rec *r = sh_n ? sh_find(mesh) : NULL;
+    if (r)
+        sh_del(r);
+}
+
+void lazymesh_shade_stats(const char *why) {
+    if (!sh_on || (!sh_made_n && !sh_skip_n[SK_BASE] && !sh_skip_n[SK_DIFF] && !sh_skip_n[SK_SKIN]))
+        return;
+    sceClibPrintf("[shadeout] %s: live %u copies, %u KB out of RAM, colours %u KB; so far compacted %u (%u KB), buffers "
+                  "sent %u (%u KB), full copies back %u (%u KB), failed %u; not compacted: base not in the lazy tables "
+                  "%u (%u KB), merged on the CPU %u (%u KB), skinned/keyed %u (%u KB), other data changed %u (%u KB), "
+                  "no memory %u (%u KB)\n",
+                  why, (unsigned)sh_n, sh_live_kb, sh_col_b >> 10, sh_made_n, sh_made_kb, sh_vb_n, sh_vb_kb, sh_full_n,
+                  sh_full_kb, sh_fail_n, sh_skip_n[SK_BASE], sh_skip_kb[SK_BASE], sh_skip_n[SK_MERGE],
+                  sh_skip_kb[SK_MERGE], sh_skip_n[SK_SKIN], sh_skip_kb[SK_SKIN], sh_skip_n[SK_DIFF],
+                  sh_skip_kb[SK_DIFF], sh_skip_n[SK_MEM], sh_skip_kb[SK_MEM]);
+}
+
+void lazymesh_need(uint8_t *mesh);
+static void (*shade_mesh_orig)(void *scene, uint8_t *mesh, void *frame, int flags);
+static void shade_mesh_hook(void *scene, uint8_t *mesh, void *frame, int flags) {
+    uintptr_t ra = (uintptr_t)__builtin_return_address(0) - so_mod.text_base;
+    lazymesh_need(mesh); /* shaded again: the colours are read; else the base, for the copy */
+    shade_mesh_orig(scene, mesh, frame, flags);
+    if (sh_on && (ra == 0xe45c0 || ra == 0xe4688)) /* shade_object_meshes */
+        sh_compact(mesh);
+}
+/* Writers of corners and vertices (all of them take the copy as theirs when +0x191 is set). None is
+ * called for scene object meshes after the shading; if one ever is, it finds the full copy. */
+typedef uint32_t (*sh_wr_fn)(uint8_t *m, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e);
+#define SH_WRITER(id)                                                                                      \
+    static sh_wr_fn sh_wr_##id;                                                                            \
+    static uint32_t sh_wr_##id##_h(uint8_t *m, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e) { \
+        if (__builtin_expect(sh_empty(m), 0))                                                              \
+            sh_full(m);                                                                                    \
+        return sh_wr_##id(m, a, b, c, d, e);                                                               \
+    }
+SH_WRITER(scale)
+SH_WRITER(scale3)
+SH_WRITER(move)
+SH_WRITER(rotate)
+SH_WRITER(color)
+SH_WRITER(alpha)
+SH_WRITER(spray)
+SH_WRITER(shadev)
+SH_WRITER(normal)
+SH_WRITER(morph)
+
 /* Reloads mesh and every base mesh it shares data with. */
 void lazymesh_need(uint8_t *mesh) {
-    if (!mesh || !lazy_count)
+    if (!mesh || (!lazy_count && !sh_n))
         return;
     plk_lock(&lz_mutex, PLK_LZ);
     int stamp = !memgov_in_mission; /* meshes needed outside a mission are never re-evicted */
     for (int depth = 0; mesh && depth < 8; depth++) {
+        if (sh_empty(mesh))
+            sh_full(mesh);
         if (!reload_one(mesh) && hot_rec_on) { /* a reloaded mesh still resident counts too */
             rel_rec *x = rel_find(mesh, 0);
             if (x)
@@ -1828,7 +2237,7 @@ void lazymesh_need(uint8_t *mesh) {
         if (stamp) {
             rel_rec *x = rel_find(mesh, 0);
             if (x)
-                x->map_used = 1;
+                x->map_used |= RU_MAP;
         }
         if (mesh[OFF_OWN_F] && mesh[OFF_OWN_C])
             break;
@@ -1847,7 +2256,7 @@ void lazymesh_need(uint8_t *mesh) {
 
 /* lazymesh_need with the memo (fill_buffers pre-scan, GL thread) */
 static void lazymesh_need_memo(uint8_t *mesh) {
-    if (!mesh || !lazy_count)
+    if (!mesh || (!lazy_count && !sh_n))
         return;
     lz_stamp(mesh);
     uint32_t h = ((uint32_t)(uintptr_t)mesh >> 4) * 2654435761u >> 21; /* 11 bits */
@@ -1864,7 +2273,7 @@ static void lazymesh_need_memo(uint8_t *mesh) {
     plk_lock(&lz_mutex, PLK_LZ);
     uint8_t *x = mesh;
     for (int depth = 0; x && depth < 8; depth++) {
-        if (find(x, 0)) {
+        if (find(x, 0) || sh_empty(x)) {
             all = 0;
             break;
         }
@@ -1882,10 +2291,11 @@ static void lazymesh_need_memo(uint8_t *mesh) {
 /* rglMesh destructor: forget the record so a new mesh at the same address
  * is not filled with stale data. */
 void lazymesh_forget(uint8_t *mesh) {
-    if (!lazy_count && !rel_n) /* review: rel_kb can be 0 with live records (meshes < 1 KB) */
+    if (!lazy_count && !rel_n && !sh_n) /* review: rel_kb can be 0 with live records (meshes < 1 KB) */
         return;
     lz_gen_bump(); /* a new mesh at this address may have another base chain */
     plk_lock(&lz_mutex, PLK_LZ);
+    sh_forget(mesh);
     lazy_rec *r = find(mesh, 0);
     if (r) {
         const cache_ent *c = &ents[r->ent];
@@ -2600,8 +3010,13 @@ static void *search_mesh_hook(void *mgr, void *name) {
     return m;
 }
 
+/* create_copy and create_reference_copy take over the base pointer, no vectors (0xad178, 0x1afe48): a
+ * compact scene copy stays compact. */
+static inline uint8_t *copy_source(uint8_t *mesh) {
+    return mesh && sh_empty(mesh) ? *(uint8_t **)(mesh + OFF_BASE) : mesh;
+}
 static void *create_copy_hook(uint8_t *mesh) {
-    lazymesh_need(mesh);
+    lazymesh_need(copy_source(mesh));
     return create_copy_orig(mesh);
 }
 
@@ -2624,8 +3039,6 @@ static void get_with_base_hook(void **ret, void *mgr, void *name) {
  * Same bytes uploaded; ~12 MB newlib back for the whole run. Off: ux0:data/warband/nostagecap;
  * size: stagecap = MB. */
 size_t warband_read_mb(const char *path, size_t def); /* warband.c */
-static int stage_on;
-static uint32_t stage_cap = 4u << 20;
 #define STG_N 4
 static struct { uint8_t *rend; void *small; } stg[STG_N];
 volatile uint32_t stage_need_max, stage_temp_n, stage_temp_max, stage_small_n;
@@ -2771,24 +3184,42 @@ static int fill_buffers_hook(uint8_t *rend, const unsigned *count, uint8_t *flag
     /* buffers vitaGL bound to its zeroed stand-in get their dirty byte back (before the pre-scan,
      * so a lazy mesh is reloaded and the staging bound below sees the re-upload) */
     uint32_t c87_tok = c87_fb_before(rend, count);
-    if (lazy_count && count) {
+    unsigned sh_pend = 0;
+    if ((lazy_count || sh_n) && count) {
         unsigned n = 0;
         for (unsigned q = 0; q < *count; q++) {
-            uint8_t **b = *(uint8_t ***)(rend + q * 676 + 0x838);
-            uint8_t **e = *(uint8_t ***)(rend + q * 676 + 0x83C);
+            uint8_t **b = *(uint8_t ***)(rend + q * 676 + OFF_QUEUE);
+            uint8_t **e = *(uint8_t ***)(rend + q * 676 + OFF_QUEUE + sizeof(void *));
             for (; b && b < e; b++, n++)
                 if (*b) {
+                    uint8_t *m = *(uint8_t **)(*b + OFF_RECMESH);
+                    if (!m)
+                        continue;
+                    if (sh_empty(m)) { /* compact copy: only its base is needed, for the faces and the buffer */
+                        lz_stamp(m);
+                        sh_pend += vb_dirty(m) != 0;
+                        m = *(uint8_t **)(m + OFF_BASE);
+                    }
                     if (!lzmemo_on)
-                        lz_stamp(*(uint8_t **)(*b + 0x834)); /* seen stamp (the memo path stamps itself) */
+                        lz_stamp(m); /* seen stamp (the memo path stamps itself) */
                     if (lzmemo_on)
-                        lazymesh_need_memo(*(uint8_t **)(*b + 0x834));
+                        lazymesh_need_memo(m);
                     else
-                        lazymesh_need(*(uint8_t **)(*b + 0x834));
+                        lazymesh_need(m);
                 }
         }
         lz_fb_recs += n;
     }
     void *stage_tmp = stage_on && count ? stage_before(rend, *count) : NULL;
+    for (unsigned q = 0; sh_pend && q < *count; q++) { /* first draws of compact copies */
+        uint8_t **b = *(uint8_t ***)(rend + q * 676 + OFF_QUEUE);
+        uint8_t **e = *(uint8_t ***)(rend + q * 676 + OFF_QUEUE + sizeof(void *));
+        for (; b && b < e; b++) {
+            uint8_t *m = *b ? *(uint8_t **)(*b + OFF_RECMESH) : NULL;
+            if (m && sh_empty(m) && vb_dirty(m))
+                sh_upload(rend, m);
+        }
+    }
     uint32_t t1 = sceKernelGetProcessTimeLow();
     int r = fill_buffers_orig(rend, count, flag);
     c87_fb_after(rend, count, c87_tok); /* new stand-in binds noted, retries checked */
@@ -2877,7 +3308,7 @@ static void add_point_up_hook(void *d, uint8_t *s, void *f, unsigned fl) {
 
 static void *(*create_ref_copy_orig)(uint8_t *mesh);
 static void *create_ref_copy_hook(uint8_t *mesh) {
-    lazymesh_need(mesh);
+    lazymesh_need(copy_source(mesh));
     return create_ref_copy_orig(mesh);
 }
 
@@ -2926,7 +3357,7 @@ static void render_hook(uint8_t *mesh, void *ctx, void *frame) {
         for (int d = 0; o && !o[OFF_OWN_F] && d < 8; d++)
             o = *(uint8_t **)(o + OFF_BASE);
         if (o && *(uint32_t *)(o + 0x184) == *(uint32_t *)(o + 0x188))
-            lazymesh_need(mesh);
+            lazymesh_need(sh_empty(mesh) ? o : mesh); /* a compact copy stays compact */
     }
     /* perfgame3.c morph cap: camera and position for check_deform_to_time (called inside) */
     pg3_rm_mesh = mesh;
@@ -2975,6 +3406,27 @@ int lazymesh_patch(void) {
          0xE92D4830, 0xE1A04000);
     HOOK("_ZN7rglMesh6renderEP17rglRender_contextRK15rglMatrix_frame", render_hook, render_orig,
          0xE92D4BF0, 0xE24DD0D8);
+    if (!port_flag("noshadeout")) {
+        int all = ok;
+        ok = 1;
+        HOOK("_ZN8rglScene10shade_meshEP7rglMeshRK15rglMatrix_framei", shade_mesh_hook, shade_mesh_orig, 0xE92D4FF0,
+             0xED2D8B10);
+        HOOK("_ZN7rglMesh14scale_verticesEf", sh_wr_scale_h, sh_wr_scale, 0xE92D4830, 0xE1A04000);
+        HOOK("_ZN7rglMesh14scale_verticesERK7rglVec3bf", sh_wr_scale3_h, sh_wr_scale3, 0xE92D4FF0, 0xED2D8B06);
+        HOOK("_ZN7rglMesh18translate_verticesERK11rglTrueVec3", sh_wr_move_h, sh_wr_move, 0xE92D4BF0, 0xE1A08000);
+        HOOK("_ZN7rglMesh15rotate_verticesERK7rglMat3", sh_wr_rotate_h, sh_wr_rotate, 0xE92D48F0, 0xE1A04000);
+        HOOK("_ZN7rglMesh16set_vertex_colorEi", sh_wr_color_h, sh_wr_color, 0xE92D4070, 0xE1A04000);
+        HOOK("_ZN7rglMesh22set_vertex_color_alphaEf", sh_wr_alpha_h, sh_wr_alpha, 0xE92D48F0, 0xE1A04000);
+        HOOK("_Z16spray_color_meshP7rglMeshRK15rglMatrix_frameRK7rglVec3RKfS8_S6_", sh_wr_spray_h, sh_wr_spray,
+             0xE92D4FF0, 0xED2D8B10);
+        HOOK("_ZN7rglMesh14shade_verticesEv", sh_wr_shadev_h, sh_wr_shadev, 0xE92D41F0, 0xE1A08000);
+        HOOK("_ZN7rglMesh26move_vertices_along_normalERKf", sh_wr_normal_h, sh_wr_normal, 0xE92D41F0, 0xE1A04000);
+        HOOK("_ZN7rglMesh17set_base_to_morphERKf", sh_wr_morph_h, sh_wr_morph, 0xE92D4010, 0xE1A04000);
+        *(uintptr_t *)&sh_vb_cb = so_symbol(&so_mod, "_ZN7rglMesh15set_vb_callbackEPhRKm");
+        sh_on = ok && sh_vb_cb; /* every writer must be seen, or no copy is compacted */
+        ok = all;
+    }
+    sceClibPrintf("[shadeout] %s\n", sh_on ? "on" : "off");
     if (!port_flag("noskinout")) {
         int all = ok;
         ok = 1;
