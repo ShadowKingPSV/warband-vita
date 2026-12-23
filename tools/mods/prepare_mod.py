@@ -227,6 +227,8 @@ class TexturesOnly:
     def __init__(self, textures):
         self.textures, self.meshes, self.materials = textures, [], []
         self.label, self.data, self.sections, self.bodies = '', b'', [], {}
+        self.colour = {n.lower().removesuffix('.dds') + '.dds' for n, _ in textures}
+        self.maps = set()
 
 
 def word_set(paths):
@@ -374,7 +376,9 @@ def texture_step(out, game, data_fallback, budget_mb, keep_all, rep):
     # a BRF whose meshes could not be read: its materials are unknown, count its textures as used
     used_tex |= {n.lower() if n.lower().endswith('.dds') else n.lower() + '.dds'
                  for b in brfs if isinstance(b, TexturesOnly) for n, _ in b.textures}
-    r['steps'] = {'unused': [0, 0], 'used': [0, 0]}
+    # bump and specular maps, last: at 32 px the lighting only gets softer
+    maps = set().union(*(b.maps for b in brfs)) - set().union(*(b.colour for b in brfs))
+    r['steps'] = {'unused': [0, 0], 'used': [0, 0], 'maps': [0, 0]}
     cur = r['after_rules']
     if cur > budget:
         cands = []
@@ -397,6 +401,22 @@ def texture_step(out, game, data_fallback, budget_mb, keep_all, rep):
             r['steps'][tier][0] += 1
             r['steps'][tier][1] += t.new_gpu - g
             t.new_bytes, t.new_gpu, t.why = data, g, 'budget ' + tier
+        cands = []
+        for t in texs if cur > budget else ():
+            n = t.name.lower()
+            if n not in maps or not t.ok or t.fullres or tx.protected(t.name) or n in core:
+                continue
+            data = tx.make_capped(tx.as_tex(t.path, t.new_bytes, t) if t.new_bytes else t, 32)
+            g = tx.gpu_bytes(tx.as_tex(t.path, data, t)) if data else t.new_gpu
+            if g < t.new_gpu:
+                cands.append((g - t.new_gpu, t.name, t, data, g))
+        for _, _, t, data, g in sorted(cands, key=lambda c: c[:2]):
+            if cur <= budget:
+                break
+            cur -= t.new_gpu - g
+            r['steps']['maps'][0] += 1
+            r['steps']['maps'][1] += t.new_gpu - g
+            t.new_bytes, t.new_gpu, t.why = data, g, 'budget maps'
     r['after'] = tx.total(texs, 'new_gpu')
     # write
     wrote = native_copies = 0
@@ -428,14 +448,17 @@ def remake_pictures(out, rep, items=()):
     (1257AD's menu pictures). Mipless files keep their size, rounded and at most FULLRES_MAX; files
     with mip levels and full screen pictures get power of two sides (prepare_textures replaces
     others with Native's). Textures of item meshes (items: file names, lower case) without mip levels
-    get them: they shimmer far away and cost the GPU a full read."""
+    get them: they shimmer far away and cost the GPU a full read. Also: flat files marked as volume
+    textures (1257AD's faces) get a plain header, so the budget can work on them; 16 bit grey ones
+    (sky exposure maps, not read by the Android sky shader) get small; a font page over 2048 px (1257AD:
+    4096x2048, 11 MB) loses its first level: glyph boxes are relative to the size in font_data.xml."""
     import io
     try:
         from PIL import Image
     except ImportError:
         rep['warnings'].append('Pillow is missing: odd sized and uncompressed textures stay as they are')
         return
-    done = []
+    done, flat = [], []
     for n, p in sorted(tx.listing(os.path.join(out, 'Textures')).items()):
         with open(p, 'rb') as f:
             head = f.read(128)
@@ -444,18 +467,43 @@ def remake_pictures(out, rep, items=()):
         h, w = struct.unpack_from('<II', head, 12)
         mips = struct.unpack_from('<I', head, 28)[0]
         dxt = head[84:87] == b'DXT'
+        fl, depth, caps2 = (struct.unpack_from('<I', head, o)[0] for o in (8, 24, 112))
+        if dxt and caps2 == 0x200000 and depth <= 1:
+            with open(p, 'rb') as f:
+                b = bytearray(f.read())
+            struct.pack_into('<I', b, 8, fl & ~0x800000)
+            struct.pack_into('<I', b, 24, 0)
+            struct.pack_into('<I', b, 112, 0)
+            with open(p, 'wb') as f:
+                f.write(b)
+            flat.append(n)
+        if n.lower() == 'font.dds' and dxt and max(w, h) > 2048 and mips > 1:
+            t = tx.read_header(p)
+            b, sizes = tx.file_levels(t)
+            hd = tx.header(t, w // 2, h // 2, mips - 1, sizes[0], sizes[1])
+            with open(p, 'wb') as f:
+                f.write(hd + b[128 + sizes[0]:128 + sum(sizes)])
+            done.append('%s %dx%d -> %dx%d' % (n, w, h, w // 2, h // 2))
+            continue
+        pic = n.lower().startswith('pic_')
+        grey = struct.unpack_from('<I', head, 80)[0] == 0x20000 and struct.unpack_from('<I', head, 88)[0] == 16
         chain = mips > 1 or (n.lower() in items and min(w, h) >= 16)
-        if dxt and chain == (mips > 1) and not (w % 4 or h % 4) or min(w, h) < 4 or head[84:88] == b'DX10':
+        odd = 8 if pic and max(w, h) > tx.PIC_MAX else 4     # halves of a picture must fit DXT too
+        if dxt and chain == (mips > 1) and not (w % odd or h % odd) or min(w, h) < 4 or head[84:88] == b'DX10':
             continue
         try:
-            im = Image.open(p)
-            im.load()
+            if grey:
+                with open(p, 'rb') as f:
+                    im = Image.frombytes('L', (w, h), f.read()[129:128 + w * h * 2:2])
+            else:
+                im = Image.open(p)
+                im.load()
             alpha = im.mode in ('RGBA', 'LA', 'PA') and im.convert('RGBA').getextrema()[3][0] < 255
             im = im.convert('RGBA' if alpha else 'RGB')
             if chain or n.lower().startswith(('loadscreen', 'load_screen', 'main_menu')):
                 nw, nh = (min(1024, 1 << max(2, round(math.log2(x)))) for x in (w, h))
             else:
-                s = min(1, tx.FULLRES_MAX / max(w, h))
+                s = min(1, (128 if grey else tx.PIC_MAX if pic else tx.FULLRES_MAX) / max(w, h))
                 nw, nh = (max(4, round(x * s / 4) * 4) for x in (w, h))
             fmt, size = ('DXT5', 16) if alpha else ('DXT1', 8)
             data, lv, lw, lh = b'', 0, nw, nh
@@ -482,6 +530,8 @@ def remake_pictures(out, rep, items=()):
             rep['warnings'].append('%s (%dx%d) could not be written again: %s' % (n, w, h, e))
     if done:
         rep['warnings'].append('textures written again as DXT (%d): %s' % (len(done), '; '.join(done)))
+    if flat:
+        rep['warnings'].append('%d flat textures marked as volume ones given a plain header' % len(flat))
 
 
 def leaf_edges(out, data_fallback, brfs, rep):

@@ -35,6 +35,7 @@ class BRF:
         self.meshes = []
         self.textures = []        # (name, flags)
         self.materials = []       # (name, [texture names])
+        self.colour, self.maps = set(), set()   # texture names in the diffuse/env and in the bump/spec slots
         self.bodies = {}          # name -> face count
         self.corners = 0          # polygon corners of the body being read
         self.body_corners = {}    # name -> polygon corners
@@ -186,6 +187,8 @@ class BRF:
                     self._skip(16)
                     # shader, diffuse, diffuse2, bump, env, spec
                     self.materials.append((name, [t for t in tex[1:] if t and t.lower() != 'none']))
+                    self.colour |= {tex[i].lower().removesuffix('.dds') + '.dds' for i in (1, 2, 4)}
+                    self.maps |= {tex[i].lower().removesuffix('.dds') + '.dds' for i in (3, 5)}
                 elif sec == 'shader':
                     # only core_shaders.brf has them (loaded by the engine, not module.ini)
                     raise BRFError('%s: shader section not read' % self.label)
