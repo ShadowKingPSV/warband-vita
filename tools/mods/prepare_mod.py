@@ -161,6 +161,16 @@ def add_gamepad_lines(out, nat, rep):
     with open(os.path.join(nat, 'module.ini'), 'rb') as f:
         need = [n for _, k, n in meshtrim.load_lines(f.read())
                 if n.lower().startswith(('gamepad_', 'warband_gamepad')) and n.lower() not in have]
+    # loading hints: the Android game has Native's 11, PC modules ask for 12 ("STR NOT FOUND: hint_12")
+    with open(os.path.join(nat, 'module.ini'), 'rb') as f:
+        m = re.search(rb'(?mi)^[ \t]*num_hints[ \t]*=[ \t]*(\d+)', f.read())
+    if m:
+        t2 = re.sub(rb'(?mi)^([ \t]*num_hints[ \t]*=[ \t]*)(\d+)',
+                    lambda k: k.group(1) + b'%d' % min(int(k.group(2)), int(m.group(1))), t)
+        if t2 != t:
+            t = t2
+            with open(ini, 'wb') as f:
+                f.write(t)
     if need:
         nl = b'\r\n' if b'\r\n' in t else b'\n'
         t = t.rstrip(b'\r\n') + nl + b'# Vita port: Android UI art' + nl + \
