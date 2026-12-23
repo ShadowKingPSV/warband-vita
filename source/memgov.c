@@ -718,6 +718,36 @@ static void map_relief(const gov_head_t *h0) {
 
 /* ---- terrain key: scene size and predicted need -------------------------------------------- */
 
+/* vita_faces.txt: faces and corners of a scene's props; 0 = no line */
+static int scene_hint(const char *scene, unsigned *faces, unsigned *corners) {
+    static char *txt;
+    static int tried;
+    if (!scene[0] || port_module_is_native())
+        return 0;
+    if (!tried) {
+        tried = 1;
+        char path[160];
+        snprintf(path, sizeof(path), DATA_PATH "patch/Modules/%s/vita_faces.txt", port_module());
+        FILE *f = vio_fopen(path, "rb");
+        if (f) {
+            static char buf[16384];
+            size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+            fclose(f);
+            buf[n] = 0;
+            txt = buf;
+        }
+    }
+    size_t l = strlen(scene);
+    for (char *p = txt; p && *p; p = strchr(p, '\n'), p = p ? p + 1 : p)
+        if (!strncmp(p, scene, l) && p[l] == ' ') {
+            char *e;
+            *faces = strtoul(p + l, &e, 10);
+            *corners = strtoul(e, NULL, 10);
+            return 1;
+        }
+    return 0;
+}
+
 typedef struct {
     const char *name;
     unsigned base_kb;
@@ -1055,36 +1085,15 @@ static void mf_reserve(uint8_t **v, unsigned add, unsigned elem, const char *wha
 }
 static uint8_t *mf_resv; /* the scene's manifold when it was reserved, for the line at setup done */
 static void mf_reserve_scene(uint8_t *mf) {
+    unsigned faces, corners;
     mf_resv = NULL;
-    static char *txt;
-    static int tried;
-    if (!gov_mfgrow_on || !g_scene[0])
+    if (!gov_mfgrow_on || !scene_hint(g_scene, &faces, &corners))
         return;
-    if (!tried) {
-        tried = 1;
-        char path[160];
-        snprintf(path, sizeof(path), DATA_PATH "patch/Modules/%s/vita_faces.txt", port_module());
-        FILE *f = port_module_is_native() ? NULL : vio_fopen(path, "rb");
-        if (f) {
-            static char buf[16384];
-            size_t n = fread(buf, 1, sizeof(buf) - 1, f);
-            fclose(f);
-            buf[n] = 0;
-            txt = buf;
-        }
-    }
-    size_t l = strlen(g_scene);
-    for (char *p = txt; p && *p; p = strchr(p, '\n'), p = p ? p + 1 : p)
-        if (!strncmp(p, g_scene, l) && p[l] == ' ') {
-            char *e;
-            unsigned faces = strtoul(p + l, &e, 10), corners = strtoul(e, NULL, 10);
-            /* the trees come last (Terrain_generator::add_flora_bodies): room by the size of the terrain */
-            unsigned flora = (unsigned)(*(uint8_t **)(mf + 0x10) - *(uint8_t **)(mf + 0xc)) / 136 / 5;
-            mf_resv = mf;
-            mf_reserve((uint8_t **)(mf + 0xc), faces + flora, 136, "faces");
-            mf_reserve((uint8_t **)mf, corners + flora * 4, 36, "vertices");
-            return;
-        }
+    /* the trees come last (Terrain_generator::add_flora_bodies): room by the size of the terrain */
+    unsigned flora = (unsigned)(*(uint8_t **)(mf + 0x10) - *(uint8_t **)(mf + 0xc)) / 136 / 5;
+    mf_resv = mf;
+    mf_reserve((uint8_t **)(mf + 0xc), faces + flora, 136, "faces");
+    mf_reserve((uint8_t **)mf, corners + flora * 4, 36, "vertices");
 }
 static void face_app_hook(uint8_t **v, unsigned n) {
     mf_pregrow(v, n, 136);
