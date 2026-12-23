@@ -976,6 +976,33 @@ static void test_shade(void) {
     for (int i = 0; i < 8; i++)
         lazymesh_need(B[i].m);
     long bres = live_blocks - base0;
+    { /* nothing differs: a reference again, unless the two materials want different buffers */
+        static uint8_t mat2[sizeof(host_mat)] __attribute__((aligned(16))), sh2[sizeof(host_sh)] __attribute__((aligned(16)));
+        memcpy(mat2, host_mat, sizeof(mat2));
+        memcpy(sh2, host_sh, sizeof(sh2));
+        *(uint8_t **)(mat2 + 0x150) = sh2;
+        int r = 1;
+        for (int t = 0; t < 5; t++) { /* same material, other one with the same layout, tangents, colour word, colours */
+            uint32_t n0 = sh_n, r0 = sh_ref_n;
+            *(uint32_t *)(sh2 + 0xa0) = t == 2 ? 0x60000080 : 0x80;
+            *(uint32_t *)(sh2 + 0x2f4) = t == 3 ? 24 : 0;
+            *(uint8_t **)(B[0].m + OFF_MAT) = t ? mat2 : host_mat;
+            shade_copy(&O, &B[0], t == 4 ? 1 : 0);
+            sh_compact(O.m);
+            int ref = t < 2;
+            r &= sh_ref_n - r0 == (uint32_t)ref && sh_n - n0 == (uint32_t)!ref && O.m[OFF_OWN_C] == !ref &&
+                 !*(void **)(O.m + OFF_VEC0) && !*(void **)(O.m + OFF_VEC1) && live_blocks == base0 + bres + !ref;
+            if (!ref)
+                r &= sh_full(O.m) && copy_same(&O);
+            free_copy(&O);
+            r &= sh_n == n0 && live_blocks == base0 + bres;
+        }
+        *(uint8_t **)(B[0].m + OFF_MAT) = NULL;
+        memset(&O, 0, sizeof(O));
+        sh_made_n = sh_made_kb = sh_full_n = sh_full_kb = 0; /* counted from here below */
+        CHECK(r, "10-: references: %u given back", sh_ref_n);
+        printf("10-. unchanged copies are references again: %s\n", r ? "ok" : "FAIL");
+    }
     for (int i = 0; i < NS; i++) {
         shade_copy(&S[i], &B[i % 8], i);
         sh_compact(S[i].m);

@@ -1837,6 +1837,9 @@ int lazymesh_evicted_sizes(uint8_t *mesh, uint32_t sz[3]) {
  * - Anything else that asks for the data (lazymesh_need: lookups, merges) or changes it (the vertex and
  *   colour writers hooked below) gets the full copy back first (sh_full); that mesh is an ordinary one
  *   again from then on.
+ * - No word differs (most copies: 1257 AD's square, 475 of 475): the mesh gives the copy back and is a
+ *   reference to its base again (+0x191 = 0), as before shade_mesh. The engine then draws it from the
+ *   base's vertex buffer: one buffer per model instead of one per object. No record.
  * - The base is a resource mesh of the lazy tables: never destroyed in a session, reloaded from the
  *   card when needed. Its entry is checked by hash, so the rebuilt data is the data copied from.
  * - The record goes with the mesh (~rglMesh, lazymesh_forget).
@@ -1865,6 +1868,7 @@ static int sh_on;
 static volatile uint32_t sh_n;    /* live records */
 static uint32_t sh_live_kb, sh_col_b; /* live: KB freed, bytes of colours */
 static uint32_t sh_made_n, sh_made_kb, sh_vb_n, sh_vb_kb, sh_full_n, sh_full_kb, sh_fail_n;
+static uint32_t sh_ref_n, sh_ref_kb;  /* copies given back: nothing differed */
 enum { SK_BASE, SK_MERGE, SK_SKIN, SK_DIFF, SK_MEM, SK_N };
 static uint32_t sh_skip_n[SK_N], sh_skip_kb[SK_N];
 
@@ -1934,6 +1938,11 @@ static const uint32_t *sh_col(const sh_blob *b, int k, uint32_t *step) {
     return b->mode[k] ? p : NULL;
 }
 
+/* what the vertex buffer's layout depends on (fill_buffers 0x1ed90c, set_vb_callback) */
+static inline uint32_t sh_layout(const uint8_t *mat) {
+    const uint8_t *sh = mat_shader(mat);
+    return (*(const uint32_t *)(sh + 0xa0) & 0xE0000000u) | ((*(const uint32_t *)(sh + 0x2f4) & 31) == 24);
+}
 /* game thread, right after shade_mesh */
 static void sh_compact(uint8_t *mesh) {
     evec *cv = (evec *)(mesh + vec_off[0]), *vv = (evec *)(mesh + vec_off[1]);
@@ -1942,7 +1951,7 @@ static void sh_compact(uint8_t *mesh) {
     uint32_t n = evec_len(cv) / 72, nv = evec_len(vv) / 24;
     uint8_t *base = *(uint8_t **)(mesh + OFF_BASE);
     const uint8_t *mat = *(const uint8_t **)(mesh + OFF_MAT);
-    int why = -1;
+    int why = -1, ref = 0;
     sh_blob *b = NULL;
     plk_lock(&lz_mutex, PLK_LZ);
     rel_rec *x = NULL;
@@ -1970,8 +1979,12 @@ static void sh_compact(uint8_t *mesh) {
                 var[k] |= c[15 + k] ^ c0[15 + k];
             }
         }
+        const uint8_t *bmat = *(const uint8_t *const *)(base + OFF_MAT);
         if (!same) {
             why = SK_DIFF;
+        } else if (!(diff[0] | diff[1] | diff[2]) && bmat && mat_shader(bmat) &&
+                   (bmat == mat || sh_layout(bmat) == sh_layout(mat))) {
+            ref = 1;
         } else {
             uint32_t w = 0;
             for (int k = 0; k < 3; k++)
@@ -2007,6 +2020,10 @@ static void sh_compact(uint8_t *mesh) {
     }
     pg3_m2m_barrier();
     x->map_used |= RU_SHADE;
+    if (ref) {
+        mesh[OFF_OWN_C] = 0;
+        __sync_synchronize();
+    }
     uint8_t *old[2] = { cv->b, vv->b };
     cv->b = cv->e = cv->c = NULL;
     vv->b = vv->e = vv->c = NULL;
@@ -2014,6 +2031,12 @@ static void sh_compact(uint8_t *mesh) {
     free_warband(old[0]);
     if (old[1])
         free_warband(old[1]);
+    if (ref) {
+        sh_ref_n++;
+        sh_ref_kb += (n * 72 + nv * 24) >> 10;
+        plk_unlock(&lz_mutex, PLK_LZ);
+        return;
+    }
     sh_live_kb += sh_data_b(b) >> 10;
     sh_col_b += b->bytes;
     sh_made_n++;
@@ -2178,13 +2201,13 @@ static void sh_forget(uint8_t *mesh) {
 }
 
 void lazymesh_shade_stats(const char *why) {
-    if (!sh_on || (!sh_made_n && !sh_skip_n[SK_BASE] && !sh_skip_n[SK_DIFF] && !sh_skip_n[SK_SKIN]))
+    if (!sh_on || (!sh_made_n && !sh_ref_n && !sh_skip_n[SK_BASE] && !sh_skip_n[SK_DIFF] && !sh_skip_n[SK_SKIN]))
         return;
-    sceClibPrintf("[shadeout] %s: live %u copies, %u KB out of RAM, colours %u KB; so far compacted %u (%u KB), buffers "
+    sceClibPrintf("[shadeout] %s: same as the base again %u (%u KB); live %u copies, %u KB out of RAM, colours %u KB; so far compacted %u (%u KB), buffers "
                   "sent %u (%u KB), full copies back %u (%u KB), failed %u; not compacted: base not in the lazy tables "
                   "%u (%u KB), merged on the CPU %u (%u KB), skinned/keyed %u (%u KB), other data changed %u (%u KB), "
                   "no memory %u (%u KB)\n",
-                  why, (unsigned)sh_n, sh_live_kb, sh_col_b >> 10, sh_made_n, sh_made_kb, sh_vb_n, sh_vb_kb, sh_full_n,
+                  why, sh_ref_n, sh_ref_kb, (unsigned)sh_n, sh_live_kb, sh_col_b >> 10, sh_made_n, sh_made_kb, sh_vb_n, sh_vb_kb, sh_full_n,
                   sh_full_kb, sh_fail_n, sh_skip_n[SK_BASE], sh_skip_kb[SK_BASE], sh_skip_n[SK_MERGE],
                   sh_skip_kb[SK_MERGE], sh_skip_n[SK_SKIN], sh_skip_kb[SK_SKIN], sh_skip_n[SK_DIFF],
                   sh_skip_kb[SK_DIFF], sh_skip_n[SK_MEM], sh_skip_kb[SK_MEM]);
