@@ -436,18 +436,27 @@ static void *(*lbl_str_ctor)(void *s, const char *t);
 static void (*lbl_str_dtor)(void *s);
 static void *lbl_last_w;
 static int lbl_last = -1;
-static void tri_label(uint8_t *w, int takeall) {
-    uint8_t *lbl = *(uint8_t **)(w + IW_TRI_LABEL);
-    if (!lbl || !lbl_str_ctor || !lbl_str_dtor) return;
-    if (lbl != lbl_last_w) { lbl_last_w = lbl; lbl_last = -1; }   /* activate made a new label */
-    if (takeall == lbl_last) return;
-    lbl_last = takeall;
-    const char *txt = !takeall ? "Equip" : strcmp(port_lang(), "tr") ? "Take all" : "Hepsini al";
+/* Square's hint, literal "Take/Give": the engine has no translation for either label. */
+#define IW_SQ_LABEL 0xc6c
+static void label_text(uint8_t *lbl, const char *txt) {
     uint64_t str[0x100 / 8], ret[0x40 / 8];   /* rglString is 0x90 bytes; ret 8 in the engine */
     void (*set_text)(void *, void *, void *) = (void *)(*(void ***)lbl)[0xcc / 4];
     lbl_str_ctor(str, txt);
     set_text(ret, lbl, str);
     lbl_str_dtor(str);
+}
+static void tri_label(uint8_t *w, int takeall) {
+    uint8_t *lbl = *(uint8_t **)(w + IW_TRI_LABEL);
+    if (!lbl || !lbl_str_ctor || !lbl_str_dtor) return;
+    if (lbl != lbl_last_w) { lbl_last_w = lbl; lbl_last = -1; }   /* activate made a new label */
+    if (takeall == lbl_last) return;
+    int first = lbl_last < 0;
+    lbl_last = takeall;
+    int tr = !strcmp(port_lang(), "tr");
+    label_text(lbl, takeall ? tr ? "Hepsini al" : "Take all" : tr ? "Ku\xc5\x9f" "an" : "Equip");
+    uint8_t *sq = *(uint8_t **)(w + IW_SQ_LABEL);
+    if (tr && first && sq)
+        label_text(sq, "Al/Ver");
 }
 
 static int icheck_hook(uint8_t *w, float dt) {
