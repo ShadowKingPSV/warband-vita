@@ -413,12 +413,13 @@ def texture_step(out, game, data_fallback, budget_mb, keep_all, rep):
                             reverse=True)[:12]
 
 
-def remake_pictures(out, rep):
+def remake_pictures(out, rep, items=()):
     """DDS files the port cannot upload are written again as DXT: 24/32 bit ones (Rigale's
     loadscreen2 was a black loading screen) and DXT ones with a side that is not a multiple of 4
     (1257AD's menu pictures). Mipless files keep their size, rounded and at most FULLRES_MAX; files
     with mip levels and full screen pictures get power of two sides (prepare_textures replaces
-    others with Native's)."""
+    others with Native's). Textures of item meshes (items: file names, lower case) without mip levels
+    get them: they shimmer far away and cost the GPU a full read."""
     import io
     try:
         from PIL import Image
@@ -434,14 +435,15 @@ def remake_pictures(out, rep):
         h, w = struct.unpack_from('<II', head, 12)
         mips = struct.unpack_from('<I', head, 28)[0]
         dxt = head[84:87] == b'DXT'
-        if dxt and not (w % 4 or h % 4) or min(w, h) < 4 or head[84:88] == b'DX10':
+        chain = mips > 1 or (n.lower() in items and min(w, h) >= 16)
+        if dxt and chain == (mips > 1) and not (w % 4 or h % 4) or min(w, h) < 4 or head[84:88] == b'DX10':
             continue
         try:
             im = Image.open(p)
             im.load()
             alpha = im.mode in ('RGBA', 'LA', 'PA') and im.convert('RGBA').getextrema()[3][0] < 255
             im = im.convert('RGBA' if alpha else 'RGB')
-            if mips > 1 or n.lower().startswith(('loadscreen', 'load_screen', 'main_menu')):
+            if chain or n.lower().startswith(('loadscreen', 'load_screen', 'main_menu')):
                 nw, nh = (min(1024, 1 << max(2, round(math.log2(x)))) for x in (w, h))
             else:
                 s = min(1, tx.FULLRES_MAX / max(w, h))
@@ -455,7 +457,7 @@ def remake_pictures(out, rep):
                 if len(d) != max(1, lw // 4) * max(1, lh // 4) * size:
                     raise ValueError('%d bytes for %dx%d' % (len(d), lw, lh))
                 data, lv = data + d, lv + 1
-                if mips <= 1 or lw == lh == 1:
+                if not chain or lw == lh == 1:
                     break
                 lw, lh = max(1, lw // 2), max(1, lh // 2)
             many = lv > 1
@@ -569,6 +571,31 @@ def reduce_items(out, rep):
             lods, len(cut), ', '.join('%s %d -> %d' % (n, o, g) for o, g, n in cut[:8]),
             '; not readable, left whole: ' + ', '.join(left[:8]) if left else ''))
     print('      items: %d distance models made, %d meshes reduced, %d files' % (lods, len(cut), files))
+
+
+def item_textures(out, brfs):
+    """File names (lower case) of the textures the item meshes use."""
+    items = decimate.item_meshes(os.path.join(out, 'item_kinds1.txt'))
+    mats = {}
+    for b in brfs:
+        for m in b.materials:
+            mats.setdefault(m[0], m[1])
+    return {t.lower().removesuffix('.dds') + '.dds' for b in brfs for m in b.meshes
+            if decimate.split_name(m.name.lower())[0] in items for t in mats.get(m.material, ())}
+
+
+def lod_list(out, brfs):
+    """vita_lods.txt: turns on the middle distance models in the game (source/patch.c mod_lod2) and
+    names the meshes with a .lod1 and a .lod3/.lod4 but no .lod2."""
+    have = {}
+    for b in brfs:
+        for m in b.meshes:
+            n, lod, _ = decimate.split_name(m.name.lower())
+            have.setdefault(n, set()).add(lod)
+    names = sorted(n for n, l in have.items() if 1 in l and 2 not in l and l & {3, 4})
+    with open(os.path.join(out, 'vita_lods.txt'), 'w', encoding='latin1', newline='\n') as f:
+        f.write('# meshes whose .lod1 stands in for a missing .lod2\n' + ''.join(n + '\n' for n in names))
+    return len(names)
 
 
 def menu_panel(out, rep):
@@ -850,6 +877,7 @@ def main(argv):
         rep['trees']['why'] += '; ' + skin
         print('      ' + skin)
     common_brfs, _ = loaded_brfs(out, common)
+    lod_list(out, common_brfs)
     rep['materials'] = materials.run(out, common, os.path.join(game, 'main', 'Textures'), data_fallback, common_brfs)
     skies = materials.sky(out, common, data_fallback)
     if skies:
@@ -868,7 +896,7 @@ def main(argv):
             rep['warnings'].append('the mod has its own %s: menutex.c shows it at full size while it is on '
                                    'screen (the port before this change showed Native\'s picture there)' % x)
     if '--no-tex' not in flags:
-        remake_pictures(out, rep)
+        remake_pictures(out, rep, item_textures(out, loaded_brfs(out, common)[0]))
         leaf_edges(out, data_fallback, loaded_brfs(out, common)[0], rep)
         texture_step(out, game, data_fallback, float(o['tex-budget']) if o['tex-budget'] else None,
                      '--keep-all-tex' in flags, rep)

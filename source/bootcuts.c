@@ -121,7 +121,7 @@ static int interesting(const char *n) {
            !strcasecmp(n, "noloadprof") ||
            /* fast mission load (lazymesh.c nolzone, nolzpf, nolodkeep; memgov.c nog1keep;
             * warband.c noqcache, nologhold) */
-           !strcasecmp(n, "nolzone") || !strcasecmp(n, "nolzpf") || !strcasecmp(n, "nolodkeep") ||
+           !strcasecmp(n, "nolzone") || !strcasecmp(n, "nolzpf") || !strcasecmp(n, "nolodkeep") || !strcasecmp(n, "nomodlod2") ||
            !strcasecmp(n, "nog1keep") || !strcasecmp(n, "noqcache") || !strcasecmp(n, "nologhold") ||
            /* enghot.c: add_flora noise table (noflturb, noflturbmt: no worker), floorf (nofastfloor) */
            !strcasecmp(n, "noflturb") || !strcasecmp(n, "noflturbmt") || !strcasecmp(n, "nofastfloor") ||

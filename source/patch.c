@@ -17,6 +17,7 @@
 #include <so_util/so_util.h>
 #include "warband.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <vitasdk.h>
@@ -165,6 +166,44 @@ static int base_in(const char *n, int i, const char *const *list, unsigned cnt) 
 	return 0;
 }
 
+/* A mod's battles: PC models are heavier and its troops may stand around the player in formation
+ * (Nordlar: 306K triangles a frame, 15 fps), all of it lod 0 up to 30 m. With vita_lods.txt in the
+ * module (written by tools/mods/prepare_mod.py) the .lod2 meshes are kept too and used from ~12 m.
+ * The file lists the meshes that have a .lod1 and a .lod3 but no .lod2: slot 2 is filled from slot 1
+ * then, so their .lod1 is kept. Parts (x.lod3.1) are kept as well. Off: ux0:data/warband/nomodlod2. */
+static char (*ml_name)[48];
+static int ml_n = -1;
+
+static int mod_lod2(void) {
+	if (ml_n != -1)
+		return ml_n >= 0;
+	ml_n = -2;
+	if (port_module_is_native() || port_flag("nomodlod2"))
+		return 0;
+	char p[192], l[96];
+	snprintf(p, sizeof(p), DATA_PATH "patch/Modules/%s/vita_lods.txt", port_module());
+	FILE *f = vio_fopen(p, "rb");
+	if (!f)
+		return 0;
+	if ((ml_name = malloc(256 * sizeof(*ml_name)))) {
+		ml_n = 0;
+		while (ml_n < 256 && fgets(l, sizeof(l), f)) {
+			l[strcspn(l, "\r\n")] = 0;
+			if (l[0] && l[0] != '#' && strlen(l) < sizeof(*ml_name))
+				strcpy(ml_name[ml_n++], l);
+		}
+	}
+	fclose(f);
+	return ml_n >= 0;
+}
+
+static int mod_lod1(const char *n, int i) {
+	for (int k = 0; k < ml_n; k++)
+		if ((int)strlen(ml_name[k]) == i && !strncasecmp(n, ml_name[k], i))
+			return 1;
+	return 0;
+}
+
 /* 0: not a dropped LOD name (or a kept flora LOD); else the LOD level (1-9).
  * *keep: the level is kept for the far LOD patch. */
 static int lod_level(const char *n, int len, int *keep) {
@@ -178,6 +217,15 @@ static int lod_level(const char *n, int len, int *keep) {
 				return 0;
 			}
 			int lv = n[i+4] - '0';
+			if (lodfar && mod_lod2()) {
+				int e = i + 5;
+				if (e + 1 < len && n[e] == '.')
+					for (e++; e < len && n[e] >= '0' && n[e] <= '9'; e++)
+						;
+				if (e == len && ((lv >= 2 && lv <= 4) || (lv == 1 && mod_lod1(n, i))))
+					*keep = 1;
+				return lv;
+			}
 			if (lodfar && i + 5 == len &&
 			    (lv == 3 || lv == 4 ||
 			     (lv == 2 && base_in(n, i, lod2_keep_bases, sizeof(lod2_keep_bases) / sizeof(*lod2_keep_bases)))))
@@ -686,6 +734,12 @@ void so_patch(void) {
 				kuKernelCpuUnrestrictedMemcpy((void *)fp[i].at, &fp[i].new, 4);
 			kuKernelCpuUnrestrictedMemcpy((void *)lp[2].at, &lp[2].new, 4);
 			lodfar = 2;
+			if (mod_lod2()) {
+				static const float q12 = 0.0039f; /* 0.000625 * (30 m / 12 m)^2 */
+				kuKernelCpuUnrestrictedMemcpy((void *)(sk + 0x39C), &q12, 4);
+				kuKernelCpuUnrestrictedMemcpy((void *)(sk + 0x3A0), &q12, 4);
+				sceClibPrintf("[lod] mod: lod2 beyond ~12 m, %d meshes use their lod1 there\n", ml_n);
+			}
 			sceClibPrintf("[lod] far LOD on: agents lod 0, lod3 beyond ~30 m, lod4 beyond ~60 m; props lod 0\n");
 		} else if (ok) {
 			for (int i = 0; i < 3; i++)
