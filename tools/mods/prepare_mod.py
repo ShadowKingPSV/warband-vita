@@ -66,6 +66,7 @@ import plants       # noqa: E402
 import materials
 import meshtrim     # noqa: E402
 import opscan       # noqa: E402
+import known        # noqa: E402
 import languages    # noqa: E402
 import props        # noqa: E402
 import slots        # noqa: E402
@@ -1007,6 +1008,10 @@ def main(argv):
                 not any(x.lower() in languages.FILES for x in os.listdir(folder)):
             die('--lang %s=%s: needs a language and a folder with .csv files (troops.csv, dialogs.csv...)' % (
                 lang, folder))
+    tried = [f for f in known.find(src)[1] if not any(g.split()[0] == f.split()[0] for g in flags)]
+    flags.update(tried)
+    for f in tried:
+        print('      this mod needs %s: added' % f)
     check_tools(flags)
     try:
         gamefiles.ready(game)
@@ -1021,6 +1026,7 @@ def main(argv):
     data_fallback = [d for d in (os.path.join(game, 'patch', 'Data'), os.path.join(game, 'main', 'Data'))
                      if os.path.isdir(d)]
     rep = {'src': src, 'warnings': [], 'native_dir': nat, 'src_size': du(src)}
+    rep['warnings'] += ['option added for this mod: ' + f for f in tried]
     t0 = time.time()
 
     copy_module(src, nat, out, rep)

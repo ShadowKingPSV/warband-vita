@@ -23,3 +23,5 @@ extras/urandom binary
 *.vpk     binary
 *.zip     binary
 *.psp2dmp binary
+tools/mods/windows/Start.bat -text
+tools/mods/windows/*.txt -text

@@ -5,9 +5,23 @@ Vita port can load. It does not change the mod's game logic. Some mods will not 
 Android engine lacks some newer operations (the report lists them), WSE mods do not work, and
 big mods may still run out of memory.
 
+## The easy way on Windows
+
+Download `WarbandModTool.zip` from the [releases page](https://github.com/ShadowKingPSV/warband-vita/releases).
+Nothing has to be installed, Python, FFmpeg and 7-Zip are inside.
+
+1. Unpack the whole zip to a short path, for example `C:\WarbandMods`.
+2. Double click `Start.bat`. If Windows asks, choose Run (More info > Run anyway).
+3. Choose the game's OBB file (only the first time), then the mod file as you downloaded it.
+4. Wait 2 to 15 minutes. Then type the address VitaShell shows (SELECT), and the tool sends the mod to the
+   Vita. You can also copy the folder yourself.
+5. Start the game and choose the mod on the first screen.
+
+The rest of this page is for Linux and macOS, and for those who like the command line.
+
 ## What you need
 
-- Python 3.9 or newer (Windows, Linux or macOS) with Pillow: `python3 -m pip install --upgrade Pillow`.
+- Python 3.9 or newer with Pillow: `python3 -m pip install --upgrade Pillow`.
 - FFmpeg (`ffmpeg` and `ffprobe`) on the PATH.
 - The mod, extracted (the folder that holds `module.ini`). Gekokujo and Anno Domini 1257 come as an `.exe`
   installer: [7-Zip](https://www.7-zip.org) can open it like an archive, nothing has to be installed.
@@ -37,7 +51,7 @@ out of memory. A mod that is not in the table below has not been tried by me.
 
 ## Prepare
 
-In the repository's folder (on Windows write `py` instead of `python3`):
+In the repository's folder:
 
 ```
 python3 tools/mods/prepare_mod.py <mod folder> <out>/<Name> --game <folder with the OBB files>
@@ -68,20 +82,18 @@ Options: `--native DIR`, `--slots KIND:A-B=C`, `--scene A=B,C`, `--lang LANG=DIR
 Each was started, played on the world map, in towns and in battles on a PS Vita 1000. None was played
 to the end.
 
-| Mod and page | File I tried | Extra options |
-|---|---|---|
-| [Diplomacy 4.3](https://www.nexusmods.com/mbwarband/mods/6044) | Diplomacy 4.3 - Mrcmod and bugfixes 1.3 | |
-| [Floris Mod Pack 2.55](https://www.nexusmods.com/mbwarband/mods/3489) | Floris GAMEPLAY Mod Pack v255 | |
-| [Rigale](https://forums.taleworlds.com/index.php?threads/rigale-v12-5-released-download-and-submods-follow-see-last-post.329046/) | Rigale CoF (12.4) | |
-| [Nordların Yükselişi](https://www.moddb.com/mods/nordlarn-ykselii-v12/downloads/v12) | v1.2 (its folder is named 1.3), the `wse` folder in the archive is not needed | |
-| [Gekokujo 3.0](https://www.nexusmods.com/mbwarband/mods/3816) | Gekokujo 3-0 Full Installer | see below (without it the walls of 11 towns and one castle do not fit in memory) |
-| [Anno Domini 1257 1.13](https://www.moddb.com/mods/anno-domini-1257/downloads/1257ad-version-113) | 1257AD_1.13.exe | `--slots item:1500-1510=290` (without it the memory is not enough) |
+| Mod and page | File I tried |
+|---|---|
+| [Diplomacy 4.3](https://www.nexusmods.com/mbwarband/mods/6044) | Diplomacy 4.3 - Mrcmod and bugfixes 1.3 |
+| [Floris Mod Pack 2.55](https://www.nexusmods.com/mbwarband/mods/3489) | Floris GAMEPLAY Mod Pack v255 |
+| [Rigale](https://forums.taleworlds.com/index.php?threads/rigale-v12-5-released-download-and-submods-follow-see-last-post.329046/) | Rigale CoF (12.4) |
+| [Nordların Yükselişi](https://www.moddb.com/mods/nordlarn-ykselii-v12/downloads/v12) | v1.2 (its folder is named 1.3), the `wse` folder in the archive is not needed |
+| [Gekokujo 3.0](https://www.nexusmods.com/mbwarband/mods/3816) | Gekokujo 3-0 Full Installer |
+| [Anno Domini 1257 1.13](https://www.moddb.com/mods/anno-domini-1257/downloads/1257ad-version-113) | 1257AD_1.13.exe |
 
-Gekokujo: this gives the heaviest town walls a lighter layout from the same mod.
-
-```
---scene town_2_walls=town_1_walls,town_7_walls,town_8_walls,town_9_walls,town_13_walls,town_14_walls,town_16_walls,town_21_walls,town_23_walls,town_25_walls,town_30_walls,castle_74_exterior
-```
+The tool knows these files and adds the options two of them need by itself: Gekokujo gets a lighter layout of
+its own for the walls of 11 towns and one castle, 1257 AD has 14 MB of empty item slots moved. Without them
+the memory is not enough.
 
 ## Install on the Vita
 

@@ -77,3 +77,15 @@ of those libraries.
 Mount & Blade and Warband are trademarks of TaleWorlds Entertainment. PlayStation and PS Vita are
 trademarks of Sony Interactive Entertainment. Android is a trademark of Google LLC. This project is
 not affiliated with or endorsed by any of them.
+
+## Windows package of the mod tool
+
+`WarbandModTool.zip` (built by `tools/mods/windows/make_zip.py`) holds unchanged builds of other projects; their
+license texts are in its `licenses/` folder. None of them is in this repository.
+
+| Component | License |
+|---|---|
+| Python 3.12 (embeddable package, python.org) | PSF License 2 |
+| Pillow | MIT-CMU |
+| FFmpeg 8.1 (shared LGPL build by BtbN) | LGPL-3.0 |
+| 7-Zip | LGPL-2.1-or-later, BSD-3-Clause; the RAR code with the unRAR restriction |

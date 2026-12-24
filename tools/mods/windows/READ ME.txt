@@ -1,0 +1,45 @@
+Warband Vita mod tool (Windows 10 / 11, 64 bit)
+
+Nothing to install: Python, FFmpeg and 7-Zip are in this folder.
+
+You need
+- Mount & Blade: Warband for the PS Vita, v2.0 or newer: https://github.com/ShadowKingPSV/warband-vita
+- The two OBB files of your own Android copy of the game (main.40... and patch.60...), or the zip with them
+- The mod, as you downloaded it
+- About 6 GB of free disk space
+
+Steps
+1. Unpack this zip to a short path, for example C:\WarbandMods
+2. Double click Start.bat. If Windows asks, choose "Run" ("More info" > "Run anyway").
+3. Choose the game file (only the first time) and the mod file. Wait 2 to 15 minutes.
+4. On the Vita open VitaShell and press SELECT. Type the address it shows into the tool.
+5. Start the game and choose the mod on the first screen.
+
+Mods made for Warband 1.158 or older have the best chance. Mods that need WSE do not work.
+Tried mods and their links:
+https://github.com/ShadowKingPSV/warband-vita/blob/main/tools/mods/README.md#tried-mods
+
+Do not share the prepared mods: they hold pieces of your game files.
+If something fails, open an issue and add work\log.txt.
+
+
+TÜRKÇE
+
+Kurulum yok: Python, FFmpeg ve 7-Zip bu klasörün içinde.
+
+Gerekenler
+- PS Vita için Mount & Blade: Warband, v2.0 ya da sonrası
+- Oyunun size ait Android kopyasının iki OBB dosyası (main.40... ve patch.60...) ya da bunların olduğu zip
+- İndirdiğiniz mod dosyası
+- Yaklaşık 6 GB boş disk alanı
+
+Adımlar
+1. Bu zip'i kısa bir yere çıkarın, örneğin C:\WarbandMods
+2. Start.bat dosyasına çift tıklayın. Windows sorarsa "Çalıştır"ı seçin ("Ek bilgi" > "Yine de çalıştır").
+3. Oyun dosyasını (yalnız ilk seferde) ve mod dosyasını seçin. 2-15 dakika bekleyin.
+4. Vita'da VitaShell'i açıp SELECT'e basın. Ekranda yazan adresi araca yazın.
+5. Oyunu açın ve ilk ekranda modu seçin.
+
+Warband 1.158 ve öncesi için yapılmış modların şansı en yüksek. WSE isteyen modlar çalışmaz.
+Hazırlanan modları paylaşmayın, içlerinde oyun dosyalarınızdan parçalar var.
+Sorun çıkarsa GitHub'da bildirim açıp work\log.txt dosyasını ekleyin.
