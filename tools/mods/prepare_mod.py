@@ -16,6 +16,8 @@ Options:
   --no-trim            keep every mesh (no BRF trimming)
   --scene A=B,C        scenes B and C use scene A's layout (for a layout that does not fit the
                        memory of a campaign; repeat for more)
+  --lang LANG=DIR      add a translation of the mod: DIR holds .csv files with id|text lines, LANG is a
+                       folder name in languages (tr, de, fr...)
   --slim-props         clear collision bodies of unreferenced scene props (props.py)
   --slots KIND:A-B=C   move slot numbers down, see slots.py (memory: 8 bytes per number and item/party/troop)
   --keep-items         item and plant meshes as the mod has them (default: decimate.py and plants.py make
@@ -90,7 +92,7 @@ def parse_args(a):
     flags, pos, i = set(), [], 0
     while i < len(a):
         k = a[i]
-        if k in ('--scene', '--slots') and i + 1 < len(a):
+        if k in ('--scene', '--slots', '--lang') and i + 1 < len(a):
             flags.add(k + ' ' + a[i + 1])
             i += 2
             continue
@@ -999,6 +1001,12 @@ def main(argv):
     name = os.path.basename(out)
     if not re.fullmatch(r'[A-Za-z0-9 _.-]+', name) or name.startswith('.') or name == 'Native':
         die('out folder name %r cannot be a module name on the Vita (letters, digits, space, _ - .)' % name)
+    extra = [f[7:].partition('=')[::2] for f in sorted(flags) if f.startswith('--lang ')]
+    for lang, folder in extra:
+        if not re.fullmatch(r'[a-z]+', lang) or not os.path.isdir(folder) or \
+                not any(x.lower() in languages.FILES for x in os.listdir(folder)):
+            die('--lang %s=%s: needs a language and a folder with .csv files (troops.csv, dialogs.csv...)' % (
+                lang, folder))
     check_tools(flags)
     try:
         gamefiles.ready(game)
@@ -1114,13 +1122,15 @@ def main(argv):
                                                   '%d files not converted' % len(rep['audio']['failed'])))
         print('[6/7] audio: %s' % ('%d files' % rep['audio']['files'] if 'files' in rep['audio']
                                    else rep['audio']['error']))
-    rep['languages'] = languages.run(out, nat, game)
+    rep['languages'] = languages.run(out, nat, game, extra)
     menu_panel(out, rep)
     rep['texpack'] = texpack.build(out)     # last: it holds the final textures
     rep['size'] = du(out)
     write_report(out, name, rep)
     print('      languages: %s of Native\'s lines that do not fit the mod\'s texts, %d PC input lines taken out'
           % (max(rep['languages']['foreign'].values(), default=0), len(rep['languages']['pc'])))
+    for lang, k in rep['languages']['added'].items():
+        print('      languages: %d lines of the %s translation added' % (k, lang))
     print('      texpack.bin: %d textures, %s MB' % (rep['texpack'][0], mb(rep['texpack'][1])))
     print('[7/7] %s: %s MB, REPORT.md written (%d s)' % (out, mb(rep['size'][0]), time.time() - t0))
     return 0

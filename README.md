@@ -269,7 +269,12 @@ Single player PC modules can be prepared for the Vita on a computer with
 [tools/mods/README.md](tools/mods/README.md). Each module keeps its own saves, your Native saves are
 not touched.
 
-- Mods that need WSE do not work, and some newer PC operations do not exist in the Android engine.
+- **Which mods work:** the Android engine is at the level of PC Warband 1.158. Mods made for 1.158 or older
+  have the best chance. Mods made for 1.160 to 1.174 may work with features missing. Mods that need WSE do
+  not work. The tool's report shows what a mod is missing.
+- Tried on the Vita: Diplomacy 4.3, Floris 2.55, Rigale, Gekokujo, Nordların Yükselişi and Anno Domini 1257.
+  None was played to the end. Other mods have not been tried. Links to the mods:
+  [Tried mods](tools/mods/README.md#tried-mods).
 - Big mods take longer to load and can still run out of memory in large scenes. Save often.
 - No mod files are included here. Download the mod from its author's page, and do not share the
   prepared folder: it also contains pieces of your game data.
@@ -660,7 +665,8 @@ Bu seçeneklerin yerine geçtiği orijinal hasar, atış zorluğu, deneyim ve ka
 
 Tek oyunculu PC modülleri bilgisayarda `tools/mods/prepare_mod.py` ile Vita'ya hazırlanır, ardından açılış ekranından seçilir. Adımlar [tools/mods/README.md](tools/mods/README.md) dosyasında (İngilizce). Her modülün kayıtları ayrıdır, Native kayıtlarınıza dokunulmaz.
 
-- WSE isteyen modlar çalışmaz. PC sürümüne sonradan eklenen bazı komutlar da Android motorunda yoktur.
+- **Hangi modlar çalışır:** Android motoru PC'deki Warband 1.158 düzeyindedir. En çok şansı olanlar 1.158 ve öncesi için yapılmış modlardır. 1.160-1.174 için yapılanlar bazı özellikleri eksik çalışabilir. WSE isteyen modlar çalışmaz. Aracın raporu modda neyin eksik kalacağını gösterir.
+- Vita'da denenenler: Diplomacy 4.3, Floris 2.55, Rigale, Gekokujo, Nordların Yükselişi ve Anno Domini 1257. Hiçbiri sonuna kadar oynanmadı. Diğer modlar denenmedi. Modların linkleri: [Tried mods](tools/mods/README.md#tried-mods).
 - Büyük modlar daha uzun sürede açılır ve kalabalık sahnelerde bellek yetmeyebilir. Sık sık kaydedin.
 - Burada mod dosyası paylaşılmaz. Modu yapımcısının sayfasından indirin. Hazırlanan klasörü de paylaşmayın, içinde oyun verilerinizden parçalar bulunur.
 

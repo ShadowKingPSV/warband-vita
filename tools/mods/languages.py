@@ -89,9 +89,30 @@ def plurals(path):
     return len(add)
 
 
-def run(out, nat, game):
-    """Returns {'foreign': {lang: lines taken out}, 'pc': ids taken out of languages/en}."""
-    r = {'foreign': {}, 'pc': []}
+def add(root, lang, folder):
+    """--lang: the lines of a translation (folder/*.csv, id|text) replace or join languages/<lang>.
+    Returns the number of lines."""
+    n = 0
+    os.makedirs(os.path.join(root, lang), exist_ok=True)
+    for csv in sorted(f for f in os.listdir(folder) if f.lower() in FILES):
+        _, new = read(os.path.join(folder, csv))
+        p = os.path.join(root, lang, csv.lower())
+        lines, _ = read(p)
+        drop(p, lines, set(new))
+        with open(p, 'rb') as f:
+            raw = f.read()
+        nl = b'\r\n' if b'\r\n' in raw else b'\n'
+        with open(p, 'wb') as f:
+            f.write(raw + (b'' if not raw or raw.endswith(b'\n') else nl) +
+                    b''.join(k + b'|' + v + nl for k, v in new.items()))
+        n += len(new)
+    return n
+
+
+def run(out, nat, game, extra=()):
+    """extra: (language, folder) pairs of --lang. Returns {'foreign': {lang: lines taken out},
+    'pc': ids taken out of languages/en, 'added': {lang: lines of --lang}}."""
+    r = {'foreign': {}, 'pc': [], 'added': {}}
     root = os.path.join(out, 'languages')
     changed = {}
     for csv, (txt, prefix) in FILES.items():
@@ -109,6 +130,9 @@ def run(out, nat, game):
             if bad:
                 drop(p, lines, bad)
                 r['foreign'][lang] = r['foreign'].get(lang, 0) + len(bad)
+        for x, folder in extra:
+            if x == lang:
+                r['added'][lang] = r['added'].get(lang, 0) + add(root, lang, folder)
         for csv in ('troops.csv', 'item_kinds.csv'):
             plurals(os.path.join(root, lang, csv))
     for csv in ('ui.csv', 'uimain.csv', 'hints.csv'):

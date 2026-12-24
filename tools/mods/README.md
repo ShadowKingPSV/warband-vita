@@ -9,11 +9,31 @@ big mods may still run out of memory.
 
 - Python 3.9 or newer (Windows, Linux or macOS) with Pillow: `python3 -m pip install --upgrade Pillow`.
 - FFmpeg (`ffmpeg` and `ffprobe`) on the PATH.
-- The mod, extracted (the folder that holds `module.ini`).
+- The mod, extracted (the folder that holds `module.ini`). Gekokujo and Anno Domini 1257 come as an `.exe`
+  installer: [7-Zip](https://www.7-zip.org) can open it like an archive, nothing has to be installed.
 - A folder with your own two OBB files, the ones the port's installer uses:
   `main.40.com.taleworlds.mbwarband.obb` and `patch.60.com.taleworlds.mbwarband.obb`. The first run
   extracts them there (about 800 MB, once).
 - This repository: on its GitHub page, Code > Download ZIP.
+
+## Will my mod work?
+
+The Android game's engine is at the level of PC Warband **1.158**.
+
+| The mod is made for | On the Vita |
+|---|---|
+| Warband 1.158 or older | best chance |
+| Warband 1.160 to 1.174 | maybe: these versions added commands the Android engine does not have. The engine skips them, so a feature can be missing or broken |
+| WSE (Warband Script Enhancer) | no |
+| The first Mount & Blade, With Fire & Sword, Bannerlord | no, these are other games |
+| Multiplayer | no, the port is single player only |
+
+The mod's page usually names the Warband version. To be sure, prepare the mod and look at **Missing
+operations** in its `REPORT.md`: 0 is best, and the six mods below have 0 to 9. The version of the mod
+itself matters too: Diplomacy 4.3 has 0, while the newer Diplomacy 4.litdum 1.7 has 41 (not tried).
+
+Size matters as well. The more troops, items and large scenes a mod has, the more likely the Vita runs
+out of memory. A mod that is not in the table below has not been tried by me.
 
 ## Prepare
 
@@ -40,7 +60,7 @@ What the tool does:
   pictures sharp, and lowers more textures until the total is close to Native's;
 - converts music and sounds to IMA ADPCM WAV.
 
-Options: `--native DIR`, `--slots KIND:A-B=C`, `--scene A=B,C`, `--keep-items`, `--tex-budget MB`, `--trees auto|mod|native`, `--no-trim`, `--slim-props`,
+Options: `--native DIR`, `--slots KIND:A-B=C`, `--scene A=B,C`, `--lang LANG=DIR` (adds a translation of the mod), `--keep-items`, `--tex-budget MB`, `--trees auto|mod|native`, `--no-trim`, `--slim-props`,
 `--no-audio`, `--no-tex`, `-j N`. Run the script without arguments for details.
 
 ## Tried mods
@@ -48,14 +68,20 @@ Options: `--native DIR`, `--slots KIND:A-B=C`, `--scene A=B,C`, `--keep-items`, 
 Each was started, played on the world map, in towns and in battles on a PS Vita 1000. None was played
 to the end.
 
-| Mod | Extra options |
-|---|---|
-| Diplomacy 4.3 | |
-| Nordların Yükselişi 1.3 | |
-| Rigale | |
-| Floris Mod Pack 2.55 | |
-| Gekokujo | |
-| Anno Domini 1257 1.13 | `--slots item:1500-1510=290` (without it the memory is not enough) |
+| Mod and page | File I tried | Extra options |
+|---|---|---|
+| [Diplomacy 4.3](https://www.nexusmods.com/mbwarband/mods/6044) | Diplomacy 4.3 - Mrcmod and bugfixes 1.3 | |
+| [Floris Mod Pack 2.55](https://www.nexusmods.com/mbwarband/mods/3489) | Floris GAMEPLAY Mod Pack v255 | |
+| [Rigale](https://forums.taleworlds.com/index.php?threads/rigale-v12-5-released-download-and-submods-follow-see-last-post.329046/) | Rigale CoF (12.4) | |
+| [Nordların Yükselişi](https://www.moddb.com/mods/nordlarn-ykselii-v12/downloads/v12) | v1.2 (its folder is named 1.3), the `wse` folder in the archive is not needed | |
+| [Gekokujo 3.0](https://www.nexusmods.com/mbwarband/mods/3816) | Gekokujo 3-0 Full Installer | see below (without it the walls of 11 towns and one castle do not fit in memory) |
+| [Anno Domini 1257 1.13](https://www.moddb.com/mods/anno-domini-1257/downloads/1257ad-version-113) | 1257AD_1.13.exe | `--slots item:1500-1510=290` (without it the memory is not enough) |
+
+Gekokujo: this gives the heaviest town walls a lighter layout from the same mod.
+
+```
+--scene town_2_walls=town_1_walls,town_7_walls,town_8_walls,town_9_walls,town_13_walls,town_14_walls,town_16_walls,town_21_walls,town_23_walls,town_25_walls,town_30_walls,castle_74_exterior
+```
 
 ## Install on the Vita
 
