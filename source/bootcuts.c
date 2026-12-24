@@ -98,7 +98,7 @@ static int interesting(const char *n) {
            !strncasecmp(n, "nogov", 5) || !strcasecmp(n, "nosavefast") || !strcasecmp(n, "nomusicfast") ||
            !strcasecmp(n, "nosaveasync") || /* savefast.c background save */
            !strcasecmp(n, "nocjk") || !strcasecmp(n, "nouimainfix") || /* lang.c, vtext.c Chinese */
-           !strcasecmp(n, "nohitch") || !strcasecmp(n, "noctlcheat") || !strcasecmp(n, "nopropbody") ||
+           !strcasecmp(n, "nohitch") || !strcasecmp(n, "hitch_ms") || !strcasecmp(n, "noctlcheat") || !strcasecmp(n, "nopropbody") ||
            /* modui.c: a module keeps its own game_variables.txt (nomodgv) / presentations.txt (nomodprsnt) */
            !strcasecmp(n, "nomodpack") || !strcasecmp(n, "nomodlist") || /* reimpl/io.c: a mod's folders not listed */
             !strcasecmp(n, "nomodmip") || !strcasecmp(n, "nomodflora") || !strcasecmp(n, "nomodquads") || !strcasecmp(n, "nomodgrid") || /* patch.c: a mod's plant LODs dropped as before */
@@ -169,13 +169,13 @@ static int interesting(const char *n) {
  *   install_repair  the user's installer repair (same as holding L+R);
  *   gov_mpbss_broken  not a switch but state: written by the game itself when an mpbss canary
  *                   changed (warband.c mpb_mark_broken), keeps that spill tier off on later boots;
- *   noshadowauto, reartouch, nofarcull, nofastscr  the player's switches (README);
+ *   noshadowauto, reartouch, nofarcull, nofastscr, nolordturns  the player's switches (README);
  *   the others      turn one of the memory savers off, to find the cause of a reported problem.
  * noloadprof, nohitch and nostrigprof always read as set: measurement-only parts, their tested off path. */
 int port_flag(const char *name) {
     static const char *const asked[] = { "install_repair", "gov_mpbss_broken", "noshadowauto", "reartouch", "nofarcull",
-                                         "nofastscr",      "noopwidth",        "novisout",     "noskinout", "noshadeout",
-                                         "nofacekeys",     "nopartypath" };
+                                         "nofastscr",      "nolordturns",      "noopwidth",    "novisout",  "noskinout",
+                                         "noshadeout",     "nofacekeys",       "nopartypath" };
     for (unsigned i = 0; i < sizeof(asked) / sizeof(asked[0]); i++)
         if (!strcasecmp(name, asked[i])) {
             char p[96];

@@ -15,6 +15,7 @@
  *   card    sceIoRead (game files) / sceIoPread / sceIoWrite: KB and ms of all threads (io.c, stallwd.c)
  *   r3d     the game thread's own time in Render3DEnvironment; wait = the rest of the interval
  * Log only, changes nothing. Off: ux0:data/warband/nohitch. At most 30 lines per minute.
+ * For measuring: a file hitch_ms with a number (20-149) in it is the limit instead of 150, up to 600 lines per minute.
  * Game::tick is hooked in every build, also with nohitch (perfgame3.c map morph cap: "map ran
  *   this frame").
  * ptick.c (exact Party::tick speedups) needs the Party::tick hook in every build: it is installed
@@ -22,6 +23,7 @@
  *   only with [hitch]. Game::tick passes its `this` to ptick.c (party slot order).
  */
 #include <stdint.h>
+#include <stdio.h>
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/processmgr.h>
 #include <so_util/so_util.h>
@@ -40,7 +42,7 @@ volatile int hz_on;
 volatile uint32_t hz_frame_no;
 volatile uint32_t hz_pread_b, hz_pread_us, hz_write_b, hz_write_us;
 
-#define HITCH_US 150000u
+static uint32_t hitch_us = 150000u;
 
 typedef struct {
     uint32_t us[HZ_N], n[HZ_N];
@@ -81,15 +83,15 @@ void hitch_frame(uint32_t r3d_us) {
     prev = cur;
     prev_t = now;
     have_prev = 1;
-    if (!was || dt < HITCH_US || port_in_setup)
+    if (!was || dt < hitch_us || port_in_setup)
         return;
     if (now - win_t > 60000000u) {
         if (dropped)
-            sceClibPrintf("[hitch] %u more frames over 150 ms not shown in the last minute\n", dropped);
+            sceClibPrintf("[hitch] %u more frames over %u ms not shown in the last minute\n", dropped, hitch_us / 1000);
         win_t = now;
         win_n = dropped = 0;
     }
-    if (++win_n > 30) {
+    if (++win_n > (hitch_us < 150000u ? 600 : 30)) {
         dropped++;
         return;
     }
@@ -177,6 +179,13 @@ void hitch_patch(void) {
         return;
     }
     party_orig = (void *)(p ? make_trampoline(p, (uintptr_t)&party_hook, px) : 0);
-    sceClibPrintf("[hitch] frames over 150 ms logged; Party::tick %s, Game::tick %s\n", party_orig ? "timed" : "NOT hooked",
-                  gtick_orig ? "timed" : "NOT hooked");
+    FILE *f = port_flag("hitch_ms") ? fopen(DATA_PATH "hitch_ms", "r") : NULL;
+    if (f) {
+        int v;
+        if (fscanf(f, "%d", &v) == 1 && v >= 20 && v < 150)
+            hitch_us = (uint32_t)v * 1000u;
+        fclose(f);
+    }
+    sceClibPrintf("[hitch] frames over %u ms logged; Party::tick %s, Game::tick %s\n", hitch_us / 1000,
+                  party_orig ? "timed" : "NOT hooked", gtick_orig ? "timed" : "NOT hooked");
 }

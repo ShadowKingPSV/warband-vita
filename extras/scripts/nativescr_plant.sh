@@ -12,7 +12,7 @@ caught=0
 missed=0
 while IFS='|' read -r file expr what; do
     [ -z "$file" ] && continue
-    cp "$src/nativescr.c" "$src/nativescr_gen.h" "$src/nativescr.h" "$w/"
+    cp "$src/nativescr.c" "$src"/nativescr*.h "$w/"
     sed -i "$expr" "$w/$file"
     if cmp -s "$src/$file" "$w/$file"; then
         echo "plant not applied: $what"

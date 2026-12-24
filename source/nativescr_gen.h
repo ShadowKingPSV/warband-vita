@@ -5383,6 +5383,8 @@ static int g_pow(NC *c, int np, const int64_t *p) {
     uint32_t asg_ = 0;
     int t_;
     int32_t n62, n65, n110, n129, n238, n269, n272;
+    static const powk_t pk_ = { 62, 0, { 21, 43, 91, 201 }, 35, 14, 21 };
+    int tab_, i_ = 0; /* tab_: the loops over all parties are done but for a few of them (pow_tab) */
     (void)np; (void)p; (void)v_; (void)asg_; (void)t_;
     /* 0: 23 L[0], 1 */
     L[0] = p[0];
@@ -5526,6 +5528,9 @@ o_60:
 o_61:
     /* 61: 3  */
     /* 62: 6 L[20], 14, 21 */
+    tab_ = pow_tab(c, &pk_, L[0], L[1], &L[3]);
+    CK;
+    if (tab_) goto o_65;
     n62 = 14;
     L[20] = (int64_t)n62;
     if (!(n62 < 21)) goto o_65;
@@ -5538,6 +5543,11 @@ o_63:
     if (n62 < 21) { L[20] = (int64_t)n62; goto o_63; }
 o_65:
     /* 65: 11 L[21] */
+    if (tab_) {
+        if ((i_ = pow_next(0, L[1])) < 0) goto o_108;
+        L[21] = pow_id(c, i_);
+        goto o_66;
+    }
     n65 = pfirst_from(c->g, 0);
     L[21] = (int64_t)n65;
     if (!(n65 < ld32(c->g + G_PIDN))) goto o_108;
@@ -5567,7 +5577,7 @@ o_74:
     goto o_81;
 o_77:
     /* 77: 1609 L[23], L[21] */
-    X(c, 77);
+    if (G_pword(c, 77, L[21], P_TEMPL, &v_)) L[23] = v_;
     CK;
     /* 78: 31 L[23], 35 */
     if (!(L[23] == 35)) goto o_80;
@@ -5634,6 +5644,11 @@ o_106:
     /* 106: 3  */
 o_107:
     /* 107: 3  */
+    if (tab_) {
+        if ((i_ = pow_next(i_ + 1, L[1])) < 0) goto o_108;
+        L[21] = pow_id(c, i_);
+        goto o_66;
+    }
     n65 = pnext(c->g, n65);
     if (n65 < ld32(c->g + G_PIDN)) { L[21] = (int64_t)n65; goto o_66; }
 o_108:
@@ -6929,21 +6944,22 @@ o_19:
 }
 
 /* table rows: name, key, op hash, params needed, function, locals used, string registers written (own and
- * native callees), position registers written, engine RNG, reads $cheat_mode (then: bytecode unless it is 0) */
+ * native callees), position registers written, engine RNG, the global $cheat_mode + 1 if it reads it (then:
+ * bytecode unless that is 0) */
 #define NSCR_GEN_ROWS \
-    NATG("npc_decision_checklist_evaluate_enemy_center_for_attack", "eval", 0xFA39E328U, 4, g_eval, 37, 0x100ULL, 0x0U, 0, 1), /* bytecode callees: -; reads before assignment possible: - */ \
-    NATG("calculate_center_assailability_score", "assail", 0x87B88644U, 3, g_assail, 52, 0x100ULL, 0x0U, 0, 1), /* bytecode callees: -; reads before assignment possible: op87:l11 op99:l11 op317:l32 op318:l45 op319:l46 */ \
+    NATG("npc_decision_checklist_evaluate_enemy_center_for_attack", "eval", 0xFA39E328U, 4, g_eval, 37, 0x100ULL, 0x0U, 0, 292), /* bytecode callees: -; reads before assignment possible: - */ \
+    NATG("calculate_center_assailability_score", "assail", 0x87B88644U, 3, g_assail, 52, 0x100ULL, 0x0U, 0, 292), /* bytecode callees: -; reads before assignment possible: op87:l11 op99:l11 op317:l32 op318:l45 op319:l46 */ \
     NATG("find_total_prosperity_score", "prosp", 0x467999FEU, 1, g_prosp, 9, 0x0ULL, 0x0U, 0, 0), /* bytecode callees: -; reads before assignment possible: - */ \
     NATG("party_calculate_strength", "strength", 0xEC7AD996U, 2, g_strength, 9, 0x0ULL, 0x0U, 0, 0), /* bytecode callees: -; reads before assignment possible: - */ \
     NATG("party_count_fit_for_battle", "fit", 0x4B11C057U, 1, g_fit, 6, 0x0ULL, 0x0U, 0, 0), /* bytecode callees: -; reads before assignment possible: - */ \
     NATG("party_get_ideal_size", "ideal", 0x32E7462AU, 1, g_ideal, 11, 0x0ULL, 0x0U, 0, 0), /* bytecode callees: -; reads before assignment possible: - */ \
-    NATG("npc_decision_checklist_party_ai", "partyai", 0xEE34A1D3U, 1, g_partyai, 126, 0x10033CC10ULL, 0x7U, 1, 1), /* bytecode callees: game_get_date_text; reads before assignment possible: op580:l57 op1061:l32 op1062:l33 */ \
-    NATG("find_center_to_defend", "defend", 0x670EF844U, 1, g_defend, 26, 0x100000000ULL, 0x0U, 0, 1), /* bytecode callees: -; reads before assignment possible: op131:l12 op141:l12 op155:l25 */ \
+    NATG("npc_decision_checklist_party_ai", "partyai", 0xEE34A1D3U, 1, g_partyai, 126, 0x10033CC10ULL, 0x7U, 1, 292), /* bytecode callees: game_get_date_text; reads before assignment possible: op580:l57 op1061:l32 op1062:l33 */ \
+    NATG("find_center_to_defend", "defend", 0x670EF844U, 1, g_defend, 26, 0x100000000ULL, 0x0U, 0, 292), /* bytecode callees: -; reads before assignment possible: op131:l12 op141:l12 op155:l25 */ \
     NATG("npc_decision_checklist_troop_follow_or_not", "follow", 0xE5DB7EE2U, 1, g_follow, 23, 0x18000ULL, 0x0U, 0, 0), /* bytecode callees: -; reads before assignment possible: op72:l7 op81:l7 op88:l7 op156:l7 op271:l21 */ \
     NATG("troop_get_relation_with_troop", "trel", 0x3CFD17D6U, 2, g_trel, 4, 0x0ULL, 0x0U, 0, 0), /* bytecode callees: -; reads before assignment possible: - */ \
     NATG("troop_get_player_relation", "prel", 0x52C6CDE4U, 1, g_prel, 4, 0x0ULL, 0x0U, 0, 0), /* bytecode callees: -; reads before assignment possible: - */ \
     NATG("diplomacy_faction_get_diplomatic_status_with_faction", "dipl", 0xE1C26EC8U, 2, g_dipl, 7, 0x0ULL, 0x0U, 0, 0), /* bytecode callees: -; reads before assignment possible: - */ \
-    NATG("npc_decision_checklist_peace_or_war", "pow", 0x01276CFCU, 3, g_pow, 53, 0x7D010ULL, 0x0U, 0, 1), /* bytecode callees: -; reads before assignment possible: op314:l40 */ \
+    NATG("npc_decision_checklist_peace_or_war", "pow", 0x01276CFCU, 3, g_pow, 53, 0x7D010ULL, 0x0U, 0, 292), /* bytecode callees: -; reads before assignment possible: op314:l40 */ \
     NATG("search_troop_prisoner_of_party", "prison", 0x9015988CU, 1, g_prison, 4, 0x0ULL, 0x0U, 0, 0), /* bytecode callees: -; reads before assignment possible: - */ \
     NATG("get_closest_center", "closest", 0xC9427DC6U, 1, g_closest, 4, 0x0ULL, 0x0U, 0, 0), /* bytecode callees: -; reads before assignment possible: - */ \
     NATG("get_troop_attached_party", "attached", 0xE9940A1BU, 1, g_attached, 3, 0x0ULL, 0x0U, 0, 0), /* bytecode callees: -; reads before assignment possible: - */ \
@@ -6954,7 +6970,7 @@ o_19:
     NATG("faction_get_number_of_armies", "armies", 0x565F182BU, 1, g_armies, 7, 0x0ULL, 0x0U, 0, 0), /* bytecode callees: -; reads before assignment possible: - */ \
     NATG("faction_recalculate_strength", "facstr", 0x4AC6C33BU, 1, g_facstr, 6, 0x0ULL, 0x0U, 0, 0), /* bytecode callees: -; reads before assignment possible: - */ \
     NATG("game_get_skill_modifier_for_troop", "skillmod", 0x1AEA7793U, 2, g_skillmod, 3, 0x0ULL, 0x0U, 0, 0), /* bytecode callees: get_troop_item_amount; reads before assignment possible: - */ \
-    NATG("find_center_to_attack_alt", "fcatk", 0xFF253A14U, 3, g_fcatk, 7, 0x100ULL, 0x0U, 0, 1), /* bytecode callees: -; reads before assignment possible: - */ \
+    NATG("find_center_to_attack_alt", "fcatk", 0xFF253A14U, 3, g_fcatk, 7, 0x100ULL, 0x0U, 0, 292), /* bytecode callees: -; reads before assignment possible: - */ \
     NATG("init_ai_calculation", "initai", 0x5CAFF006U, 0, g_initai, 4, 0x0ULL, 0x0U, 0, 0), /* bytecode callees: -; reads before assignment possible: - */
 
 /* write sets (bytecode with all callees): name, registers, string registers, position registers, RNG, not

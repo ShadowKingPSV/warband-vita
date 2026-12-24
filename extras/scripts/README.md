@@ -17,7 +17,7 @@ Used when building the port from source (see `BUILDING.md`).
 | `make_vglyph.py` | Draws the PS Vita button pictures (`vglyph/*.dds`) from scratch. |
 | `make_instfont.py` | Generates `source/install/instfont.h`, the installer's bitmap font (DejaVu Sans). |
 | `make_launchfont.py` | Generates `source/launchfont.h`, the settings screen's bitmap font (EB Garamond). |
-| `nscr_gen.py` | Generates `source/nativescr_gen.h` from your own `Modules/Native/scripts.txt`. |
+| `nscr_gen.py` | Generates `source/nativescr_gen.h` from your own `Modules/Native/scripts.txt`, and with `--mods <Modules/A> <Modules/B> ...` `source/nativescr_mod.h` (the scripts that stopped the world map longest, as those modules have them). |
 | `make_texpack.py`, `make_hgpack.py`, `make_sndpack.py`, `make_glslpack.py`, `make_vtex.py` | Host-side versions of steps the installer now runs on the Vita. Their outputs are reference data for `make_install_meta.sh` and the host tests. |
 
 ## Log and analysis tools

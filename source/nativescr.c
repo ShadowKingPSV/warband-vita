@@ -71,6 +71,9 @@
  * a bytecode script call) is undone (slots, globals, registers, string and position registers, the
  * random seed) and the bytecode runs the call. Their debug paths ($cheat_mode != 0) stay bytecode.
  *
+ * Other modules: nativescr_mod.h has the same for what stopped the world map longest in the modules the port was
+ * tried with (daily war and peace decisions, prices, production), made by the same generator from their own scripts.
+ *
  * Module check: at the first call (and when the script table changes) each script is found by name and
  * its in-memory ops (opcode, param count, params) hashed (FNV-1a); a different hash (a mod) leaves it
  * bytecode. Switches (ux0:data/warband/): nonativescr (all off), nonativescr_<key> (one off),
@@ -129,6 +132,8 @@ float sqrtf_vfp(float x); /* perfgame2.c: the engine's sqrtf */
 #define P_POS 304
 #define P_FAC 496
 #define P_SLOTS 21376
+#define P_TEMPL 524
+#define P_TERRAIN 21284
 #define P_STK 568
 #define P_NSTK 580
 #define STK_SZ 32
@@ -137,6 +142,8 @@ float sqrtf_vfp(float x); /* perfgame2.c: the engine's sqrtf */
 #define T_FAC 612
 #define T_LEVEL 712
 #define T_SLOTS 4024
+#define I_SZ 3120
+#define I_SLOTS 500
 #define F_SZ 3228
 #define F_REL 300
 #define F_SLOTS 840
@@ -151,7 +158,7 @@ float sqrtf_vfp(float x); /* perfgame2.c: the engine's sqrtf */
 #include "opwidth.h"
 
 uintptr_t nscr_ret_call, nscr_ret_game;
-static uint8_t *a_cur_game, *a_basic, *a_smgr, *a_flags;
+static uint8_t *a_cur_game, *a_basic, *a_smgr, *a_flags, *a_items, *a_nitems;
 typedef int (*run_op_t)(void *blk, int64_t *locals, const int *k, const int *ctx);
 typedef int (*run_aux_t)(void *blk, int ctx, int depth, const int *np, const int64_t *p, int unused);
 typedef void (*ensure_t)(void *vec, const int *n);
@@ -302,12 +309,14 @@ typedef struct {
     int u0, sp0, pp0; /* log, string copies, position copies at entry */
     uint32_t lr[4], ls[4], lp[4]; /* registers, string / position registers logged by this frame */
     int lseed;
+    int go_on; /* 1: a bytecode script it calls does not stop the run (nscall); 2: one ran, nothing before is undone */
     int64_t L[NL];
 } NC;
 
 static cell_t *undo;
 static int undo_n;
 static int lg; /* writes are logged */
+static uint32_t pt_epoch; /* counts the times something else than our C code ran: see pow_tab */
 static int v_abort, v_abort_op, v_why;
 static uint32_t wseq; /* counts writes: a frame that wrote nothing since its entry may still bail */
 static NC *cur;       /* the frame that logs */
@@ -490,6 +499,32 @@ static void undo_to(int u, int sp, int pp) {
 }
 static void undo_all(void) {
     undo_to(0, 0, 0);
+}
+/* A finished frame's part of the log (from u0) becomes the part of the frame around it (from its own u0): a cell that is
+ * there already keeps that older value and the later entry goes, or 400 decisions in one run would fill the log. */
+static void log_merge(int from, int u0, int sp, int pp) {
+    static int seen[256]; /* where a cell was last found: checked before it is used */
+    int n = u0;
+    for (int i = u0; i < undo_n; i++) {
+        cell_t e = undo[i];
+        int *h = &seen[((uint32_t)e.kind * 37u + (uint32_t)e.a * 5u + (uint32_t)e.b * 131u) & 255u];
+        if (*h >= from && *h < n && undo[*h].kind == e.kind && undo[*h].a == e.a && undo[*h].b == e.b)
+            continue;
+        if (e.kind == K_S) {
+            int len = (int)strlen(spool + e.v) + 1;
+            memmove(spool + sp, spool + e.v, (size_t)len);
+            e.v = sp;
+            sp += len;
+        } else if (e.kind == K_POS) {
+            memmove(ppool + pp * POS_SZ, ppool + e.v * POS_SZ, POS_SZ);
+            e.v = pp++;
+        }
+        *h = n;
+        undo[n++] = e;
+    }
+    undo_n = n;
+    spool_n = sp;
+    ppool_n = pp;
 }
 
 static inline const uint8_t *opat(const NC *c, int k) {
@@ -1811,6 +1846,7 @@ static int G_mod(NC *c, int k, int64_t a, int64_t b, int64_t *v) { /* store_mod 
     *v = a % b;
     return 1;
 }
+static uint32_t pt_run; /* pt_epoch when the table of pow_tab was made */
 static void G_pset(NC *c, int k, int64_t id, int64_t s, int64_t v) { /* party_set_slot */
     uint8_t *p = pvalid(c->g, (uint32_t)id);
     if (!p || !slot_ok(s)) {
@@ -1819,6 +1855,8 @@ static void G_pset(NC *c, int k, int64_t id, int64_t s, int64_t v) { /* party_se
     }
     if (!log_w(K_P, (int32_t)id, (int32_t)s, lg ? pslot(p, (uint32_t)s) : 0))
         return;
+    if (s == 0 || s == 56) /* what 1257 AD's table depends on */
+        pt_run = 0;
     pset_raw(p, (uint32_t)s, v);
 }
 static void G_fset(NC *c, int k, int64_t f, int64_t s, int64_t v) { /* faction_set_slot */
@@ -1917,6 +1955,30 @@ static int G_stack(NC *c, int k, int64_t id, int64_t i, int off, int64_t *v) {
     *v = ld32(ldp(p + P_STK) + STK_SZ * (uint32_t)i + off);
     return 1;
 }
+static int G_pword(NC *c, int k, int64_t id, int off, int64_t *v) { /* party_get_current_terrain, party_get_template_id */
+    uint8_t *p = pvalid(c->g, (uint32_t)id);
+    if (!p)
+        return FB(c, k), 0;
+    *v = ld32(p + off);
+    return 1;
+}
+static uint8_t *G_item(int64_t id) {
+    int32_t i = (int32_t)id;
+    return i >= 0 && i < ld32(a_nitems) ? ldp(a_items) + i * I_SZ : NULL;
+}
+static int G_iget(NC *c, int k, int64_t id, int64_t s, int64_t *v) { /* item_get_slot */
+    uint8_t *p = G_item(id);
+    if (!p || !slot_ok(s))
+        return FB(c, k), 0;
+    *v = vec_get(p + I_SLOTS, (uint32_t)s);
+    return 1;
+}
+static int G_islot_ge(NC *c, int k, int64_t id, int64_t s, int64_t v) { /* item_slot_ge */
+    uint8_t *p = G_item(id);
+    if (!p || !slot_ok(s))
+        return FBC(c, k);
+    return vec_get(p + I_SLOTS, (uint32_t)s) >= v;
+}
 /* party_get_attached_to (0x173a50): the party validated (0x196858), int32 at +612 */
 static int G_attached(NC *c, int k, int64_t id, int64_t *v) {
     uint8_t *p = pvalid(c->g, (uint32_t)id);
@@ -1991,7 +2053,126 @@ static int G_fslot_ge(NC *c, int k, int64_t f, int64_t s, int64_t v) {
     return vec_get(fr + F_SLOTS, (uint32_t)s) >= v;
 }
 
+/* ---- npc_decision_checklist_peace_or_war: every party counted, every pair of kingdoms -------------
+ * Each decision counts all parties again (faction slot 12: how much each kingdom has), and in Gekokujo
+ * randomly_start_war_peace_new asks for some 400 decisions a day: 1.4 s of 900 parties read 400 times. No script that
+ * runs in C adds or removes a party or changes its faction, so until something else runs (pt_epoch) a table of the parties
+ * stays true: what each faction's parties add together, and for which parties the generated loop body has more to do
+ * (those of the second kingdom; in 1257 AD those without a known strength). The body runs only for these. */
+typedef struct {
+    int op;             /* the loop that sets slot 12 to 0 (before the one over the parties) */
+    int by_type;        /* 0: 3 a town, 2 a castle, 1 a village, 2 a party of template tmpl; 1: slot 56 (strength) by slot 0 */
+    int32_t cen[4], tmpl;
+    int32_t f0, f1;     /* the kingdoms */
+} powk_t;
+#define PT_MAX 4096
+#define PT_BODY 128 /* the body runs for it in every decision */
+#define PT_NONE 255
+static uint8_t pt_key[PT_MAX]; /* by pool index: its faction (+ PT_BODY) */
+static int64_t pt_sum[128];    /* by faction: the parties without PT_BODY */
+static int pt_n, pt_off;
+static uint32_t pt_made, pt_used; /* (log) */
+static const powk_t *pt_k;
+static int pow_build(const uint8_t *g, const powk_t *k) {
+    int n = ld32(g + G_PCOUNT), cen = 0;
+    int32_t idn = ld32(g + G_PIDN);
+    pt_run = 0;
+    if (n > PT_MAX || k->f1 > 127 || k->f1 > ld32(g + G_NFACS))
+        return 0;
+    memset(pt_sum, 0, sizeof(pt_sum));
+    for (int i = 0; i < n; i++) {
+        const uint8_t *p = pat(g, i);
+        if ((i & 15) < 13) { /* the next ones of the same page */
+            __builtin_prefetch(p + 3 * P_SZ + P_ACTIVE);
+            __builtin_prefetch(p + 3 * P_SZ + P_FAC);
+            __builtin_prefetch(p + 3 * P_SZ + P_TEMPL);
+        }
+        pt_key[i] = PT_NONE;
+        if (ld32(p + P_ACTIVE) != 1)
+            continue;
+        int32_t id = ld32(p + P_ID), f = ld32(p + P_FAC), body = 0;
+        if (id < 0 || id >= idn || f < 0 || f >= 127)
+            return 0;
+        int64_t v = 0;
+        int in = id >= k->cen[0] && id < k->cen[3];
+        cen += in;
+        if (!k->by_type) {
+            if (in)
+                v = id < k->cen[1] ? 3 : id < k->cen[2] ? 2 : 1;
+            else if (ld32(p + P_TEMPL) == k->tmpl)
+                v = 2;
+        } else if (f >= k->f0 && f < k->f1) {
+            int64_t t = pslot(p, 0);
+            if (t == 2 || t == 3 || t == 13 || t == 31 || t == 7) {
+                v = pslot(p, 56);
+                body = v <= 0 ? PT_BODY : 0;
+            }
+        }
+        pt_key[i] = (uint8_t)(f | body);
+        if (!body)
+            pt_sum[f] += v;
+    }
+    if (cen != k->cen[3] - k->cen[0]) /* the bodies' loops over centers expect them all */
+        return 0;
+    pt_n = n;
+    pt_k = k;
+    pt_run = pt_epoch;
+    pt_made++;
+    return 1;
+}
+/* 1: slot 12 of the kingdoms and *own (the first kingdom's parties) are as after both loops without the parties pow_next
+ * gives; 0: nothing done, the loops run */
+static int pow_tab(NC *c, const powk_t *k, int64_t self, int64_t other, int64_t *own) {
+    if (!lg || v_abort || pt_off || self < 0 || self >= 127 || other < 0 || other >= 127)
+        return 0;
+    if ((pt_run != pt_epoch || pt_k != k) && !pow_build(c->g, k))
+        return 0;
+    for (int f = k->f0; f < k->f1; f++) {
+        int64_t v = f == other ? 0 : pt_sum[f];
+        if (vec_get(fat(c->g, f) + F_SLOTS, 12) != v)
+            G_fset(c, k->op, f, 12, v);
+    }
+    if (self != other)
+        *own += pt_sum[self];
+    pt_used++;
+    return 1;
+}
+static int pow_next(int i, int64_t other) { /* pool index of the next party for the body, -1: none */
+    for (; i < pt_n; i++)
+        if (pt_key[i] == other || (pt_key[i] >= PT_BODY && pt_key[i] != PT_NONE))
+            return i;
+    return -1;
+}
+static inline int64_t pow_id(const NC *c, int i) {
+    return ld32(pat(c->g, i) + P_ID);
+}
+/* the inner loop over the kingdoms b other than a: reg0 = days left in a's treaty with b (a's slot s0 + b - f0); b's
+ * strength (slot 12) * mul / div counts for n60 and n40 with more than 60 days, for n40 with more than 40 */
+static int pow_ties(NC *c, int k, int64_t a, int f0, int f1, int s0, int mul, int div, int64_t *str, int64_t *n60, int64_t *n40) {
+    const uint8_t *fa = fat(c->g, a);
+    if (!fa || f0 < 0 || f1 > ld32(c->g + G_NFACS))
+        return FB(c, k), 0;
+    int64_t r = REG(0);
+    for (int b = f0; b < f1; b++) {
+        if (b == a)
+            continue;
+        *str = vec_get(fat(c->g, b) + F_SLOTS, 12);
+        r = vec_get(fa + F_SLOTS, (uint32_t)(s0 + b - f0));
+        if (r > 40) {
+            int64_t m = MUL64(*str, mul);
+            int over60 = r > 60;
+            r = m == (int32_t)m ? (int32_t)m / div : m / div;
+            if (over60)
+                *n60 = ADD64(*n60, r);
+            *n40 = ADD64(*n40, r);
+        }
+    }
+    REG_SET(0, r);
+    return 1;
+}
+
 #include "nativescr_gen.h"
+#include "nativescr_mod.h"
 
 /* init_ai_calculation (generated g_initai) with the pcs table of pcsb (see pcsb_build) */
 static int n_initai(NC *c, int np, const int64_t *p) {
@@ -2023,7 +2204,7 @@ typedef struct {
     int nloc;  /* locals used */
     uint64_t smask; /* string registers it (or its native callees) can write */
     uint32_t pmask; /* position registers (information) */
-    int rng, cheat; /* uses the engine RNG; reads $cheat_mode (then: runs only with $cheat_mode 0) */
+    int rng, cheat; /* uses the engine RNG; reads $cheat_mode: its index + 1 (then: runs only with $cheat_mode 0) */
     int gen;   /* generated (log always on) */
     int sid;   /* index in the module's script table, -1 not found / differs */
     int off;   /* switch */
@@ -2037,11 +2218,18 @@ typedef struct {
     uint32_t rer_win, rer[W_NWHY]; /* called from C: could not finish, ran as bytecode inside the log */
     const wset_t *w; /* what its bytecode can change */
     int (*bind)(const uint8_t *blk); /* written for every module's numbers: takes them, 0 = not as expected */
+    int in;           /* a module's: the script written in place in this one (-1: none) and its hash */
+    uint32_t in_hash;
+    int mod;          /* a module's (nativescr_mod.h) */
+    int go_on;        /* goes on in C after a bytecode script it calls (it reads no local before setting it) */
     int scope; /* runs as bytecode, the pcs calls inside it use the table (init_ai_calculation of a module) */
 } nat_t;
 #define NATB(nm, k, np, f, b) { .name = nm, .key = k, .need = np, .fn = f, .nloc = 32, .sid = -1, .bind = b }
 #define NATG(nm, k, h, np, f, nl, sm, pm, r, ch) \
-    { .name = nm, .key = k, .hash = h, .need = np, .fn = f, .nloc = nl, .smask = sm, .pmask = pm, .rng = r, .cheat = ch, .gen = 1, .sid = -1 }
+    { .name = nm, .key = k, .hash = h, .need = np, .fn = f, .nloc = nl, .smask = sm, .pmask = pm, .rng = r, .cheat = ch, .gen = 1, .sid = -1, .in = -1 }
+#define NATM(nm, k, h, np, f, nl, sm, pm, r, ch, i, ih, go)                                                             \
+    { .name = nm, .key = k, .hash = h, .need = np, .fn = f, .nloc = nl, .smask = sm, .pmask = pm, .rng = r, .cheat = ch, \
+      .gen = 1, .sid = -1, .in = i, .in_hash = ih, .mod = 1, .go_on = go }
 static nat_t nat[] = {
     NATB("party_calculate_and_set_nearby_friend_enemy_follower_strengths", "pcs", 1, n_pcs, bind_pcs),
     NATB("process_alarms", "alarms", 0, n_alarms, bind_alarms),
@@ -2049,6 +2237,7 @@ static nat_t nat[] = {
     NATB("troop_get_family_relation_to_troop", "family", 2, n_family, bind_family),
     NATB("get_kingdom_lady_social_determinants", "lady", 1, n_lady, bind_lady),
     NSCR_GEN_ROWS
+    NSCR_MOD_ROWS
 };
 #define NNAT ((int)(sizeof(nat) / sizeof(nat[0])))
 /* init_ai_calculation runs with the pcsb table (n_initai around the generated g_initai) */
@@ -2062,7 +2251,8 @@ static int on;
 static uint8_t *tab_scripts; /* script table the ids were found in */
 static int tab_count;
 #define SIDMAX 4096
-static int8_t sid_nat[SIDMAX]; /* script id -> nat index + 1 (0: none) */
+_Static_assert(sizeof(nat) / sizeof(nat[0]) < 256, "sid_nat");
+static uint8_t sid_nat[SIDMAX]; /* script id -> nat index + 1 (0: none) */
 
 static uint32_t fnv(uint32_t h, uint32_t w) {
     for (int b = 0; b < 4; b++) {
@@ -2156,8 +2346,14 @@ int nscr_table_same(void) {
 #endif
 
 static void module_check(uint8_t *scripts, int count) {
-    char b[2000];
-    int len = SNPRINTF(b, sizeof(b), "[nscr] module scripts (%d):", count);
+    char b[1600], u[900];
+    int len = SNPRINTF(b, sizeof(b), "[nscr] module scripts (%d):", count), ul = 0, native = 1;
+    u[0] = 0;
+#define SAY(b, len, ...)                                                    \
+    do {                                                                    \
+        if (len < (int)sizeof(b) - 1)                                       \
+            len += SNPRINTF(b + len, sizeof(b) - (unsigned)len, __VA_ARGS__); \
+    } while (0)
     tab_scripts = scripts;
     tab_count = count;
     memset(sid_nat, 0, sizeof(sid_nat));
@@ -2171,29 +2367,37 @@ static void module_check(uint8_t *scripts, int count) {
         t->scope = 0;
         int found = script_find(scripts, count, t->name);
         if (found < 0 || found >= SIDMAX) {
-            len += SNPRINTF(b + len, sizeof(b) - len, " %s missing;", t->key);
+            native &= t->mod;
+            if (!t->mod)
+                SAY(u, ul, " %s missing;", t->key);
             continue;
         }
         uint32_t h = blk_hash(sc_blk(scripts, found));
         if (t->bind) {
             if (!form_known(scripts, count, found, t->key) || !t->bind(sc_blk(scripts, found))) {
-                len += SNPRINTF(b + len, sizeof(b) - len, " %s #%d not a known form (%08X): bytecode;", t->key, found,
-                                (unsigned)h);
+                SAY(u, ul, " %s #%d not a known form (%08X);", t->key, found, (unsigned)h);
                 continue;
             }
-        } else if (h != t->hash && t->fn == n_initai && form_known(scripts, count, found, "init"))
+        } else if (h != t->hash && t->fn == n_initai && form_known(scripts, count, found, "init")) {
             t->scope = 1;
-        else if (h != t->hash) {
-            len += SNPRINTF(b + len, sizeof(b) - len, " %s #%d hash %08X, written for %08X: bytecode;", t->key, found,
-                            (unsigned)h, (unsigned)t->hash);
+            native = 0;
+        } else if (h != t->hash || (t->in >= 0 && (t->in >= count || blk_hash(sc_blk(scripts, t->in)) != t->in_hash))) {
+            native &= t->mod;
+            if (!t->mod)
+                SAY(u, ul, " %s %08X", t->key, (unsigned)h);
             continue;
         }
         t->sid = found;
-        sid_nat[found] = (int8_t)(k + 1);
-        len += SNPRINTF(b + len, sizeof(b) - len, " %s #%d ok%s%s;", t->key, found, t->scope ? " (bytecode, pcs table)" : "",
-                        t->off ? " (switched off)" : "");
+        sid_nat[found] = (uint8_t)(k + 1);
+        SAY(b, len, " %s #%d%s%s;", t->key, found, t->scope ? " (bytecode, pcs table)" : "", t->off ? " (switched off)" : "");
     }
-    LOG("%s\n", b);
+    /* the write sets are those of Native's scripts with all they call */
+    for (int k = 0; k < NNAT && !native; k++)
+        nat[k].w = NULL;
+    LOG("%s in C\n", b);
+    if (ul)
+        LOG("[nscr] not as in Native:%s\n", u);
+#undef SAY
 #ifndef NSCR_HOST
     late_check(scripts, count);
 #endif
@@ -2226,7 +2430,7 @@ static int pre_ok(const nat_t *t, int np) {
         return 0;
     if (t->fn == n_lady && GLOB(kl.cheat) == 2)
         return 0;
-    if (t->cheat && GLOB(GV_cheat_mode) != 0) /* generated: debug paths */
+    if (t->cheat && GLOB(t->cheat - 1) != 0) /* generated: debug paths */
         return 0;
     return 1;
 }
@@ -2249,6 +2453,7 @@ static int run_nat(nat_t *t, uint8_t *blk, int ctx, int depth, int np, const int
     memset(c.ls, 0, sizeof(c.ls));
     memset(c.lp, 0, sizeof(c.lp));
     c.lseed = 0;
+    c.go_on = t->go_on && !cur && lg && !verify;
     /* run_aux's start: no pending this_or_next chain, no error */
     a_flags[1] = 0;
     a_flags[2] = 0;
@@ -2262,6 +2467,8 @@ static int run_nat(nat_t *t, uint8_t *blk, int ctx, int depth, int np, const int
             undo_to(c.u0, c.sp0, c.pp0);
         return c.bail == 2 ? -2 : -1;
     }
+    if (prev && lg && !v_abort)
+        log_merge(prev->u0, c.u0, c.sp0, c.pp0);
     return r;
 }
 /* log what the bytecode of t (with all its callees) can change: then it can run inside the log */
@@ -2313,7 +2520,16 @@ static int nscall(NC *c, int k) {
     for (int j = 1; j < n; j++)
         a[j - 1] = evalp(c, ld64(op + 16 + 8 * j));
     nat_t *t = nat_sid(sid);
-    if (t && !t->scope && pre_ok(t, np)) {
+    if (t && !t->scope && pre_ok(t, np) && c->go_on == 2) { /* a run of its own */
+        lg_begin();
+        int r = run_nat(t, sc_blk(tab_scripts, sid), c->ctx, c->depth + 1, np, a);
+        if (r < 0 || v_abort)
+            undo_all();
+        r = v_abort ? -1 : r;
+        lg = v_abort = undo_n = spool_n = ppool_n = 0;
+        if (r >= 0)
+            return r;
+    } else if (t && !t->scope && pre_ok(t, np)) {
         int r = run_nat(t, sc_blk(tab_scripts, sid), c->ctx, c->depth + 1, np, a);
         if (v_abort)
             return 0;
@@ -2327,6 +2543,7 @@ static int nscall(NC *c, int k) {
             t->rer[rr_why]++;
             t->rer_win++;
             wseq++;
+            pt_epoch++;
             return f_run_aux(sc_blk(tab_scripts, sid), c->ctx, c->depth + 1, &np, a, 0);
         }
         if (can_bail(c)) {
@@ -2334,11 +2551,27 @@ static int nscall(NC *c, int k) {
             c->why = rr_why;
             return 0;
         }
-        if (lg) {
+        if (lg && !c->go_on) {
             stop(k, rr_why);
             return 0;
         }
         t->bails++; /* hand-written, log off: the callee runs as bytecode (it wrote nothing) */
+    }
+    if (c->go_on) {
+        /* A bytecode script cannot be undone. This frame goes on after it as the interpreter would: no log any more
+         * (nothing in it needs one: FB lets the engine run what it does not do itself), and each script it calls is
+         * a run of its own, in C or as bytecode. So a day with a new war does not cost all decisions twice. */
+        c->go_on = 2;
+        lg = v_abort = undo_n = spool_n = ppool_n = 0;
+        NC *me = cur;
+        cur = NULL;
+        wseq++;
+        pt_epoch++;
+        int r = f_run_aux(sc_blk(tab_scripts, sid), c->ctx, c->depth + 1, &np, a, 0);
+        cur = me;
+        lg = v_abort = 0;
+        pt_epoch++;
+        return r;
     }
     if (lg) { /* a bytecode script: not undoable */
         stop(k, W_BYTECODE);
@@ -2471,8 +2704,14 @@ static void mismatch(const char *what, int64_t cv, int64_t bv) {
 
 #ifndef NSCR_HOST
 #define TIMES_PATH "ux0:data/warband/nativescr_times.txt"
+static int key_first(int i) { /* the first of the same script in other modules */
+    int j = 0;
+    while (strcmp(nat[j].key, nat[i].key))
+        j++;
+    return j;
+}
 static void times_load(void) {
-    char b[1536];
+    char b[2400];
     SceUID fd = sceIoOpen(TIMES_PATH, SCE_O_RDONLY, 0);
     if (fd < 0)
         return;
@@ -2507,10 +2746,15 @@ static void times_load(void) {
     }
 }
 static void times_save(void) {
-    char b[1536];
+    char b[2400];
     int len = 0;
-    for (int i = 0; i < NNAT; i++) {
+    for (int i = 0; i < NNAT && len < (int)sizeof(b) - 64; i++) {
         nat_t *t = &nat[i];
+        if (key_first(i) != i)
+            continue;
+        for (int j = i; j < NNAT; j++) /* of a script several modules have: this module's */
+            if (nat[j].sid >= 0 && !strcmp(nat[j].key, nat[i].key))
+                t = &nat[j];
         uint32_t n = t->vn ? t->vn : t->f_n;
         uint32_t cc = t->vn ? (uint32_t)((uint64_t)t->v_c_us * 100 / t->vn) : t->f_c;
         uint32_t bc = t->vn ? (uint32_t)((uint64_t)t->v_bc_us * 100 / t->vn) : t->f_bc;
@@ -2549,6 +2793,11 @@ static void report(void) {
             LOG("[nscr] pcsb: %u calls in init_ai_calculation from the table, %u per call path\n",
                 (unsigned)(pcsb_calls - pcsb_old), (unsigned)pcsb_old);
         pcsb_calls = pcsb_old = pcsb_runs = 0;
+    }
+    if (pt_used) {
+        LOG("[nscr] party table of the war and peace decisions: made %u times for %u decisions\n", (unsigned)pt_made,
+            (unsigned)pt_used);
+        pt_made = pt_used = 0;
     }
     int any = 0;
     for (int i = 0; i < NNAT; i++) {
@@ -2669,6 +2918,7 @@ int nscr_pre(uint8_t *blk, int ctx, int depth, const int *npp, const int64_t *pa
      * logged, twice applied). Such calls stay bytecode. */
     if (t->gen && cur)
         return 0;
+    pt_epoch++;
     if (!verify) {
         if (t->gen)
             lg_begin();
@@ -2849,6 +3099,10 @@ static int bufs(void) { /* 0: no memory */
 }
 
 #ifdef NSCR_HOST
+void nscr_host_items(uint8_t *items, uint8_t *count) {
+    a_items = items;
+    a_nitems = count;
+}
 void nscr_host_setup(uint8_t *cur_game_var, uint8_t *basic, uint8_t *smgr, uint8_t *flags, uint8_t *seed, void *run_op,
                      void *run_aux, void *ensure, void *charp, void *sassign, int verify_on, const char *off_key) {
     a_cur_game = cur_game_var;
@@ -2938,6 +3192,14 @@ void nscr_init(int hooked) {
         { 0x173b60, 0xE5901264 }, /* party_get_attached_to: +612 */
         { 0x155838 + 4 * (2075 - 30), 0x0002A890 }, /* 2075 -> 0x1800c8 */
         { 0x1800e0, 0xE5801770 }, /* set_trigger_result: [basic_game + 1904] */
+        /* item slots, a party's terrain and template */
+        { 0x155838 + 4 * (527 - 30), 0x00009994 },  /* 527 -> 0x15f1cc */
+        { 0x15f240, 0xE3A03EC3 },                   /* item size 3120 */
+        { 0x15f24c, 0xE59201F4 },                   /* item slots +500 */
+        { 0x155838 + 4 * (1608 - 30), 0x00017EF4 }, /* 1608 -> 0x16d72c */
+        { 0x16d840, 0xE3052324 },                   /* party_get_current_terrain: +21284 */
+        { 0x155838 + 4 * (1609 - 30), 0x00018030 }, /* 1609 -> 0x16d868 */
+        { 0x16d980, 0xE590020C },                   /* party_get_template_id: +524 */
         { 0x70840, 0xEB04F3C3 },  /* Game::troop_get_skill_level: bl run_aux (game_get_skill_modifier_for_troop) */
         { 0x70854, 0xE5900770 },  /* reads the trigger result back */
     };
@@ -2949,6 +3211,8 @@ void nscr_init(int hooked) {
     a_basic = (uint8_t *)so_symbol(&so_mod, "basic_game");
     a_smgr = (uint8_t *)so_symbol(&so_mod, "script_manager");
     a_seed = (uint8_t *)so_symbol(&so_mod, "vc_rand_seed");
+    a_items = (uint8_t *)so_symbol(&so_mod, "item_kinds");
+    a_nitems = (uint8_t *)so_symbol(&so_mod, "num_item_kinds");
     uint8_t *cbn = (uint8_t *)so_symbol(&so_mod, "current_block_no");
     a_flags = cbn ? cbn + 4 : NULL; /* 0x3d9e38: +1 this_or_next chain, +2 error */
     f_ensure = (ensure_t)so_symbol(&so_mod, "_ZN11Custom_data11ensure_sizeERKi");
@@ -2964,7 +3228,7 @@ void nscr_init(int hooked) {
         why = w;
     } else if (!hooked)
         why = "run_aux not hooked";
-    else if (!a_cur_game || !a_basic || !a_smgr || !a_flags || !a_seed || !f_ensure || !f_charp || !f_sassign)
+    else if (!a_cur_game || !a_basic || !a_smgr || !a_flags || !a_seed || !a_items || !a_nitems || !f_ensure || !f_charp || !f_sassign)
         why = "engine symbols missing";
     if (why) {
         LOG("[nscr] native module scripts off: %s\n", why);
@@ -2975,23 +3239,30 @@ void nscr_init(int hooked) {
         LOG("[nscr] native module scripts off: no memory for the write log\n");
         return;
     }
-    char b[700];
+    char b[900];
     int len = 0, n = 0;
+    b[0] = 0;
     for (int i = 0; i < NNAT; i++) {
-        char sw[40];
-        sceClibSnprintf(sw, sizeof(sw), "nonativescr_%s", nat[i].key);
-        nat[i].off = port_flag(sw);
-        if (!nat[i].off)
-            n++;
-        len += sceClibSnprintf(b + len, sizeof(b) - len, " %s%s", nat[i].key, nat[i].off ? " (off)" : "");
+        int j = key_first(i);
+        if (j == i) {
+            char sw[40];
+            sceClibSnprintf(sw, sizeof(sw), "nonativescr_%s", nat[i].key);
+            nat[i].off = port_flag(sw);
+            if (len < (int)sizeof(b) - 1)
+                len += sceClibSnprintf(b + len, sizeof(b) - len, " %s%s", nat[i].key, nat[i].off ? " (off)" : "");
+        } else
+            nat[i].off = nat[j].off;
+        n += !nat[i].off;
     }
     nat_fixup();
     pcsb_off = port_flag("nonativescr_pcsb");
+    pt_off = port_flag("nonativescr_powtab");
 #ifndef WARBAND_RELEASE
     pcsb_chk = port_flag("pcsbchk");
 #endif
-    len += sceClibSnprintf(b + len, sizeof(b) - len, "; C81 pcs table in init %s%s", pcsb_off ? "off" : "on",
-                           pcsb_chk ? " + pcsbchk" : "");
+    if (len < (int)sizeof(b) - 1)
+        sceClibSnprintf(b + len, sizeof(b) - len, "; C81 pcs table in init %s%s", pcsb_off ? "off" : "on",
+                        pcsb_chk ? " + pcsbchk" : "");
     times_load();
     nscr_ret_call = so_mod.text_base + 0x1ae1bc;
     nscr_ret_game = so_mod.text_base + 0x70844; /* the engine's call of game_get_skill_modifier_for_troop */
