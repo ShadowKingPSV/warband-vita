@@ -61,6 +61,16 @@
  * guard an entry is not treated as pending when its stamp is no longer the one it was deferred with,
  * or when the clock is now earlier than the clock of its first deferral.
  *
+ * The lords' decisions (modules only). Triggers are spread, but one trigger cannot be split, and in one of them (every
+ * few hours, and whenever something changes in the war) each kingdom and then each lord decides what to do next.
+ * Native has 149 lords, the modules 155-560: Gekokujo 480 ms in one frame, Rigale up to 1 s. Each of these calls
+ * (decide_faction_ai kingdom, calculate_troop_ai lord) takes one parameter, looks at the world itself, always
+ * succeeds, and its caller reads nothing after it (nativescr.c checks the callers and the lords' script against the
+ * known ones). So when the managed call has used LT_FIRST_US, further ones go into a queue and count as done; the next
+ * map ticks take them from it in the same order, LT_US a frame: some 20 frames in which one lord after the other makes
+ * up his mind instead of one long halt. A call that already waits is not queued again. A loaded game or another
+ * module empties the queue (those lords decide at the next round). Off: nolordturns.
+ *
  * Lines: "[strig] spread from frame F: ..." when a backlog starts, "[strig] spread done ..." when it
  * is empty again (at most 20 lines per minute); hitch.c adds "defer N, backlog B, wait W fr".
  * Off: ux0:data/warband/nostrigspread (the hooks then behave as the engine does).
@@ -94,6 +104,8 @@
 #include "strigspread.h"
 #include "longscript.h"
 #include "opwidth.h"
+#include "nativescr.h"
+#include "fastscr.h"
 
 extern so_module so_mod;
 
@@ -539,6 +551,80 @@ static void sp_init(int hooks_ok, int code_ok) {
                   SP_SLOW_US / 1000, rop_orig ? "on" : "OFF (run_op not hooked)", th >= 0 ? "on" : "OFF");
 }
 
+/* ---- lords in turns ------------------------------------------------------------------------- */
+#define LT_FIRST_US 6000u /* managed tick time of this frame before calls go into the queue */
+#define LT_US 8000u       /* ... and for taking them out again */
+#define LT_MAX 1024
+#define LT_IDS 4096
+int ss_late_on;
+static int lt_off, lt_run;
+static uint8_t *lt_blk[2]; /* calculate_troop_ai, decide_faction_ai */
+static uint16_t lt_q[LT_MAX]; /* bit 15: which, below: its parameter */
+static uint8_t lt_in[2][LT_IDS / 8]; /* waiting */
+static int lt_h, lt_n, lt_ctx, lt_depth;
+static uint32_t lt_put, lt_fr, lt_long; /* this round: calls put off, first frame, longest frame */
+
+static void lt_clear(void) {
+    lt_h = lt_n = 0;
+    lt_put = 0;
+    memset(lt_in, 0, sizeof(lt_in));
+}
+void ss_late_set(uint8_t *lord, uint8_t *kingdom) {
+    lt_clear();
+    int ok = ss_on && !lt_off && fastscr_plain() && lord && kingdom;
+    lt_blk[0] = ok ? lord : NULL;
+    lt_blk[1] = ok ? kingdom : NULL;
+    if (ok)
+        sceClibPrintf("[strig] the lords of this module decide in turns: %u ms a frame (nolordturns)\n", LT_US / 1000);
+}
+int ss_late(uint8_t *blk, int ctx, int dep, int np, const int64_t *a) {
+    int w = blk == lt_blk[1];
+    if ((!w && blk != lt_blk[0]) || lt_run || depth != m_level || np != 1 || a[0] < 0 || a[0] >= LT_IDS)
+        return 0;
+    int id = (int)a[0];
+    if (lt_in[w][id >> 3] >> (id & 7) & 1)
+        return 1;
+    if (lt_n == LT_MAX || (!lt_n && f_used_us + (sceKernelGetProcessTimeLow() - m_t0) < LT_FIRST_US))
+        return 0;
+    if (!lt_put++) {
+        lt_fr = FRAME();
+        lt_long = 0;
+    }
+    lt_q[(lt_h + lt_n++) % LT_MAX] = (uint16_t)(w << 15 | id);
+    lt_in[w][id >> 3] |= (uint8_t)(1u << (id & 7));
+    lt_ctx = ctx;
+    lt_depth = dep;
+    return 1;
+}
+static void lt_tick(void) {
+    if (!nscr_table_same()) {
+        lt_clear();
+        return;
+    }
+    if (f_used_us >= LT_US) /* a second tick in one frame */
+        return;
+    lt_run = 1;
+    uint32_t us;
+    do {
+        unsigned e = lt_q[lt_h], w = e >> 15, id = e & 0x7fff;
+        lt_h = (lt_h + 1) % LT_MAX;
+        lt_n--;
+        lt_in[w][id >> 3] &= (uint8_t)~(1u << (id & 7));
+        int64_t a = id;
+        fastscr_late(lt_blk[w], lt_ctx, lt_depth, 1, &a);
+        us = sceKernelGetProcessTimeLow() - m_t0;
+    } while (lt_n && f_used_us + us < LT_US);
+    lt_run = 0;
+    if (us > lt_long)
+        lt_long = us;
+    if (!lt_n && lt_put) {
+        if (line_ok())
+            sceClibPrintf("[strig] lords in turns: %u decisions over %u frames, longest %u ms\n", (unsigned)lt_put,
+                          (unsigned)(FRAME() - lt_fr), (unsigned)(lt_long / 1000));
+        lt_put = 0;
+    }
+}
+
 int ss_tick_enter(uint8_t *list, int ev, uintptr_t ret) {
     if (sp_on && ret == sp_ret_gtick)
         sp_tick(list);
@@ -566,6 +652,7 @@ int ss_tick_enter(uint8_t *list, int ev, uintptr_t ret) {
             ep_stale++;
         memset(pend, 0, sizeof(pend));
         pend_n = 0;
+        lt_clear();
         clk_call = 0;
         clk_step = -1;
         load_seen = load_gen;
@@ -595,6 +682,9 @@ int ss_tick_enter(uint8_t *list, int ev, uintptr_t ret) {
     m_runs = m_defers = 0;
     m_backlog0 = pend_n;
     m_t0 = sceKernelGetProcessTimeLow();
+    if (lt_n)
+        lt_tick();
+    ss_late_on = lt_blk[0] != NULL;
     return 1;
 }
 
@@ -701,6 +791,7 @@ void ss_tick_leave(int managed) {
     depth--;
     if (!managed)
         return;
+    ss_late_on = 0;
     uint32_t us = sceKernelGetProcessTimeLow() - m_t0;
     f_used_us += us;
     m_level = 0;
@@ -766,6 +857,7 @@ void ss_init(int hooks_ok) {
             bad = k + 1;
     /* the profile needs the same code and hooks, not the spreading */
     sp_init(hooks_ok, !bad);
+    lt_off = port_flag("nolordturns");
     if (port_flag("nostrigspread")) {
         sceClibPrintf("[strig] spreading off (nostrigspread)\n");
         return;

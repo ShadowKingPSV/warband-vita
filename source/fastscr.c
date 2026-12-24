@@ -109,11 +109,18 @@ typedef float __attribute__((may_alias)) f32a;
 #define P_STK 568
 #define P_NSTK 580
 #define P_ATT 612
+#define P_TEMPL 524
+#define P_ICON 560 /* byte */
+#define P_AIBEH 644
+#define P_AIOBJ 648
+#define P_AT 704 /* 8: in the town or castle of the next word */
+#define P_TERRAIN 21284
 #define P_SLOTS 21376
 #define T_SZ 4040
 #define T_FLAGS 584
 #define T_FAC 612
 #define T_LEVEL 712
+#define T_MOUNT 4008 /* the horse it rides, < 0 none */
 #define F_SZ 3228
 #define F_REL 300
 #define M_AGEND 4 /* mission: agent pool end (loops), count for the id check, chunks */
@@ -165,8 +172,8 @@ int fastscr_busy;
     X(ENG) X(TRY) X(ELSE) X(END) X(FOR) X(FORB) X(FORP) X(FORA) X(EFOR) X(EFORB) X(EFORP) X(EFORA) X(CALL) X(SP)    \
     X(SPN) X(GE) X(EQ) X(GT) X(BETW) X(PACT) X(HERO) X(VSET) X(VGET) X(VEQ) X(VGE) X(SET) X(ADD) X(SUB) X(MUL)      \
     X(DIV) X(MOD) X(MIN) X(MAX) X(CLAMP) X(ABS) X(OR) X(AND) X(SADD) X(SSUB) X(SMUL) X(SDIV) X(SMOD) X(SOR) X(SAND) \
-    X(RND) X(RNDR) X(LEVEL) X(TFAC) X(TTYPE) X(REL) X(PFAC) X(HOURS) X(DIST) X(NCOMP) X(NPRIS) X(STACK) X(ATT)      \
-    X(COUNT) X(TRES)
+    X(RND) X(RNDR) X(LEVEL) X(TFAC) X(TTYPE) X(REL) X(PFAC) X(HOURS) X(DIST) X(NCOMP) X(NPRIS) X(STACK) X(PWORD)    \
+    X(COUNT) X(TRES) X(PICON) X(PSIZE) X(TOWN) X(INTOWN) X(MOUNT) X(TGUAR)
 #define X(n) H_##n,
 enum { HANDLERS(X) H_N };
 #undef X
@@ -176,7 +183,8 @@ enum { K_TROOP, K_PARTY, K_FACTION, K_SCENE, K_PTEMPL, K_AGENT, K_QUEST, K_ITEM,
 typedef struct {
     uint16_t code;
     uint8_t h, need; /* parameters it must have */
-    uint8_t arg, kind; /* kind: 0 no destination, 1 writes parameter 0, 2 condition */
+    uint16_t arg;
+    uint8_t kind; /* 0 no destination, 1 writes parameter 0, 2 condition */
 } opdef;
 #define SLOTS(base, h, need, kind)                                                                              \
     { base + 0, h, need, K_TROOP, kind }, { base + 1, h, need, K_PARTY, kind },                                 \
@@ -189,13 +197,19 @@ static const opdef defs[] = {
     { 31, H_EQ, 2, 0, 2 },
     { 32, H_GT, 2, 0, 2 },
     { 33, H_BETW, 3, 0, 2 },
+    { 131, H_INTOWN, 1, 0, 2 },
     { 132, H_PACT, 1, 0, 2 },
+    { 152, H_MOUNT, 1, 0, 2 },
+    { 153, H_TGUAR, 1, 4, 2 }, /* troop_is_guarantee_ranged */
+    { 154, H_TGUAR, 1, 1, 2 }, /* troop_is_guarantee_horse */
     SLOTS(500, H_VSET, 3, 0),
     SLOTS(520, H_VGET, 3, 1),
     SLOTS(540, H_VEQ, 3, 2),
     SLOTS(560, H_VGE, 3, 2),
     { 1506, H_TTYPE, 2, 0, 1 },
     { 1507, H_HERO, 1, 0, 2 },
+    { 1608, H_PWORD, 2, P_TERRAIN, 1 },
+    { 1609, H_PWORD, 2, P_TEMPL, 1 },
     { 1631, H_COUNT, 3, 0, 1 },
     { 1632, H_COUNT, 3, 1, 1 },
     { 1650, H_NCOMP, 2, 0, 1 },
@@ -203,7 +217,9 @@ static const opdef defs[] = {
     { 1652, H_STACK, 3, 4, 1 },  /* troop id */
     { 1653, H_STACK, 3, 0, 1 },  /* size */
     { 1654, H_STACK, 3, 16, 1 }, /* wounded */
-    { 1694, H_ATT, 2, 0, 1 },
+    { 1665, H_TOWN, 2, 0, 1 },
+    { 1681, H_PICON, 2, 0, 1 },
+    { 1694, H_PWORD, 2, P_ATT, 1 },
     { 2075, H_TRES, 1, 0, 0 },
     { 2105, H_ADD, 2, 0, 1 },
     { 2106, H_SUB, 2, 0, 1 },
@@ -226,12 +242,15 @@ static const opdef defs[] = {
     { 2133, H_SET, 2, 0, 1 },
     { 2135, H_RND, 2, 0, 1 },
     { 2136, H_RNDR, 3, 0, 1 },
+    { 2156, H_PSIZE, 2, 0, 1 },
     { 2171, H_LEVEL, 2, 0, 1 },
     { 2173, H_TFAC, 2, 0, 1 },
     { 2190, H_REL, 3, 0, 1 },
     { 2204, H_PFAC, 2, 0, 1 },
     { 2270, H_HOURS, 1, 0, 1 },
     { 2281, H_DIST, 3, 0, 1 },
+    { 2290, H_PWORD, 2, P_AIBEH, 1 },
+    { 2291, H_PWORD, 2, P_AIOBJ, 1 },
 };
 #define NDEFS ((int)(sizeof(defs) / sizeof(defs[0])))
 
@@ -719,8 +738,14 @@ static int call_blk(uint8_t *blk, int id, int ctx, int depth, int np, const int6
         v_abort = W_BLOCK;
         return 0;
     }
+#ifndef FS_HOST
+    if (unlikely(ss_late_on) && ss_late(blk, ctx, depth, np, a)) /* its turn comes in a later frame */
+        return 1;
+#endif
+    int scope = 0;
     if (nscr_has(id)) {
         int r = 0, n = nscr_pre(blk, ctx, depth, &np, a, &r);
+        scope = n == 3;
         if (n == 1)
             return r;
         if (n == 2) { /* nativescr's verify mode compares with the engine */
@@ -729,10 +754,14 @@ static int call_blk(uint8_t *blk, int id, int ctx, int depth, int np, const int6
             return r;
         }
     }
-    if (unlikely(!ready(blk)))
-        return f_run_aux(blk, ctx, depth, &np, a, 0); /* through the hook, which counts it */
     int r;
-    if (unlikely(verify) && verified(blk, ctx, depth, np, a, &r))
+    if (unlikely(!ready(blk))) {
+        r = f_run_aux(blk, ctx, depth, &np, a, 0); /* through the hook, which counts it */
+        if (scope)
+            nscr_leave();
+        return r;
+    }
+    if (unlikely(verify) && !scope && verified(blk, ctx, depth, np, a, &r))
         return r;
     /* what perfgame2.c's hook does around a run */
     int sp = sp_on ? sp_enter(blk, 0) : 0;
@@ -745,6 +774,8 @@ static int call_blk(uint8_t *blk, int id, int ctx, int depth, int np, const int6
 #endif
     if (sp)
         sp_leave(sp);
+    if (scope)
+        nscr_leave();
     (void)id;
     return r;
 }
@@ -948,7 +979,7 @@ int fastscr_run(uint8_t *blk, int ctx, int depth, const int *np, const int64_t *
 
 /* the engine code this file repeats, without the words opwidth.c replaces: run_aux's operation table and loop head,
  * set_param, run_op, the ends of Operation::run, and for each operation in defs its table entry and first word */
-#define CODE_SUM 0x38de15e5u
+#define CODE_SUM 0xae4e04ddu
 static uint32_t code_sum(const uint32_t *t) {
     static const uint32_t at[] = { 0x1ad8c0, 0x1ad8c4, 0x1ad938, 0x1ad93c, 0x1ad940, 0x1ad944, 0x1ad948, 0x1ad958, 0x1ad95c,
                                    0x1ace30, 0x1ad2a8, 0x1ae1b8, 0x1ae710, 0x155208, 0x1553fc, 0x155834, 0x157e8c,
@@ -1028,6 +1059,17 @@ void fastscr_init(int hooked) {
     on = 1;
     LOG("[fast] script operations in C%s (nofastscr, fastscr_verify)\n",
         verify ? ", VERIFY mode: the engine runs every comparable block again" : "");
+}
+#endif
+#ifndef FS_HOST
+int fastscr_plain(void) {
+    return on && !verify;
+}
+int fastscr_late(uint8_t *blk, int ctx, int depth, int np, const int64_t *a) {
+    if (unlikely(PTR(a_smgr, 0) != tab || I32(a_smgr, 4) != tab_n))
+        table();
+    int id = script_no(blk);
+    return id < 0 ? 0 : call_blk(blk, id, ctx, depth, np, a, 0);
 }
 #endif
 #ifdef FS_HOST

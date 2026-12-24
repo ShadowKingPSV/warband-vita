@@ -9,9 +9,13 @@ extern uintptr_t nscr_ret_call;
 extern uintptr_t nscr_ret_game;
 /* perfgame2.c h_P_RUNAUX, for a run_aux called from call_script (return address nscr_ret_call or nscr_ret_game):
  * 0 = not native, run the bytecode as usual; 1 = ran as C, *res is run_aux's result;
- * 2 = verify mode: the C result is recorded and undone, run the bytecode, then nscr_post(its result) */
+ * 2 = verify mode: the C result is recorded and undone, run the bytecode, then nscr_post(its result);
+ * 3 = run the bytecode, then nscr_leave() (init_ai_calculation of a module: calls inside it share a table) */
 int nscr_pre(uint8_t *blk, int ctx, int depth, const int *np, const int64_t *params, int *res);
 void nscr_post(int bc_res);
+void nscr_leave(void);
+/* strigspread.c: 1 = the engine's script table is still the one the last check looked at */
+int nscr_table_same(void);
 /* fastscr.c: 1 = nscr_pre may have something for script sid; 1 = nscr_pre's verify mode has the engine running now */
 int nscr_has(int sid);
 int nscr_checking(void);

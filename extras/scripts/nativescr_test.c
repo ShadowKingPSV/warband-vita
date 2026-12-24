@@ -13,7 +13,10 @@
  * an arena seed), string / position register ops, try_for_range_backwards, locals read before they are
  * set (the reference fills its locals with 0x5a). Ops the C versions hand to the engine (X) run here in
  * models (deterministic functions of the arena state) for both sides.
- * Build/run: extras/scripts/nativescr_test.sh <Modules/Native>
+ * Other modules: the scripts that are written for every module's numbers (nativescr_forms.h), in a world whose lords,
+ * centers and kingdoms are numbered as in the module (read from its scripts), and init_ai_calculation as bytecode
+ * with the calls inside it going through nscr_pre, as on the device.
+ * Build/run: extras/scripts/nativescr_test.sh <Modules/X>
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,11 +29,12 @@
 uint8_t *nh_arena;
 uint32_t nh_now;
 int nh_mismatches;
+int opwidth_on; /* source/opwidth.h: 152-byte records */
 void nscr_host_setup(uint8_t *cur_game_var, uint8_t *basic, uint8_t *smgr, uint8_t *flags, uint8_t *seed, void *run_op,
                      void *run_aux, void *ensure, void *charp, void *sassign, int verify_on, const char *off_key);
 void nscr_host_report(void);
 
-#define ARENA (64u << 20)
+#define ARENA (128u << 20)
 static uint32_t bump, world_end;
 static uint32_t alloc(uint32_t n) {
     bump = (bump + 15) & ~15u;
@@ -66,13 +70,13 @@ static uint32_t off(const void *p) {
 
 /* layout (same numbers as nativescr.c, written out independently) */
 static uint32_t gvar, game, basic, smgr, flags, seedv;
-#define NPARTY 240
-#define NTROOP 500
-#define NFAC 30
-#define NGLOB 1300
+static int NPARTY = 240, NTROOP = 500, NFAC = 30, NGLOB = 1300, MAXSL = 400 /* party slots */;
+#define PARTY_MAX 1024
 #define NSREG 128
 #define TSL 200 /* troop / faction slots filled and compared */
-#define MAXSL 400 /* party slots */
+/* how the module numbers its world (these: Native): lords, centers, walled centers, villages, kingdoms, globals */
+static int l0 = 194, l1 = 342, c0 = 21, c1 = 201, w0 = 21, w1 = 91, v0 = 91, v1 = 201, f0 = 14, f1 = 21;
+static int g_mod = 951, g_cheat = 291, g_pk = 415, g_court = 413, home_slot = 0, modded = 0;
 
 /* ---- engine helpers (host versions) ---- */
 static void h_ensure(void *vec, const int *n) {
@@ -535,6 +539,7 @@ static cf_t *cf_of(int sid, uint32_t blk) {
     return c;
 }
 static int h_run_aux(void *blkp, int ctx, int depth, const int *npp, const int64_t *params, int unused);
+static int hooked, inner; /* calls between scripts go through nscr_pre; how many it took */
 static int sid_ai_state, sid_notif, sid_date;
 static uint32_t sc_scripts;
 static int sc_count;
@@ -645,7 +650,18 @@ static int h_run_aux(void *blkp, int ctx, int depth, const int *npp, const int64
                 int m = np - 1;
                 for (int j = 1; j < np; j++)
                     a[j - 1] = peval(r64(op + 16 + 8 * j), L);
-                ok = h_run_aux(A(sc_scripts + 308u * s + 152), ctx, depth + 1, &m, a, 0);
+                uint8_t *cb = A(sc_scripts + 308u * s + 152);
+                int res = 0, pre = hooked ? nscr_pre(cb, ctx, depth + 1, &m, a, &res) : 0;
+                if (pre == 1)
+                    ok = res;
+                else {
+                    ok = h_run_aux(cb, ctx, depth + 1, &m, a, 0);
+                    if (pre == 2)
+                        nscr_post(ok);
+                    else if (pre == 3)
+                        nscr_leave();
+                }
+                inner += pre != 0;
             }
         } else if (code == 21 || code == 22 || code == 23) {
             int64_t i = code == 21 ? 1 : code == 22 ? 2 : peval(r64(op + 24), L);
@@ -734,7 +750,7 @@ static int ri(int lo, int hi) { /* [lo, hi] */
 static int64_t rare_bad(int64_t v, int bad) { /* now and then an id the engine rejects */
     return ri(0, 199) == 0 ? bad : v;
 }
-static int32_t pool_of_id[NPARTY + 16];
+static int32_t pool_of_id[PARTY_MAX];
 /* a slot / global value: small numbers, ids of parties, centers, troops, factions, -1 */
 static int64_t val(void) {
     switch (ri(0, 25)) {
@@ -748,8 +764,8 @@ static int64_t val(void) {
     case 5: return ri(0, 20);
     case 6: return ri(0, 200);
     case 7: return ri(0, NPARTY - 1);
-    case 8: return ri(21, 200);
-    case 9: return ri(194, 470);
+    case 8: return ri(c0, c1 - 1);
+    case 9: return ri(l0, l1 + 128);
     case 10: return ri(0, NFAC - 1);
     case 11: return ri(-100, 100);
     case 12: return ri(0, 5000);
@@ -787,13 +803,13 @@ static void build_world(void) {
     h_ensure(A(basic + 0x80c), &n);
     for (int i = 0; i < NGLOB; i++)
         w64((uint32_t)r32(basic + 0x80c) + 8 * i, ri(0, 2) ? ri(-2, 5) : val());
-    w64((uint32_t)r32(basic + 0x80c) + 8 * 413, ri(0, 3) ? ri(15, 95) : -1); /* $g_player_court */
-    w64((uint32_t)r32(basic + 0x80c) + 8 * 415, ri(0, 25));                  /* $players_kingdom */
-    w64((uint32_t)r32(basic + 0x80c) + 8 * 951, ri(0, 2));                   /* $g_alarm_modula */
+    w64((uint32_t)r32(basic + 0x80c) + 8 * g_court, ri(0, 3) ? ri(c0 - 6, w1 + 4) : -1);
+    w64((uint32_t)r32(basic + 0x80c) + 8 * g_pk, modded && ri(0, 1) ? ri(f0, f1 - 1) : modded && ri(0, 1) ? NFAC + 3 : ri(0, NFAC - 5));
+    w64((uint32_t)r32(basic + 0x80c) + 8 * g_mod, ri(0, 2));
     cheat_world = ri(0, 15) == 0;
-    w64((uint32_t)r32(basic + 0x80c) + 8 * 291, cheat_world ? ri(1, 2) : 0); /* $cheat_mode */
+    w64((uint32_t)r32(basic + 0x80c) + 8 * g_cheat, cheat_world ? ri(1, 2) : 0);
     w64((uint32_t)r32(basic + 0x80c) + 8 * 411, ri(0, 3) == 0);
-    w64((uint32_t)r32(basic + 0x80c) + 8 * 115, ri(0, 3) ? ri(194, 360) : -1); /* $g_talk_troop */
+    w64((uint32_t)r32(basic + 0x80c) + 8 * 115, ri(0, 3) ? ri(l0, l1 + 18) : -1); /* $g_talk_troop (Native) */
     w64((uint32_t)r32(basic + 0x80c) + 8 * 1190, ri(0, 15));                  /* report_to_army notes */
     night = ri(0, 1);
     w32(game + 0x14380, ri(0, 100000));
@@ -802,7 +818,7 @@ static void build_world(void) {
     for (int q = 0; q < 64; q++) {
         w32(game + QFLAGS + 4 * q, ri(0, 3) == 0);
         for (int k = 0; k < 32; k++)
-            w64(game + QSLOTS + 8 * (q * 32 + k), ri(0, 1) ? ri(194, 360) : val());
+            w64(game + QSLOTS + 8 * (q * 32 + k), ri(0, 1) ? ri(l0, l1 + 18) : val());
     }
     /* factions */
     uint32_t facs = alloc(3228u * NFAC);
@@ -820,8 +836,8 @@ static void build_world(void) {
                 vset(fr + 840, k, val());
         vset(fr + 840, 4, ri(0, 3) ? 6 : ri(0, 7));
         vset(fr + 840, 5, ri(15, 100));
-        vset(fr + 840, 8, ri(0, 3) ? ri(194, 360) : val());
-        vset(fr + 840, 11, rare_bad(ri(190, 345), 9999));
+        vset(fr + 840, 8, ri(0, 3) ? ri(l0, l1 + 18) : val());
+        vset(fr + 840, 11, ri(0, 9) ? rare_bad(ri(l0 - 4, l1 + 3), 9999) : -1);
     }
     /* troops */
     uint32_t tr = alloc(4040u * NTROOP);
@@ -830,7 +846,7 @@ static void build_world(void) {
     for (int t = 0; t < NTROOP; t++) {
         uint32_t a = tr + 4040u * t;
         w32(a + 584, ri(0, 1) ? ri(0, 1) | (ri(0, 2) ? 0x10 : 0) : ri(0, 40));
-        w32(a + 612, ri(0, 3) ? ri(14, 21) : ri(0, NFAC - 1));
+        w32(a + 612, ri(0, 3) ? ri(f0, modded && ri(0, 1) ? f0 + 1 : f1) : ri(0, NFAC - 1));
         w32(a + 712, ri(0, 3) ? ri(1, 40) : ri(-5, 100));
         w32(a + 716, ri(0, 100));
         for (int k = 0; k < TSL; k++)
@@ -839,11 +855,15 @@ static void build_world(void) {
         vset(a + 4024, 2, ri(0, 3) ? 2 : ri(0, 5));
         vset(a + 4024, 10, ri(0, 3) ? ri(0, NPARTY + 5) : -1);
         for (int s = 30; s <= 33; s++)
-            vset(a + 4024, s, ri(0, 2) == 0 ? -1 : rare_bad(ri(0, 3) ? ri(194, 205) : ri(190, 470), 777)); /* dense families */
+            vset(a + 4024, s, ri(0, 2) == 0 ? -1 : rare_bad(ri(0, 3) ? ri(l0, l0 + 11) : ri(l0 - 4, l1 + 128), NTROOP + 277)); /* dense families */
+        if (modded) {
+            vset(a + 4024, 14, ri(0, 3) ? ri(f0 - 1, f1) : val());
+            vset(a + 4024, 60, ri(c0, w1));
+        }
     }
     /* make some family links real */
     for (int k = 0; k < 300; k++) {
-        int a = ri(194, 462), b = ri(194, 462);
+        int a = ri(l0, l1 + 120), b = ri(l0, l1 + 120);
         vset(tr + 4040u * a + 4024, ri(30, 33), b);
     }
     /* parties: ids 0..NPARTY-1, pool order shuffled, a few inactive / removed */
@@ -865,19 +885,19 @@ static void build_world(void) {
     for (int id = 0; id < NPARTY; id++) {
         int idx = pool_of_id[id];
         uint32_t p = party_ptr_idx(idx);
-        int removed = id > 201 && ri(0, 30) == 0;
-        w32(p + 4, removed ? 0 : (id > 201 && ri(0, 40) == 0 ? 0 : 1));
+        int removed = id > c1 && ri(0, 30) == 0;
+        w32(p + 4, removed ? 0 : (id > c1 && ri(0, 40) == 0 ? 0 : 1));
         w32(p + 8, id);
         w32(game + 2000 + 8 * id, id);
         w32(game + 2000 + 8 * id + 4, removed ? -1 : idx);
         float pos[3] = { (float)ri(0, 4000) / 100.0f, (float)ri(0, 4000) / 100.0f, (float)ri(0, 30) / 100.0f };
         memcpy(A(p + 304), pos, 12);
-        w32(p + 496, ri(0, 3) ? ri(14, 21) : ri(0, NFAC - 1));
+        w32(p + 496, ri(0, 3) ? ri(f0, modded && ri(0, 1) ? f0 + 1 : f1) : ri(0, NFAC - 1));
         w32(p + 16, ri(0, 3) ? -1 : ri(0, NPARTY - 1));
-        w32(p + 612, ri(0, 3) ? -1 : ri(15, 205)); /* attached to */
+        w32(p + 612, ri(0, 3) ? -1 : ri(c0 - 6, c1 + 4)); /* attached to */
         w32(p + 32, ri(0, 2) ? ri(0, 3) : ri(0, 12));                 /* model: ai behavior (2290) */
-        w32(p + 36, ri(0, 2) ? ri(15, 205) : ri(-1, NPARTY + 3));     /* model: ai object (2291) */
-        w32(p + 24, ri(0, 3) ? -1 : ri(15, 205));
+        w32(p + 36, ri(0, 2) ? ri(c0 - 6, c1 + 4) : ri(-1, NPARTY + 3));     /* model: ai object (2291) */
+        w32(p + 24, ri(0, 3) ? -1 : ri(c0 - 6, c1 + 4));
         w32(p + 28, ri(0, 40));
         int ns = ri(0, 3) ? ri(0, 6) : ri(0, 12);
         uint32_t st = alloc(32u * (ns ? ns : 1));
@@ -885,18 +905,25 @@ static void build_world(void) {
         w32(p + 580, ns);
         for (int k = 0; k < ns; k++) {
             w32(st + 32 * k, ri(0, 3) ? ri(1, 60) : ri(0, 300));
-            w32(st + 32 * k + 4, ri(0, 3) ? ri(194, 470) : ri(0, NTROOP - 1));
+            w32(st + 32 * k + 4, ri(0, 3) ? ri(l0, l1 + 128) : ri(0, NTROOP - 1));
             w32(st + 32 * k + 8, (k >= ns - 2 && ri(0, 1)) || ri(0, 12) == 0);
             w32(st + 32 * k + 16, ri(0, 2) ? 0 : ri(0, 40));
         }
         for (int k = 0; k < MAXSL; k++)
             if (ri(0, 2) == 0)
                 vset(p + 21376, k, val());
-        vset(p + 21376, 0, id >= 201 && ri(0, 2) ? 13 : ri(0, 14));
+        vset(p + 21376, 0, id >= c1 && ri(0, 2) ? 13 : ri(0, 14));
         vset(p + 21376, 4, ri(0, 1) ? 11 : ri(0, 12));
         vset(p + 21376, 5, ri(0, 3) ? ri(0, NPARTY) : -1);
-        vset(p + 21376, 7, ri(0, 3) ? ri(190, 345) : -1);
-        vset(p + 21376, 120, id >= 91 && id < 201 && ri(0, 19) ? 43 + (id - 91) % 48 : ri(15, 95)); /* castles keep villages */
+        vset(p + 21376, 7, ri(0, 3) ? modded && ri(0, 1) ? ri(l0, l0 + 30) : ri(l0 - 4, l1 + 3) : ri(0, 3) ? -1 : 0);
+        if (modded) { /* a few lords with several centers each, their home among them or not */
+            int64_t own = ri(0, 2) ? ri(l0, l0 + 11) : vget(p + 21376, 7);
+            vset(p + 21376, 7, own);
+            vset(p + 21376, home_slot, ri(0, 2) ? own : ri(l0, l0 + 30));
+            vset(p + 21376, 61, ri(0, 1) && own >= l0 ? vget(tr + 4040u * (uint32_t)own + 4024, 14) : ri(f0 - 1, f1));
+            vset(p + 21376, 120, id >= v0 && id < v1 && ri(0, 19) ? ri(w0, w1 - 1) : ri(c0 - 6, w1 + 4));
+        } else
+            vset(p + 21376, 120, id >= 91 && id < 201 && ri(0, 19) ? 43 + (id - 91) % 48 : ri(15, 95)); /* castles keep villages */
         vset(p + 21376, 132, ri(0, 1));
         vset(p + 21376, 134, ri(0, 1));
         vset(p + 21376, 55, ri(-1, 5));
@@ -904,6 +931,9 @@ static void build_world(void) {
         vset(p + 21376, 66, ri(0, 2000));
         vset(p + 21376, 67, ri(0, 20000));
     }
+    uint32_t court = modded && ri(0, 1) ? ref_party(gglob(g_court)) : 0; /* the player's own */
+    if (court)
+        w32(court + 496, f0);
 }
 
 /* ---- state capture ---- */
@@ -1015,46 +1045,46 @@ static void restore(void) {
 /* scripts under test and their params: t troop, p party, c center, f faction, b 0/1 */
 static const struct {
     const char *name, *ptypes;
-    int calls;
+    int calls, mods; /* a round; in another module than Native */
 } T[] = {
-    { "party_calculate_and_set_nearby_friend_enemy_follower_strengths", "P", 25 },
-    { "process_alarms", "", 3 },
-    { "lord_get_home_center", "T", 25 },
-    { "troop_get_family_relation_to_troop", "TT", 25 },
-    { "get_kingdom_lady_social_determinants", "T", 25 },
-    { "npc_decision_checklist_evaluate_enemy_center_for_attack", "tcfb", 25 },
-    { "calculate_center_assailability_score", "tcf", 25 },
-    { "find_total_prosperity_score", "c", 15 },
-    { "party_calculate_strength", "pb", 25 },
-    { "party_count_fit_for_battle", "p", 15 },
-    { "party_get_ideal_size", "p", 15 },
-    { "npc_decision_checklist_party_ai", "t", 30 },
-    { "find_center_to_defend", "t", 15 },
-    { "npc_decision_checklist_troop_follow_or_not", "t", 15 },
-    { "troop_get_relation_with_troop", "tt", 15 },
-    { "troop_get_player_relation", "t", 15 },
-    { "diplomacy_faction_get_diplomatic_status_with_faction", "ff", 15 },
-    { "npc_decision_checklist_peace_or_war", "fft", 25 },
+    { "party_calculate_and_set_nearby_friend_enemy_follower_strengths", "P", 25, 25 },
+    { "process_alarms", "", 3, 5 },
+    { "lord_get_home_center", "T", 25, 40 },
+    { "troop_get_family_relation_to_troop", "TT", 25, 0 },
+    { "get_kingdom_lady_social_determinants", "T", 25, 0 },
+    { "npc_decision_checklist_evaluate_enemy_center_for_attack", "tcfb", 25, 0 },
+    { "calculate_center_assailability_score", "tcf", 25, 0 },
+    { "find_total_prosperity_score", "c", 15, 0 },
+    { "party_calculate_strength", "pb", 25, 0 },
+    { "party_count_fit_for_battle", "p", 15, 0 },
+    { "party_get_ideal_size", "p", 15, 0 },
+    { "npc_decision_checklist_party_ai", "t", 30, 0 },
+    { "find_center_to_defend", "t", 15, 0 },
+    { "npc_decision_checklist_troop_follow_or_not", "t", 15, 0 },
+    { "troop_get_relation_with_troop", "tt", 15, 0 },
+    { "troop_get_player_relation", "t", 15, 0 },
+    { "diplomacy_faction_get_diplomatic_status_with_faction", "ff", 15, 0 },
+    { "npc_decision_checklist_peace_or_war", "fft", 25, 0 },
     /* map time scripts */
-    { "search_troop_prisoner_of_party", "S", 25 },
-    { "get_closest_center", "p", 15 },
-    { "get_troop_attached_party", "t", 15 },
-    { "get_information_about_troops_position", "Sb", 25 },
-    { "calculate_castle_prosperities_by_using_its_villages", "", 3 },
-    { "count_parties_of_faction_and_party_type", "fy", 15 },
-    { "party_count_fit_regulars", "p", 15 },
-    { "faction_get_number_of_armies", "f", 15 },
-    { "faction_recalculate_strength", "f", 15 },
-    { "game_get_skill_modifier_for_troop", "tk", 25 },
+    { "search_troop_prisoner_of_party", "S", 25, 0 },
+    { "get_closest_center", "p", 15, 0 },
+    { "get_troop_attached_party", "t", 15, 0 },
+    { "get_information_about_troops_position", "Sb", 25, 0 },
+    { "calculate_castle_prosperities_by_using_its_villages", "", 3, 0 },
+    { "count_parties_of_faction_and_party_type", "fy", 15, 0 },
+    { "party_count_fit_regulars", "p", 15, 0 },
+    { "faction_get_number_of_armies", "f", 15, 0 },
+    { "faction_recalculate_strength", "f", 15, 0 },
+    { "game_get_skill_modifier_for_troop", "tk", 25, 0 },
     /* AI recalculation */
-    { "find_center_to_attack_alt", "tfb", 6 },
-    { "init_ai_calculation", "", 2 },
+    { "find_center_to_attack_alt", "tfb", 6, 0 },
+    { "init_ai_calculation", "", 2, 1 },
 };
 #define NT ((int)(sizeof(T) / sizeof(T[0])))
 static int64_t param(char t) {
     switch (t) {
-    case 'P': return rare_bad(ri(0, 3) ? ri(0, 230) : ri(15, 205), 100000);
-    case 'T': return rare_bad(ri(0, 3) ? ri(194, 205) : ri(190, 470), -5);
+    case 'P': return rare_bad(ri(0, 3) ? ri(0, NPARTY - 10) : ri(c0 - 6, c1 + 4), 100000);
+    case 'T': return rare_bad(ri(0, 3) ? ri(l0, l0 + 11) : ri(l0 - 4, l1 + 128), -5);
     case 't':
         if (ri(0, 7) == 0)
             return gglob(115); /* $g_talk_troop */
@@ -1074,6 +1104,30 @@ static int64_t param(char t) {
     }
 }
 
+static int64_t opnd(const char *name, int k, int j) { /* operand j of operation k, without its kind */
+    int sid = script_id(name);
+    if (sid < 0 || k >= r32(sc_scripts + 308u * sid + 156))
+        return 0;
+    return r64((uint32_t)r32(sc_scripts + 308u * sid + 152) + 152u * k + 16 + 8 * j) & 0xffffffff;
+}
+static void numbers(void) { /* the module's own, where they stand in its scripts */
+    const char *pcs = T[0].name, *al = T[1].name, *home = T[2].name;
+    int b = r32(sc_scripts + 308u * script_id(home) + 156) == 73;
+    l0 = opnd(pcs, 6, 1), l1 = opnd(pcs, 5, 1), c0 = opnd(pcs, 24, 1), c1 = opnd(pcs, 24, 2);
+    w0 = opnd(home, b ? 4 : 2, 1), w1 = opnd(home, b ? 4 : 2, 2), v0 = w1, v1 = c1;
+    f0 = opnd(home, b ? 46 : 22, 1);
+    f1 = b ? opnd(home, 18, 2) : f0 + 7;
+    g_court = opnd(home, b ? 47 : 23, 0), home_slot = b ? opnd(home, 15, 1) : 0;
+    if (r32(sc_scripts + 308u * script_id(al) + 156) != 159) /* 1257 AD's own form */
+        g_mod = opnd(al, 0, 1), g_cheat = opnd(al, 75, 0), g_pk = opnd(al, 32, 1);
+    modded = l0 != 194;
+    if (!modded)
+        return;
+    NPARTY = c1 + 100, NTROOP = l1 + 140, NFAC = f1 + 6, NGLOB = 1500, MAXSL = 700;
+    printf("module: lords %d-%d, centers %d-%d (walled to %d), kingdoms %d-%d, globals %d %d %d %d, slot %d\n", l0, l1, c0,
+           c1, w1, f0, f1, g_mod, g_cheat, g_pk, g_court, home_slot);
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) {
         fprintf(stderr, "usage: %s <Modules/Native> [rounds]\n", argv[0]);
@@ -1090,6 +1144,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     world_end = bump;
+    numbers();
     sid_ai_state = script_id("party_set_ai_state");
     sid_notif = script_id("add_notification_menu");
     sid_date = script_id("game_get_date_text");
@@ -1104,10 +1159,12 @@ int main(int argc, char **argv) {
             for (int s = 0; s < NT; s++) {
                 if (only && !strstr(T[s].name, only))
                     continue;
-                int sid = script_id(T[s].name);
+                int sid = script_id(T[s].name), ncall = modded ? T[s].mods : T[s].calls;
+                if (sid < 0)
+                    continue;
                 if (getenv("NSCR_TRACE"))
                     fprintf(stderr, "round %d mode %d %s (arena %u KB)\n", round, vmode, T[s].name, bump >> 10);
-                for (int c = 0; c < T[s].calls; c++) {
+                for (int c = 0; c < ncall; c++) {
                     int64_t p[4];
                     int np = (int)strlen(T[s].ptypes);
                     for (int j = 0; j < np; j++)
@@ -1131,9 +1188,13 @@ int main(int argc, char **argv) {
                     if (k == 1)
                         r2 = res;
                     else {
+                        hooked = k == 3;
                         r2 = h_run_aux(blk, ctx, depth, &np, p, 0);
+                        hooked = 0;
                         if (k == 2)
                             nscr_post(r2);
+                        else if (k == 3)
+                            nscr_leave();
                     }
                     natives += k != 0;
                     per[s] += k != 0;
@@ -1162,8 +1223,8 @@ int main(int argc, char **argv) {
 out:
     nh_now += 61000000u;
     nscr_host_report(); /* the per-minute lines (stops, unverifiable reasons) */
-    printf("nativescr_test: %d runs, %d intercepted, %d failures, %d verify mismatch lines\n", runs, natives, fails,
-           nh_mismatches);
+    printf("nativescr_test: %d runs, %d intercepted (%d calls inside others), %d failures, %d verify mismatch lines\n", runs,
+           natives, inner, fails, nh_mismatches);
     for (int s = 0; s < NT; s++)
         if (nrun[s])
             printf("  %-56s %6lld calls, %6lld intercepted\n", T[s].name, nrun[s], per[s]);

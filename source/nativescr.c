@@ -97,7 +97,9 @@
 #include <psp2/io/fcntl.h>
 #include <so_util/so_util.h>
 #include "bootcuts.h"
+#include "strigspread.h"
 extern so_module so_mod;
+int port_module_is_native(void); /* modsel.c */
 float sqrtf_vfp(float x); /* perfgame2.c: the engine's sqrtf */
 #define LOG sceClibPrintf
 #define SNPRINTF sceClibSnprintf
@@ -107,6 +109,9 @@ float sqrtf_vfp(float x); /* perfgame2.c: the engine's sqrtf */
 #endif
 
 #pragma GCC optimize("no-fast-math", "fp-contract=off")
+#if defined(__ARM_NEON) && !defined(NSCR_HOST)
+#include <arm_neon.h>
+#endif
 
 /* ---- engine layout ---------------------------------------------------------------------------- */
 #define G_PTAB 2000
@@ -270,7 +275,9 @@ typedef struct {
     int32_t a, b;
     int64_t v;
 } cell_t;
+#ifndef UNDO_MAX
 #define UNDO_MAX 8192
+#endif
 #define SPOOL 32768
 #define NPOSR 128
 #define POS_SZ 64
@@ -755,6 +762,144 @@ static inline int between(int64_t v, int64_t lo, int64_t hi) {
 
 static int nscall(NC *c, int k);
 
+/* ---- forms: the hand-written scripts in other modules --------------------------------------------
+ * Most modules have these scripts as Native has them, with other numbers: their own first and last lord,
+ * centers, kingdoms, global variables. nativescr_forms.h (made by extras/scripts/nscr_forms.py) has a hash of
+ * everything except those numbers; when it fits, bind_* takes the numbers from the script's own operations.
+ * Any other difference: the bytecode runs. */
+typedef struct {
+    uint8_t op, par;
+} nfree_t;
+typedef struct {
+    const char *key;
+    int nops;
+    uint32_t hash;
+    const nfree_t *free; /* operands left out of the hash (par 255: all of the operation's) */
+    int nfree;
+} nform_t;
+#include "nativescr_forms.h"
+static struct {
+    int32_t l0, l1; /* first lord; the troop after the lords that stands for the player */
+    int32_t c0, c1; /* centers */
+} kp; /* n_pcs */
+static struct {
+    int32_t mod, cheat, pk;         /* globals: $g_alarm_modula, $cheat_mode, $players_kingdom */
+    int32_t c0, c1, w0, w1, v0, v1; /* centers, walled centers, villages */
+    int32_t f0;                     /* first kingdom */
+    int sh; /* operations from 130 on: this much further (9 in the form with 166 operations) */
+} ka; /* n_alarms */
+static struct {
+    int32_t c0, c1, w0, w1, t0, t1;     /* centers, walled centers, towns */
+    int32_t court, pf, f0, f1, slot;    /* global $g_player_court, the player's faction, kingdoms, a troop's center slot */
+    int b;                              /* the form with 73 operations */
+} kh; /* n_home */
+
+static int64_t opar(const uint8_t *b, int k, int j) { /* operand j of operation k */
+    return ld64(ldp(b) + k * port_op_size(b) + 16 + 8 * j);
+}
+static int opsame(const uint8_t *b, const uint8_t (*q)[2], int n) { /* all the same operand */
+    for (int i = 1; i < n; i++)
+        if (opar(b, q[i][0], q[i][1]) != opar(b, q[0][0], q[0][1]))
+            return 0;
+    return 1;
+}
+#define OPSAME(b, ...) opsame(b, (const uint8_t[][2]){ __VA_ARGS__ }, sizeof((const uint8_t[][2]){ __VA_ARGS__ }) / 2)
+#define ONUM(k, j) ((int32_t)opar(b, k, j))
+#define PCSB_MAX 1024
+static int bind_pcs(const uint8_t *b) {
+    kp.l1 = ONUM(5, 1);
+    kp.l0 = ONUM(6, 1);
+    kp.c0 = ONUM(24, 1);
+    kp.c1 = ONUM(24, 2);
+    return OPSAME(b, { 5, 1 }, { 8, 1 }) && kp.l0 <= kp.l1 && kp.l1 - kp.l0 < PCSB_MAX;
+}
+static int bind_alarms(const uint8_t *b) {
+    ka.mod = ONUM(0, 1);
+    ka.cheat = ONUM(75, 0);
+    ka.pk = ONUM(32, 1);
+    ka.c0 = ONUM(6, 1);
+    ka.c1 = ONUM(6, 2);
+    ka.w0 = ONUM(69, 1);
+    ka.w1 = ONUM(69, 2);
+    ka.v0 = ONUM(21, 1);
+    ka.v1 = ONUM(21, 2);
+    ka.f0 = ONUM(48, 2);
+    ka.sh = ld32(b + 4) == 166 ? 9 : 0;
+    return OPSAME(b, { 0, 1 }, { 1, 0 }, { 3, 0 }, { 4, 0 }) && OPSAME(b, { 6, 1 }, { 65, 1 }) &&
+           OPSAME(b, { 6, 2 }, { 65, 2 }) && OPSAME(b, { 32, 1 }, { 119, 1 }) &&
+           OPSAME(b, { 75, 0 }, { 83, 0 }, { 102, 0 }, { 117, 0 });
+}
+static int bind_home(const uint8_t *b) {
+    kh.b = ld32(b + 4) == 73;
+    if (kh.b) {
+        kh.w0 = ONUM(4, 1);
+        kh.w1 = ONUM(4, 2);
+        kh.t0 = ONUM(8, 1);
+        kh.t1 = ONUM(8, 2);
+        kh.slot = ONUM(15, 1);
+        kh.f0 = ONUM(18, 1);
+        kh.f1 = ONUM(18, 2);
+        kh.c0 = ONUM(33, 1);
+        kh.c1 = ONUM(33, 2);
+        kh.pf = ONUM(46, 1);
+        kh.court = ONUM(47, 0);
+        return OPSAME(b, { 4, 1 }, { 26, 1 }, { 37, 1 }, { 47, 1 }, { 65, 1 }) &&
+               OPSAME(b, { 4, 2 }, { 26, 2 }, { 37, 2 }, { 47, 2 }, { 65, 2 }) && OPSAME(b, { 46, 1 }, { 49, 1 }) &&
+               OPSAME(b, { 47, 0 }, { 48, 1 }, { 50, 1 });
+    }
+    kh.w0 = ONUM(2, 1);
+    kh.w1 = ONUM(2, 2);
+    kh.c0 = ONUM(9, 1);
+    kh.c1 = ONUM(9, 2);
+    kh.pf = ONUM(22, 1);
+    kh.court = ONUM(23, 0);
+    return OPSAME(b, { 2, 1 }, { 13, 1 }, { 23, 1 }, { 40, 1 }) && OPSAME(b, { 2, 2 }, { 13, 2 }, { 23, 2 }, { 40, 2 }) &&
+           OPSAME(b, { 22, 1 }, { 25, 1 }) && OPSAME(b, { 23, 0 }, { 24, 1 }, { 26, 1 });
+}
+
+/* which of eight points may lie nearer to b than the root of lim (bit k: point k). Only a first look, lim is
+ * taken a little larger than needed: the callers work out the distance of those left as the engine does. */
+#if defined(__ARM_NEON) && !defined(NSCR_HOST)
+typedef float32x4_t v4f;
+#define V4(f) vdupq_n_f32(f)
+static inline __attribute__((always_inline)) unsigned near8(const float *x, const float *y, const float *z, v4f bx, v4f by,
+                                                            v4f bz, v4f lim) {
+    v4f a = vsubq_f32(vld1q_f32(x), bx), b = vsubq_f32(vld1q_f32(y), by), c = vsubq_f32(vld1q_f32(z), bz);
+    v4f d = vsubq_f32(vld1q_f32(x + 4), bx), e = vsubq_f32(vld1q_f32(y + 4), by), f = vsubq_f32(vld1q_f32(z + 4), bz);
+    a = vmlaq_f32(vmlaq_f32(vmulq_f32(a, a), b, b), c, c);
+    d = vmlaq_f32(vmlaq_f32(vmulq_f32(d, d), e, e), f, f);
+    uint16x8_t far = vcombine_u16(vmovn_u32(vcgtq_f32(a, lim)), vmovn_u32(vcgtq_f32(d, lim)));
+    uint8x8_t m = vand_u8(vmvn_u8(vmovn_u16(far)), vcreate_u8(0x8040201008040201ull));
+    m = vpadd_u8(m, m);
+    m = vpadd_u8(m, m);
+    m = vpadd_u8(m, m);
+    return vget_lane_u8(m, 0);
+}
+#else
+typedef float v4f;
+#define V4(f) (f)
+static unsigned near8(const float *x, const float *y, const float *z, v4f bx, v4f by, v4f bz, v4f lim) {
+    unsigned m = 0;
+    for (int k = 0; k < 8; k++) {
+        float a = x[k] - bx, b = y[k] - by, c = z[k] - bz;
+        if (!(a * a + b * b + c * c > lim))
+            m |= 1u << k;
+    }
+    return m;
+}
+#endif
+#define FAR 1e9f /* the unused places of the last eight */
+static int rsign(float v) { /* sign of round_half(v) */
+    if (v > 0.51f)
+        return 1;
+    if (v < -0.51f)
+        return -1;
+    if (v > -0.49f && v < 0.49f)
+        return 0;
+    int32_t r = round_half(v);
+    return (r > 0) - (r < 0);
+}
+
 /* ---- the scripts (op numbers = index in the script's op list, Native scripts.txt) ---------------- */
 
 /* ---- pcsb: per-lord table for party_calculate_and_set_nearby_friend_enemy_follower_strengths inside
@@ -765,58 +910,74 @@ static int nscall(NC *c, int k);
  * 2 == 2), the lord's party (troop slot 10, active), its faction, party slots 56/4/5 and position. n_initai
  * (the C version of init, generated g_initai) sets pcsb_active; the first pcs call builds the table, every
  * pcs call of this init loops over it in the same lord order with the same relation, distance (pdist,
- * same order of operands), rounding and int64 sums, and writes 59/57/58 through c_pset as before. A
+ * same order of operands), rounding and int64 sums, and writes 59/57/58 through c_pset as before. In a module
+ * whose init_ai_calculation runs as bytecode the same holds for the known forms of it (key init): nscr_pre
+ * returns 3 for that call and nscr_leave ends it. A
  * table entry whose original path could take an engine error path (troop faction out of range), an
  * invalid param party or faction, the switch nonativescr_pcsb: the old per-call path. Test builds:
  * pcsbchk runs both paths for every pcs call inside init and compares L1/L2/L3. */
 typedef struct {
-    uint8_t ok;     /* occupation 2, party id >= 0, party active */
-    uint8_t s4is11; /* party slot 4 == 11 */
-    int64_t l8, l11, l12;
-    int32_t l9;     /* troop faction */
-    const uint8_t *pp;
+    int64_t l8, l11, l12; /* its party; that party's strength (slot 56) and object (slot 5) */
+    int32_t l9;           /* its faction */
+    int32_t s4is11;       /* party slot 4 == 11: it goes with the party in slot 5 */
 } pcsb_e;
-#define PCSB_N (342 - 194 + 1)
-static pcsb_e pcsb_t[PCSB_N];
+static pcsb_e *pcsb_t; /* the lords that count (occupation 2, party active), in order; behind them their positions: */
+static float *pcsb_x, *pcsb_y, *pcsb_z;
+static uint8_t *pcsb_go; /* one byte for eight lords: s4is11 */
+static int pcsb_cap, pcsb_n;
 static int pcsb_off, pcsb_chk, pcsb_active, pcsb_built, pcsb_bad;
 static uint32_t pcsb_calls, pcsb_runs, pcsb_mis, pcsb_old;
 
 static void pcsb_build(const uint8_t *g) {
     pcsb_built = 1;
-    pcsb_bad = 0;
-    for (int32_t i = 194; i <= 342; i++) {
-        pcsb_e *e = &pcsb_t[i - 194];
-        int64_t l7 = i == 342 ? 0 : i;
-        uint8_t *tr = tat(g, l7);
-        e->ok = 0;
-        if (!tr) {
-            pcsb_bad = 1; /* c_tslot_eq would take the error path */
+    pcsb_bad = 1;
+    pcsb_n = 0;
+    int cap = (kp.l1 - kp.l0 + 1 + 7) & ~7;
+    if (cap > pcsb_cap) {
+        free(pcsb_t);
+        pcsb_t = malloc((unsigned)cap * (sizeof(pcsb_e) + 3 * sizeof(float)) + (unsigned)cap / 8);
+        pcsb_cap = pcsb_t ? cap : 0;
+        if (!pcsb_t)
             return;
-        }
+        pcsb_x = (float *)(pcsb_t + cap);
+        pcsb_y = pcsb_x + cap;
+        pcsb_z = pcsb_y + cap;
+        pcsb_go = (uint8_t *)(pcsb_z + cap);
+    }
+    memset(pcsb_go, 0, (unsigned)pcsb_cap / 8);
+    for (int32_t i = kp.l0; i <= kp.l1; i++) {
+        pcsb_e *e = &pcsb_t[pcsb_n];
+        uint8_t *tr = tat(g, i == kp.l1 ? 0 : i);
+        if (!tr)
+            return; /* c_tslot_eq would take the error path */
         if (vec_get(tr + T_SLOTS, 2) != 2)
             continue;
         e->l8 = vec_get(tr + T_SLOTS, 10);
         if (!(e->l8 >= 0) || !pactive(g, e->l8))
             continue;
         e->l9 = ld32(tr + T_FAC);
-        if (!fat(g, e->l9)) {
-            pcsb_bad = 1; /* c_rel would take the error path */
-            return;
-        }
+        if (!fat(g, e->l9))
+            return; /* c_rel would take the error path */
         const uint8_t *pp = pvalid(g, (uint32_t)e->l8);
-        if (!pp) {
-            pcsb_bad = 1;
+        if (!pp)
             return;
-        }
-        e->pp = pp;
         e->l11 = pslot(pp, 56);
         e->s4is11 = pslot(pp, 4) == 11;
         e->l12 = pslot(pp, 5);
-        e->ok = 1;
+        memcpy(&pcsb_x[pcsb_n], pp + P_POS, 4);
+        memcpy(&pcsb_y[pcsb_n], pp + P_POS + 4, 4);
+        memcpy(&pcsb_z[pcsb_n], pp + P_POS + 8, 4);
+        if (e->s4is11)
+            pcsb_go[pcsb_n >> 3] |= (uint8_t)(1u << (pcsb_n & 7));
+        pcsb_n++;
     }
+    for (int j = pcsb_n; j & 7; j++)
+        pcsb_x[j] = pcsb_y[j] = pcsb_z[j] = FAR;
+    pcsb_bad = 0;
 }
 
-/* the loop of n_pcs over the table: 1 = L[1..3] computed, 0 = use the per-call path */
+/* the loop of n_pcs over the table: 1 = L[1..3] computed, 0 = use the per-call path. The sums are the same in
+ * any order; a lord counts when nearer than 20 (19.5 before rounding) or when he goes with this party. */
 static int pcsb_loop(NC *c, int64_t L0, int64_t *o) {
     const uint8_t *g = c->g;
     const uint8_t *pb = pvalid(g, (uint32_t)L0);
@@ -831,42 +992,46 @@ static int pcsb_loop(NC *c, int64_t L0, int64_t *o) {
     if (pcsb_bad)
         return 0;
     int64_t L1 = 0, L2 = 0, L3 = 0;
-    for (int j = 0; j < PCSB_N; j++) {
-        const pcsb_e *e = &pcsb_t[j];
-        if (!e->ok)
-            continue;
-        int64_t L9 = e->l9;
-        float r;
-        memcpy(&r, fat(g, L9) + F_REL + 4 * bi, 4);
-        int64_t L10 = round_half(r * 100.0f);
-        if (!(L10 != 0 || L9 == L4))
-            continue;
-        if (!(L0 != e->l8))
-            continue;
-        int64_t L11 = e->l11;
-        int done = 0;
-        if (!between(L0, 21, 201) && e->s4is11) {
-            if (e->l12 == L0) {
-                L1 += L11;
-                done = 1;
+    int center = between(L0, kp.c0, kp.c1);
+    float bx, by, bz;
+    memcpy(&bx, pb + P_POS, 4);
+    memcpy(&by, pb + P_POS + 4, 4);
+    memcpy(&bz, pb + P_POS + 8, 4);
+    v4f vx = V4(bx), vy = V4(by), vz = V4(bz), lim = V4(382.0f);
+    for (int j = 0; j < pcsb_n; j += 8) {
+        unsigned m = near8(pcsb_x + j, pcsb_y + j, pcsb_z + j, vx, vy, vz, lim);
+        if (!center)
+            m |= pcsb_go[j >> 3];
+        for (; m; m &= m - 1) {
+            int i = j + __builtin_ctz(m);
+            if (i >= pcsb_n)
+                break;
+            const pcsb_e *e = &pcsb_t[i];
+            float r;
+            memcpy(&r, fat(g, e->l9) + F_REL + 4 * bi, 4);
+            int rel = rsign(r * 100.0f);
+            if (!(rel != 0 || e->l9 == L4) || L0 == e->l8)
+                continue;
+            if (!center && e->s4is11 && e->l12 == L0) {
+                L1 += e->l11;
+                continue;
             }
-        }
-        if (!done) {
-            int64_t L13 = pdist(e->pp, pb), L14;
-            if (L13 < 20) {
-                if (L13 < 5)
-                    L14 = L11;
-                else if (L13 < 10)
-                    L14 = L11 / 2;
-                else if (L13 < 15)
-                    L14 = L11 / 4;
-                else
-                    L14 = L11 / 8;
-                if (L9 == L4 || L10 > 0)
-                    L2 += L14;
-                else if (L10 < 0)
-                    L3 += L14;
-            }
+            float dx = pcsb_x[i] - bx, dy = pcsb_y[i] - by, dz = pcsb_z[i] - bz;
+            float d = dx * dx + dy * dy;
+            d = SQRTF(d + dz * dz);
+            if (d > 19.5f)
+                continue;
+            int64_t v = e->l11;
+            if (d > 14.5f)
+                v /= 8;
+            else if (d > 9.5f)
+                v /= 4;
+            else if (d > 4.5f)
+                v /= 2;
+            if (e->l9 == L4 || rel > 0)
+                L2 += v;
+            else if (rel < 0)
+                L3 += v;
         }
     }
     o[0] = L1;
@@ -904,11 +1069,11 @@ static int n_pcs(NC *c, int np, const int64_t *p) {
     L[0] = p[0];
     L[1] = L[2] = L[3] = 0;
     c_pfac(c, 4, 4, L[0]);
-    L[5] = 342 + 1;
-    L[6] = 194;
-    for (int32_t i = 194; i < (int32_t)L[5]; i++) { /* 6: try_for_range L6, trp_npc1, L5 */
+    L[5] = kp.l1 + 1;
+    L[6] = kp.l0;
+    for (int32_t i = kp.l0; i < (int32_t)L[5]; i++) { /* 6: try_for_range L6, trp_npc1, L5 */
         L[6] = i;
-        L[7] = i == 342 ? 0 : i; /* 7-12: knight_1_1_wife stands for the player */
+        L[7] = i == kp.l1 ? 0 : i; /* 7-12: knight_1_1_wife stands for the player */
         if (!c_tslot_eq(c, 13, L[7], 2, 2))
             continue;
         c_tget(c, 14, 8, L[7], 10);
@@ -925,7 +1090,7 @@ static int n_pcs(NC *c, int np, const int64_t *p) {
         c_pget(c, 22, 11, L[8], 56);
         /* 23 try */
         int done = 0;
-        if (!between(L[0], 21, 201) && c_pslot_eq(c, 25, L[8], 4, 11)) {
+        if (!between(L[0], kp.c0, kp.c1) && c_pslot_eq(c, 25, L[8], 4, 11)) {
             c_pget(c, 26, 12, L[8], 5);
             if (L[12] == L[0]) {
                 L[1] += L[11];
@@ -969,25 +1134,28 @@ static int n_pcs(NC *c, int np, const int64_t *p) {
 
 /* lord_get_home_center (#506): reg0 = the lord's town/castle, a village's bound center, the player
  * court, the faction leader's home center (recursive call) or the first center of its faction */
+static int n_home_b(NC *c);
 static int n_home(NC *c, int np, const int64_t *p) {
     (void)np;
     int64_t *L = c->L;
     L[0] = p[0];
     L[1] = -1;
-    L[2] = 21;
-    for (int32_t i = 21; i < 91; i++) { /* 2 */
+    if (kh.b)
+        return n_home_b(c);
+    L[2] = kh.w0;
+    for (int32_t i = kh.w0; i < kh.w1; i++) { /* 2 */
         L[2] = i;
         if (L[1] != -1 || !c_pslot_eq(c, 4, i, 7, L[0]))
             continue;
         L[1] = i;
     }
     if (L[1] == -1) { /* 7 try */
-        L[2] = 21;
-        for (int32_t i = 21; i < 201; i++) { /* 9 */
+        L[2] = kh.c0;
+        for (int32_t i = kh.c0; i < kh.c1; i++) { /* 9 */
             L[2] = i;
             if (L[1] != -1 || !c_pslot_eq(c, 11, i, 7, L[0]))
                 continue;
-            if (!between(i, 21, 91)) { /* 12 try: neg|is_between */
+            if (!between(i, kh.w0, kh.w1)) { /* 12 try: neg|is_between */
                 c_pget(c, 14, 3, i, 120);
                 L[1] = L[3];
             }
@@ -995,10 +1163,10 @@ static int n_home(NC *c, int np, const int64_t *p) {
     }
     if (L[1] == -1) { /* 19 try */
         c_tfac(c, 21, 4, L[0]);
-        int64_t pc = GLOB(413); /* $g_player_court */
-        if (L[4] == 14 && between(pc, 21, 91)) {
+        int64_t pc = GLOB(kh.court);
+        if (L[4] == kh.pf && between(pc, kh.w0, kh.w1)) {
             c_pfac(c, 24, 5, pc);
-            if (L[5] == 14)
+            if (L[5] == kh.pf)
                 L[1] = pc;
         }
     }
@@ -1013,13 +1181,84 @@ static int n_home(NC *c, int np, const int64_t *p) {
     }
     if (L[1] == -1) { /* 37 try */
         c_tfac(c, 39, 4, L[0]);
-        L[7] = 21;
-        for (int32_t i = 21; i < 91; i++) { /* 40 */
+        L[7] = kh.w0;
+        for (int32_t i = kh.w0; i < kh.w1; i++) { /* 40 */
             L[7] = i;
             if (L[1] != -1)
                 continue;
             c_pfac(c, 42, 8, i);
             if (L[4] == L[8])
+                L[1] = i;
+        }
+    }
+    if (c->bail)
+        return -1;
+    REG_SET(0, L[1]);
+    return 1;
+}
+/* the form of the modules made from Diplomacy: of the walled centers the lord owns the best one (a town 20, a
+ * castle 10; +6 his home, +5 slot 402 is him, +4 his kingdom's own); then as above, the leader's only if he has one */
+static int n_home_b(NC *c) {
+    int64_t *L = c->L;
+    const uint8_t *g = c->g;
+    L[2] = -1;
+    c_tget(c, 3, 3, L[0], 14);
+    for (int32_t i = kh.w0; i < kh.w1; i++) { /* 4 */
+        L[4] = i;
+        const uint8_t *q = pvalid(g, (uint32_t)i);
+        if (!q) {
+            FB(c, 5);
+            return -1;
+        }
+        if (pslot(q, 7) != L[0])
+            continue;
+        L[5] = between(i, kh.t0, kh.t1) ? 20 : 10;
+        if (c_tslot_eq(c, 12, L[0], 60, i)) /* 11 try */
+            L[5] += 6;
+        else if (pslot(q, (uint32_t)kh.slot) == L[0])
+            L[5] += 5;
+        else if (between(L[3], kh.f0, kh.f1) && pslot(q, 61) == L[3])
+            L[5] += 4;
+        if (L[5] > L[2]) {
+            L[1] = i;
+            L[2] = L[5];
+        }
+    } /* 26: any walled center of his: found above */
+    if (L[1] == -1)
+        for (int32_t i = kh.c0; i < kh.c1 && L[1] == -1; i++) { /* 33 */
+            L[4] = i;
+            const uint8_t *q = pvalid(g, (uint32_t)i);
+            if (!q) {
+                FB(c, 35);
+                return -1;
+            }
+            if (pslot(q, 7) == L[0] && !between(i, kh.w0, kh.w1))
+                L[1] = pslot(q, 120);
+        }
+    if (L[1] == -1) { /* 43 try */
+        c_tfac(c, 45, 7, L[0]);
+        int64_t pc = GLOB(kh.court);
+        if (L[7] == kh.pf && between(pc, kh.w0, kh.w1)) {
+            c_pfac(c, 48, 8, pc);
+            if (L[8] == kh.pf)
+                L[1] = pc;
+        }
+    }
+    if (L[1] == -1) { /* 52 try */
+        c_tfac(c, 54, 7, L[0]);
+        c_fget(c, 55, 9, L[7], 11);
+        if (L[0] != L[9] && L[9] >= 0 && nscall(c, 58)) { /* call_script lord_get_home_center, L9 */
+            int64_t r0 = REG(0);
+            if (r0 > -1)
+                L[1] = r0;
+        }
+    }
+    if (L[1] == -1) { /* 62 try */
+        c_tfac(c, 64, 7, L[0]);
+        for (int32_t i = kh.w0; i < kh.w1 && L[1] == -1; i++) { /* 65 */
+            L[10] = i;
+            c_pfac(c, 67, 11, i);
+            if (L[7] == L[11])
                 L[1] = i;
         }
     }
@@ -1212,7 +1451,12 @@ static int n_lady(NC *c, int np, const int64_t *p) {
  * same for each center; each center's loop then sets the same locals in the same order as before (L5 =
  * the last party id at the end). Pass 2's per-center ops 69-72 and 116-123 and the garrison loop's
  * 94-98 (one engine run_op each before, for every party in the loop) are native when the center (and
- * the loop's party) are valid ids; else the engine runs them as before. */
+ * the loop's party) are valid ids; else the engine runs them as before.
+ * A party 10 or more away from the center (9.5 before rounding) changes nothing in pass 1: L3 is 8 at most.
+ * near8 leaves those out; the locals pass 1 sets for them are all set again before anything reads them (not after an
+ * engine error, which leaves its local as it was: with an unknown party or faction in the data none is left out).
+ * The form with 166 operations (modules made from Diplomacy) is the same up to 123; its 124-138 also ask how the
+ * player's kingdom sees him, and the rest is 9 operations further on. */
 #ifndef AL_MAX /* (the host test also builds it small: the fallback loop) */
 #define AL_MAX 512
 #endif
@@ -1224,6 +1468,7 @@ typedef struct {
     float x, y, z; /* position of pvalid(id) (what store_distance reads) */
 } al_t;
 static al_t al_list[AL_MAX];
+static float al_x[(AL_MAX + 7) & ~7], al_y[(AL_MAX + 7) & ~7], al_z[(AL_MAX + 7) & ~7]; /* their positions (near8) */
 static int32_t pdist_pt(float ax, float ay, float az, const uint8_t *b) { /* pdist with a = (ax, ay, az) */
     float bx, by, bz;
     memcpy(&bx, b + P_POS, 4);
@@ -1259,7 +1504,7 @@ static void al_party(NC *c, int32_t i, const uint8_t *pc, const al_t *a) {
             c_dist(c, 44, 7, id, i);
         if (L[7] < 10) { /* 45 try */
             L[10] = ld32(g + G_HOURS);
-            L[11] = L[6] - 14;
+            L[11] = L[6] - ka.f0;
             L[11] += 350;
             c_pset(c, 50, i, L[11], L[10]);
         }
@@ -1278,12 +1523,13 @@ static int n_alarms(NC *c, int np, const int64_t *p) {
     (void)p;
     int64_t *L = c->L;
     const uint8_t *g = c->g;
-    L[0] = GLOB(951); /* $g_alarm_modula */
-    GLOB_SET(951, GLOB(951) + 1);
-    if (GLOB(951) == 3)
-        GLOB_SET(951, 0);
+    L[0] = GLOB(ka.mod); /* $g_alarm_modula */
+    GLOB_SET(ka.mod, GLOB(ka.mod) + 1);
+    if (GLOB(ka.mod) == 3)
+        GLOB_SET(ka.mod, 0);
+    int64_t pk = GLOB(ka.pk); /* $players_kingdom (nothing in pass 1 changes it) */
     /* the parties of pass 1's try_for_parties (pool order, active, ids below the sentinel) */
-    int nal = 0, al_ok = 1;
+    int nal = 0, al_ok = 1, all = 0;
     int32_t l5_first = pfirst_from(g, 0), l5_end = l5_first;
     for (int idx = 0; idx < ld32(g + G_PCOUNT); idx++) {
         uint8_t *pp = pat(g, idx);
@@ -1295,12 +1541,12 @@ static int n_alarms(NC *c, int np, const int64_t *p) {
         l5_end = id;
         if (!(pslot(pp, 0) == 13 || id == 0)) /* 27 or|party_slot_eq L5, 0, spt_kingdom_hero_party; 28 eq L5, 0 */
             continue;
-        int64_t f = id == 0 ? GLOB(415) : (int64_t)ld32(pp + P_FAC); /* $players_kingdom */
-        if (nal == AL_MAX || f - 14 + 350 == 0) { /* full / slot 0 would be written: the old loop */
+        int64_t f = id == 0 ? pk : (int64_t)ld32(pp + P_FAC);
+        if (nal == AL_MAX || f - ka.f0 + 350 == 0) { /* full / slot 0 would be written: the old loop */
             al_ok = 0;
             break;
         }
-        al_t *a = &al_list[nal++];
+        al_t *a = &al_list[nal];
         a->id = id;
         a->pp = pp;
         a->fac = f;
@@ -1310,11 +1556,21 @@ static int n_alarms(NC *c, int np, const int64_t *p) {
             memcpy(&a->x, pv + P_POS, 4);
             memcpy(&a->y, pv + P_POS + 4, 4);
             memcpy(&a->z, pv + P_POS + 8, 4);
+            al_x[nal] = a->x;
+            al_y[nal] = a->y;
+            al_z[nal] = a->z;
         }
+        if (!pv || !fat(g, f))
+            all = 1;
+        nal++;
+    }
+    for (int32_t i = ka.c0; i < ka.c1 && !all; i++) {
+        const uint8_t *q = (int64_t)i % 3 == L[0] ? pvalid(g, (uint32_t)i) : NULL;
+        all = (int64_t)i % 3 == L[0] && (!q || !fat(g, ld32(q + P_FAC)));
     }
     int night = -1;
-    L[1] = 21;
-    for (int32_t i = 21; i < 201; i++) { /* 6 */
+    L[1] = ka.c0;
+    for (int32_t i = ka.c0; i < ka.c1; i++) { /* 6 */
         L[1] = i;
         L[2] = (int64_t)i % 3;
         if (L[2] != L[0])
@@ -1329,7 +1585,7 @@ static int n_alarms(NC *c, int np, const int64_t *p) {
             L[3] = 2;
         if (c_pslot_eq(c, 18, i, 132, 1))
             L[3] *= 2;
-        else if (!between(i, 91, 201)) {
+        else if (!between(i, ka.v0, ka.v1)) {
             L[3] += 1;
             L[3] *= 2;
         }
@@ -1338,8 +1594,21 @@ static int n_alarms(NC *c, int np, const int64_t *p) {
         L[5] = l5_first;
         if (al_ok) {
             const uint8_t *pc = pvalid(g, (uint32_t)i);
-            for (int k = 0; k < nal; k++)
-                al_party(c, i, pc, &al_list[k]);
+            float x = 0, y = 0, z = 0;
+            if (pc) {
+                memcpy(&x, pc + P_POS, 4);
+                memcpy(&y, pc + P_POS + 4, 4);
+                memcpy(&z, pc + P_POS + 8, 4);
+            }
+            v4f vx = V4(x), vy = V4(y), vz = V4(z), lim = V4(91.0f);
+            for (int k = 0; k < nal; k += 8) {
+                unsigned m = all ? 255 : near8(al_x + k, al_y + k, al_z + k, vx, vy, vz, lim);
+                for (; m; m &= m - 1) {
+                    int j = k + __builtin_ctz(m);
+                    if (j < nal)
+                        al_party(c, i, pc, &al_list[j]);
+                }
+            }
             L[5] = l5_end;
             continue;
         }
@@ -1356,14 +1625,15 @@ static int n_alarms(NC *c, int np, const int64_t *p) {
             al_t a;
             a.id = id;
             a.pp = pp;
-            a.fac = id == 0 ? GLOB(415) : (int64_t)ld32(pp + P_FAC);
+            a.fac = id == 0 ? pk : (int64_t)ld32(pp + P_FAC);
             a.has_pv = 0; /* c_dist */
             al_party(c, i, NULL, &a);
         }
     }
     /* 65: second pass, mostly run op by op by the engine */
-    L[1] = 21;
-    for (int32_t i = 21; i < 201; i++) {
+    const int sh = ka.sh;
+    L[1] = ka.c0;
+    for (int32_t i = ka.c0; i < ka.c1; i++) {
         L[1] = i;
         L[2] = (int64_t)i % 3;
         if (L[2] != L[0])
@@ -1372,7 +1642,7 @@ static int n_alarms(NC *c, int np, const int64_t *p) {
         /* 68 try: 69 is_between L1, 21, 91; 70 party_slot_ge L1, 55, 0; 71, 72 party_get_slot L9 / L13 */
         int t68;
         if (pc) {
-            t68 = between(i, 21, 91) && pslot(pc, 55) >= 0;
+            t68 = between(i, ka.w0, ka.w1) && pslot(pc, 55) >= 0;
             if (t68) {
                 L[9] = pslot(pc, 66);
                 L[13] = pslot(pc, 67);
@@ -1427,7 +1697,7 @@ static int n_alarms(NC *c, int np, const int64_t *p) {
         pc = pvalid(g, (uint32_t)i); /* (the garrison loop ran scripts) */
         if (pc) {
             L[4] = ld32(pc + P_FAC);
-            if (!(GLOB(291) == 1 || pslot(pc, 7) == 0 || L[4] == GLOB(415)))
+            if (!(GLOB(ka.cheat) == 1 || pslot(pc, 7) == 0 || L[4] == GLOB(ka.pk)))
                 continue;
             L[19] = pslot(pc, 55);
             if (!(L[19] >= 0))
@@ -1437,26 +1707,22 @@ static int n_alarms(NC *c, int np, const int64_t *p) {
         } else if (!(X(c, 116) && X(c, 117) && X(c, 118) && X(c, 119) && X(c, 120) && X(c, 121) && X(c, 122) &&
                      X(c, 123)))
             continue;
-        if (X(c, 125) && X(c, 126) && X(c, 127)) /* 124 try */
+        if (sh) { /* 124 try, with 126 try inside */
+            L[22] = 0;
+            if (X(c, 127) && X(c, 128) && nscall(c, 129) && X(c, 130))
+                X(c, 131);
+            if (X(c, 133) && X(c, 134) && X(c, 135) && X(c, 136))
+                X(c, 137);
+        } else if (X(c, 125) && X(c, 126) && X(c, 127)) /* 124 try */
             X(c, 128);
-        if (!(X(c, 130) && X(c, 131) && X(c, 132)))
+        if (!(X(c, 130 + sh) && X(c, 131 + sh) && X(c, 132 + sh)))
             continue;
-        XI(c, 133); /* str_store_party_name_link s1 */
-        X(c, 134);
-        if (X(c, 136)) /* 135 try: alarm message by enemy strength */
-            XI(c, 137);
-        else if (X(c, 139))
-            XI(c, 140);
-        else if (X(c, 142))
-            XI(c, 143);
-        else if (X(c, 145))
-            XI(c, 146);
-        else if (X(c, 148))
-            XI(c, 149);
-        else if (X(c, 151))
-            XI(c, 152);
-        else
-            XI(c, 154);
+        XI(c, 133 + sh); /* str_store_party_name_link s1 */
+        X(c, 134 + sh);
+        int k = 136; /* 135 try: alarm message by enemy strength */
+        while (k < 154 && !X(c, k + sh))
+            k += 3;
+        XI(c, k < 154 ? k + 1 + sh : 154 + sh);
         if (v_abort)
             break;
     }
@@ -1729,14 +1995,17 @@ typedef struct {
     uint32_t ab_win, ab_us_win, ab[W_NWHY]; /* normal mode: C run stopped and undone, bytecode ran */
     uint32_t rer_win, rer[W_NWHY]; /* called from C: could not finish, ran as bytecode inside the log */
     const wset_t *w; /* what its bytecode can change */
+    int (*bind)(const uint8_t *blk); /* written for every module's numbers: takes them, 0 = not as expected */
+    int scope; /* runs as bytecode, the pcs calls inside it use the table (init_ai_calculation of a module) */
 } nat_t;
 #define NAT(nm, k, h, np, f) { .name = nm, .key = k, .hash = h, .need = np, .fn = f, .nloc = 32, .sid = -1 }
+#define NATB(nm, k, np, f, b) { .name = nm, .key = k, .need = np, .fn = f, .nloc = 32, .sid = -1, .bind = b }
 #define NATG(nm, k, h, np, f, nl, sm, pm, r, ch) \
     { .name = nm, .key = k, .hash = h, .need = np, .fn = f, .nloc = nl, .smask = sm, .pmask = pm, .rng = r, .cheat = ch, .gen = 1, .sid = -1 }
 static nat_t nat[] = {
-    NAT("party_calculate_and_set_nearby_friend_enemy_follower_strengths", "pcs", 0x2e622d92u, 1, n_pcs),
-    NAT("process_alarms", "alarms", 0x7b9b263cu, 0, n_alarms),
-    NAT("lord_get_home_center", "home", 0xb12984aeu, 1, n_home),
+    NATB("party_calculate_and_set_nearby_friend_enemy_follower_strengths", "pcs", 1, n_pcs, bind_pcs),
+    NATB("process_alarms", "alarms", 0, n_alarms, bind_alarms),
+    NATB("lord_get_home_center", "home", 1, n_home, bind_home),
     NAT("troop_get_family_relation_to_troop", "family", 0xdd174163u, 2, n_family),
     NAT("get_kingdom_lady_social_determinants", "lady", 0x4315a164u, 1, n_lady),
     NSCR_GEN_ROWS
@@ -1781,6 +2050,70 @@ static uint32_t blk_hash(const uint8_t *blk) {
 static inline uint8_t *sc_blk(uint8_t *scripts, int sid) {
     return scripts + sid * SCR_SZ + SCR_BLK;
 }
+/* blk_hash without a form's free operands (nscr_forms.py makes the same number) */
+static uint32_t form_hash(uint8_t *scripts, int count, const uint8_t *blk, const nform_t *f) {
+    const uint8_t *ops = ldp(blk);
+    const nfree_t *q = f->free, *qe = q + f->nfree;
+    uint32_t h = fnv(0x811c9dc5u, (uint32_t)f->nops);
+    for (int i = 0; i < f->nops; i++) {
+        const uint8_t *op = ops + i * port_op_size(blk);
+        h = fnv(h, (uint32_t)ld32(op));
+        if (q < qe && q->op == i && q->par == 255) {
+            q++;
+            continue;
+        }
+        int k = ld32(op + 8);
+        h = fnv(h, (uint32_t)k);
+        for (int j = 0; j < k && j < 16; j++) {
+            uint32_t lo = (uint32_t)ld32(op + 16 + 8 * j), hi = (uint32_t)ld32(op + 20 + 8 * j);
+            if (hi >> 24 == 13) { /* a script: its name */
+                const char *nm = lo < (uint32_t)count ? f_charp(scripts + lo * SCR_SZ + 4) : NULL;
+                for (; nm && *nm; nm++)
+                    h = (h ^ (uint8_t)*nm) * 0x01000193u;
+                h = fnv(h, 0xfffffffeu);
+            } else if (q < qe && q->op == i && q->par == j) {
+                q++;
+                h = fnv(fnv(h, 0xffffffffu), hi >> 24);
+            } else
+                h = fnv(fnv(h, lo), hi);
+        }
+    }
+    return h;
+}
+static int form_known(uint8_t *scripts, int count, int sid, const char *key) {
+    const uint8_t *blk = sc_blk(scripts, sid);
+    for (unsigned j = 0; j < sizeof(nforms) / sizeof(nforms[0]); j++)
+        if (!strcmp(nforms[j].key, key) && nforms[j].nops == ld32(blk + 4) &&
+            form_hash(scripts, count, blk, &nforms[j]) == nforms[j].hash)
+            return 1;
+    return 0;
+}
+static int script_find(uint8_t *scripts, int count, const char *name) {
+    for (int i = 0; i < count; i++) {
+        const char *nm = f_charp(scripts + i * SCR_SZ + 4);
+        if (nm && !strcmp(nm, name))
+            return i;
+    }
+    return -1;
+}
+#ifndef NSCR_HOST
+/* the calls strigspread.c may put off: modules only (Native has fewer lords, its recalculation runs as before), when the
+ * scripts that make those calls are the known ones, and not while a verify mode compares single runs */
+static void late_check(uint8_t *scripts, int count) {
+    uint8_t *lord = NULL, *fac = NULL;
+    int r = script_find(scripts, count, "recalculate_ais"), l = script_find(scripts, count, "calculate_troop_ai"),
+        f = script_find(scripts, count, "decide_faction_ai");
+    if (!port_module_is_native() && !verify && r >= 0 && l >= 0 && f >= 0 && form_known(scripts, count, r, "recalc") &&
+        form_known(scripts, count, l, "lord")) {
+        lord = sc_blk(scripts, l);
+        fac = sc_blk(scripts, f);
+    }
+    ss_late_set(lord, fac);
+}
+int nscr_table_same(void) {
+    return ldp(a_smgr) == tab_scripts && ld32(a_smgr + 4) == tab_count;
+}
+#endif
 
 static void module_check(uint8_t *scripts, int count) {
     char b[2000];
@@ -1795,27 +2128,35 @@ static void module_check(uint8_t *scripts, int count) {
         for (unsigned j = 0; j < sizeof(wsets) / sizeof(wsets[0]); j++)
             if (!strcmp(wsets[j].name, t->name))
                 t->w = &wsets[j];
-        int found = -1;
-        for (int i = 0; i < count && found < 0; i++) {
-            const char *nm = f_charp(scripts + i * SCR_SZ + 4);
-            if (nm && !strcmp(nm, t->name))
-                found = i;
-        }
+        t->scope = 0;
+        int found = script_find(scripts, count, t->name);
         if (found < 0 || found >= SIDMAX) {
             len += SNPRINTF(b + len, sizeof(b) - len, " %s missing;", t->key);
             continue;
         }
         uint32_t h = blk_hash(sc_blk(scripts, found));
-        if (h != t->hash) {
+        if (t->bind) {
+            if (!form_known(scripts, count, found, t->key) || !t->bind(sc_blk(scripts, found))) {
+                len += SNPRINTF(b + len, sizeof(b) - len, " %s #%d not a known form (%08X): bytecode;", t->key, found,
+                                (unsigned)h);
+                continue;
+            }
+        } else if (h != t->hash && t->fn == n_initai && form_known(scripts, count, found, "init"))
+            t->scope = 1;
+        else if (h != t->hash) {
             len += SNPRINTF(b + len, sizeof(b) - len, " %s #%d hash %08X, written for %08X: bytecode;", t->key, found,
                             (unsigned)h, (unsigned)t->hash);
             continue;
         }
         t->sid = found;
         sid_nat[found] = (int8_t)(k + 1);
-        len += SNPRINTF(b + len, sizeof(b) - len, " %s #%d ok%s;", t->key, found, t->off ? " (switched off)" : "");
+        len += SNPRINTF(b + len, sizeof(b) - len, " %s #%d ok%s%s;", t->key, found, t->scope ? " (bytecode, pcs table)" : "",
+                        t->off ? " (switched off)" : "");
     }
     LOG("%s\n", b);
+#ifndef NSCR_HOST
+    late_check(scripts, count);
+#endif
 }
 
 /* perfmap.c trkfast: 1 = the module script of that key was found and its op hash is the one the
@@ -1827,7 +2168,7 @@ int nscr_hash_ok(const char *key) {
         return -1;
     for (int k = 0; k < NNAT; k++)
         if (!strcmp(nat[k].key, key))
-            return nat[k].sid >= 0;
+            return nat[k].sid >= 0 && !nat[k].scope;
     return 0;
 }
 
@@ -1841,7 +2182,7 @@ static nat_t *nat_sid(int sid) {
 static int pre_ok(const nat_t *t, int np) {
     if (np < t->need)
         return 0;
-    if (t->fn == n_alarms && GLOB(291) != 0) /* $cheat_mode: debug messages */
+    if (t->fn == n_alarms && GLOB(ka.cheat) != 0) /* $cheat_mode: debug messages */
         return 0;
     if (t->fn == n_lady && GLOB(291) == 2)
         return 0;
@@ -1932,7 +2273,7 @@ static int nscall(NC *c, int k) {
     for (int j = 1; j < n; j++)
         a[j - 1] = evalp(c, ld64(op + 16 + 8 * j));
     nat_t *t = nat_sid(sid);
-    if (t && pre_ok(t, np)) {
+    if (t && !t->scope && pre_ok(t, np)) {
         int r = run_nat(t, sc_blk(tab_scripts, sid), c->ctx, c->depth + 1, np, a);
         if (v_abort)
             return 0;
@@ -1972,10 +2313,10 @@ static int nscall(NC *c, int k) {
  * the random seed, the string registers the script can write (and any the C run wrote), the cells the
  * C run wrote (party / faction slots, party word) and the cells declared below (written by the
  * bytecode on paths the C run may have missed). */
-#define DECL_MAX 4096
+#define DECL_MAX 16384
 #define NGLOBMAX 8192
-static cell_t decl[DECL_MAX];
-static int64_t decl_c[DECL_MAX];
+static cell_t *decl; /* DECL_MAX (verify mode only) */
+static int64_t *decl_c;
 static int ndecl;
 static nat_t *v_t;
 static int v_res_c;
@@ -2023,15 +2364,15 @@ static void declare(const nat_t *t, const int64_t *p) {
         decl_push(K_P, (int32_t)p[0], 58);
         decl_push(K_P, (int32_t)p[0], 59);
     } else if (t->fn == n_alarms) {
-        int64_t m = GLOB(951);
+        int64_t m = GLOB(ka.mod);
         int nf = ld32(game() + G_NFACS);
-        for (int i = 21; i < 201; i++)
+        for (int i = ka.c0; i < ka.c1; i++)
             if (i % 3 == m) {
                 decl_push(K_P, i, 55);
                 decl_push(K_P, i, 66);
                 decl_push(K_P, i, 67);
                 for (int f = 0; f < nf; f++)
-                    decl_push(K_P, i, 336 + f);
+                    decl_push(K_P, i, 350 - ka.f0 + f);
             }
     } else if (t->fn == g_strength)
         decl_push(K_P, (int32_t)p[0], 56);
@@ -2272,6 +2613,13 @@ int nscr_pre(uint8_t *blk, int ctx, int depth, const int *npp, const int64_t *pa
         return 0;
     nat_t *t = nat_sid(off / SCR_SZ);
     int np = *npp;
+    if (t && t->scope) {
+        if (pcsb_active)
+            return 0;
+        pcsb_active = 1;
+        pcsb_built = 0;
+        return 3;
+    }
     if (!t || !pre_ok(t, np))
         return 0;
     /* cur: a hand-written script runs without the log (normal mode) and this call comes from a bytecode script it
@@ -2372,6 +2720,10 @@ int nscr_pre(uint8_t *blk, int ctx, int depth, const int *npp, const int64_t *pa
     return 2;
 }
 
+void nscr_leave(void) {
+    pcsb_active = pcsb_built = 0;
+}
+
 void nscr_post(int bc_res) {
     uint32_t bc_us = NOW() - v_t0;
     busy = 0;
@@ -2446,7 +2798,11 @@ static int bufs(void) { /* 0: no memory */
             posr_c = malloc(NPOSR * POS_SZ);
         if (!spool_c)
             spool_c = malloc(SPOOL);
-        if (!glob_old || !glob_c || !posr_old || !posr_c || !spool_c)
+        if (!decl)
+            decl = malloc(DECL_MAX * sizeof(cell_t));
+        if (!decl_c)
+            decl_c = malloc(DECL_MAX * sizeof(int64_t));
+        if (!decl || !decl_c || !glob_old || !glob_c || !posr_old || !posr_c || !spool_c)
             return 0;
     }
     return undo && spool && ppool;

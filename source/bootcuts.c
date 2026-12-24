@@ -42,6 +42,7 @@
  * nosaveasync (savefast.c: autosave written on the game thread, as before).
  * nocjk (lang.c: "cns"/"cnt" in language.txt read as "en", the Chinese font is not loaded),
  *      nouimainfix (vtext.c: Chinese uimain.csv read as shipped, GBK/Big5 lines included).
+ * nolordturns (a module's lords all decide in the frame their trigger runs in, as before: strigspread.c),
  * nostrigspread (due module simple triggers all run in the frame they come due, as before:
  *      strigspread.c), nostrigprof (no slow simple trigger profile lines, strigspread.c).
  * noboot_hgpack (hgpack.bin not used: flora512/sky textures from the card),
@@ -110,7 +111,7 @@ static int interesting(const char *n) {
             * nogov_lazymis, nogov_musichold, nogov_rescue) */
            !strncasecmp(n, "gov_", 4) ||
            /* strigspread.c (nostrigprof, slow trigger profile) */
-           !strcasecmp(n, "nostrigspread") || !strcasecmp(n, "nostrigprof") ||
+           !strcasecmp(n, "nostrigspread") || !strcasecmp(n, "nostrigprof") || !strcasecmp(n, "nolordturns") ||
            /* nativescr.c (nonativescr, nonativescr_<pcs|alarms|home|family|lady>, nativescr_verify) */
            !strncasecmp(n, "nonativescr", 11) || !strcasecmp(n, "nativescr_verify") ||
            /* fastscr.c (nofastscr, fastscr_verify) */

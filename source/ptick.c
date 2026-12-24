@@ -44,8 +44,8 @@
  *              Game::tick, nearest to the camera / longest waiting first; hidden parties wait.
  *  7. nogqidx  sub-cell index for get_quad_at_point's miss path (section 3b), same candidates and order.
  *  8. novisc   Party::get_visible_parties in C (section 7), same parties in the same order.
- *  9. noptturn NOT bit for bit, only on maps with more than TN_MIN parties (Native has about 630, 1257 AD
- *              1860 = 19 ms per frame): parties far from the player and from the camera take turns, moving ones
+ *  9. noptturn NOT bit for bit, only on maps with more than TN_MIN parties (Native has about 630, Gekokujo 875,
+ *              1257 AD 1860 = 19 ms per frame): parties far from the player and from the camera take turns, moving ones
  *              every 2nd Game::tick, fixed places and attached parties every 4th, with the time since their
  *              last turn. Their timers are absolute, so only the moment of a decision moves by a frame or three.
  */
@@ -125,7 +125,7 @@ static int g_cur = -1;
 int ptk_cur_idx = -1;
 
 /* ---- 9. parties in turns ---------------------------------------------------------------------- */
-#define TN_MIN   900
+#define TN_MIN   (port_module_is_native() ? 900 : 700) /* parties on the map */
 #define TN_ME2   (15.0f * 15.0f) /* map units: about twice the sight range */
 #define TN_CAM2  (25.0f * 25.0f)
 static int tn_on, tn_live;
@@ -139,6 +139,7 @@ static float tn_me[2];
 static float lb_cam[3];
 static int lb_cam_ok;
 
+int port_module_is_native(void); /* modsel.c */
 static void tn_gtick(void) {
     tn_live = tn_on && tn_calls > TN_MIN && lb_cam_ok;
     tn_calls = 0;

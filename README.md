@@ -161,9 +161,10 @@ Good to know:
 - Empty switch files, written by the settings screen (you can also create them yourself): `log_off`
   (no log), `noshadowauto` (no automatic character shadows), `reartouch` (rear touch weapon switch,
   see below), `install_repair` (repair at every start) and `nolauncher` (no settings screen).
-- Two more empty files, only by hand: `nofarcull` (also draw the tiny arrows and far weapons that are
-  left out in very crowded sieges) and `nofastscr` (run module scripts in the engine's own
-  interpreter, slower). Useful to find the cause of a problem.
+- Three more empty files, only by hand: `nofarcull` (also draw the tiny arrows and far weapons that are
+  left out in very crowded sieges), `nolordturns` (in mods, all lords decide in one frame again: the
+  world map halts for a moment every few hours of game time) and `nofastscr` (run module scripts in the
+  engine's own interpreter, slower). Useful to find the cause of a problem.
 - `module.txt` and `language.txt`: the module and the language chosen in the settings screen.
 - `patch/Modules/`: the game's modules. Prepared mods go here.
 
@@ -579,7 +580,7 @@ Aşağıdaki ekran görüntülerinin tamamı PS Vita 1000 modelinde alındı.
 - `rgl_config.txt`: Oyun ayarları.
 - `log.txt` ve `log_prev.txt`: Oyunun son iki çalıştırılmasına ait log dosyaları.
 - Açılış ekranının yazdığı, isterseniz elle de oluşturabileceğiniz boş dosyalar: `log_off` (log tutmayı devre dışı bırakır), `noshadowauto` (karakter gölgelerinin otomatik açılmasını engeller), `reartouch` (arka dokunmatikle silah değiştirme, aşağıya bakın), `install_repair` (her açılışta kurulumu onarır) ve `nolauncher` (açılış ekranını kapatır).
-- Yalnızca elle oluşturulan iki boş dosya daha: `nofarcull` (çok kalabalık kuşatmalarda atlanan küçük okları ve uzaktaki silahları da çizer) ve `nofastscr` (modül betiklerini oyunun kendi yorumlayıcısında çalıştırır, daha yavaştır). Bir sorunun nedenini bulmak için işe yararlar.
+- Yalnızca elle oluşturulan üç boş dosya daha: `nofarcull` (çok kalabalık kuşatmalarda atlanan küçük okları ve uzaktaki silahları da çizer), `nolordturns` (modlarda bütün lordlar yine tek karede karar verir, harita birkaç oyun saatinde bir kısa süre donar) ve `nofastscr` (modül betiklerini oyunun kendi yorumlayıcısında çalıştırır, daha yavaştır). Bir sorunun nedenini bulmak için işe yararlar.
 - `module.txt` ve `language.txt`: Açılış ekranında seçilen modül ve dil.
 - `patch/Modules/`: Oyunun modülleri. Hazırladığınız modlar buraya konur.
 

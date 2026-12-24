@@ -10,4 +10,7 @@ int fastscr_run(uint8_t *blk, int ctx, int depth, const int *np, const int64_t *
  * 2 = the logged run here */
 extern int fastscr_busy;
 void fastscr_init(int hooked);
+/* strigspread.c: a call_script it put off, now (0: script operations run in the engine, nothing may be put off) */
+int fastscr_late(uint8_t *blk, int ctx, int depth, int np, const int64_t *params);
+int fastscr_plain(void); /* 1: on, no verify mode */
 #endif

@@ -250,6 +250,12 @@ static uint64_t h_P_RUNAUX(W12P) {
     /* a call_script into a native module script runs as C (nativescr.c) */
     int ns_ = 0, nr_ = 0;
     if (nscr_ret_call && !fastscr_busy && (ra_ == nscr_ret_call || ra_ == nscr_ret_game)) { /* + the engine's skill modifier call */
+        if (ss_late_on && ra_ == nscr_ret_call &&
+            ss_late((uint8_t *)a0, (int)a1, (int)a2, *(const int *)a3, (const int64_t *)a4)) { /* later (strigspread.c) */
+            if (sp_)
+                sp_leave(sp_);
+            return 1;
+        }
         ns_ = nscr_pre((uint8_t *)a0, (int)a1, (int)a2, (const int *)a3, (const int64_t *)a4, &nr_);
         if (ns_ == 1) {
             if (sp_)
@@ -275,6 +281,8 @@ static uint64_t h_P_RUNAUX(W12P) {
 #endif
     if (ns_ == 2)
         nscr_post((int)(uint32_t)r_);
+    else if (ns_ == 3)
+        nscr_leave();
     if (sp_)
         sp_leave(sp_);
     return r_;

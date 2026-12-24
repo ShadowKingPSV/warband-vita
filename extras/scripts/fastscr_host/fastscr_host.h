@@ -33,3 +33,4 @@ static inline int port_op_size(const uint8_t *blk) {
 #define nscr_checking() 0
 #define nscr_pre(...) 0
 #define nscr_post(r) ((void)(r))
+#define nscr_leave() ((void)0)

@@ -12,7 +12,8 @@ The first start after the update takes about a minute longer: the model cache is
 - Large towns and sieges need less memory: the game no longer keeps the collision data of every building loaded for the whole session. In a story siege measured before and after, free memory went from 17 to 104 MB and the slow first minutes (15-19 fps) are gone.
 - More free memory everywhere, most of all in big mods: compiled scripts are stored in a compact form and battles, towns and sieges use the empty parts of the map party and scene records (about 20 MB in Native, more in big mods). Saves are unchanged. Skin weights, morph keys and vertex groups of models that are not on screen stay on the card, and faces no longer keep the slider shapes they were made from.
 - Module scripts: the most used script operations run in native code instead of the engine's interpreter. Off with an empty `nofastscr` file.
-- Very crowded world maps (over 900 parties, only in mods): parties and smoke far from you and from the camera are updated in turns. 1257 AD went from 18 to 30 fps.
+- Very crowded world maps (over 700 parties, only in mods): parties and smoke far from you and from the camera are updated in turns. 1257 AD went from 18 to 30 fps.
+- World map in mods: every few hours of game time all lords used to decide in the same frame what to do next, a halt of half a second in Gekokujo. Now they do it one after the other over about 20 frames. Off with an empty `nolordturns` file.
 - Very crowded sieges (mostly in mods): arrows a few pixels long and weapons of soldiers more than 60 m away are not drawn. Zooming in brings them back. Off with an empty `nofarcull` file.
 - Gamepad: lists follow the cursor when it moves past the edge, left/right changes combo boxes and number boxes.
 - Fixed a start where the game sometimes ignored all buttons and touches.

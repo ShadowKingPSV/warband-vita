@@ -15,6 +15,11 @@ void ss_tick_leave(int managed);
 /* perfgame2.c h_P_RUNAUX, only when the return address is ss_ret_runaux: 0 = deferred, do not run */
 int ss_run_ok(uint8_t *blk);
 void ss_init(int hooks_ok); /* perfgame2_patch, after its hooks are in */
+/* The lords of a module in turns: calls of these two scripts (one lord / one kingdom decides) made inside the managed
+ * call may be put off. ss_late: 1 = it is in the queue, the call counts as done; asked while ss_late_on. */
+extern int ss_late_on;
+int ss_late(uint8_t *blk, int ctx, int depth, int np, const int64_t *a);
+void ss_late_set(uint8_t *lord, uint8_t *kingdom); /* nativescr.c, when it has looked at the module (NULL: none) */
 /* Slow trigger profile (off: nostrigprof). perfgame2.c h_P_RUNAUX, around every run_aux that
  * runs, while sp_on: enter returns 1 for a profiled module simple trigger run (ret = run_aux's return
  * address, sp_ret_runaux), 2 for a script run inside one, 0 otherwise; leave(token) when nonzero */

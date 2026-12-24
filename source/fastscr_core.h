@@ -326,6 +326,24 @@ L_HERO: {
         goto eng;
     COND((t[T_FLAGS] >> 4) & 1);
 }
+L_INTOWN: {
+    uint8_t *q = pvalid((uint32_t)P(0));
+    if (unlikely(!q))
+        goto eng;
+    COND(I32(q, P_AT) == 8);
+}
+L_MOUNT: {
+    uint8_t *t = tat((uint32_t)P(0));
+    if (unlikely(!t))
+        goto eng;
+    COND(I32(t, T_MOUNT) >= 0);
+}
+L_TGUAR: {
+    uint8_t *t = tat((uint32_t)P(0));
+    if (unlikely(!t))
+        goto eng;
+    COND((U32(t, T_FLAGS) >> 24 & arg >> 8) != 0);
+}
 #define SLOT_ARGS(io, is)                           \
     uint8_t *vec = slots_of(arg >> 8, P(io));       \
     uint64_t s = (uint64_t)P(is);                   \
@@ -532,9 +550,28 @@ L_STACK: {
     PUT(I32(PTR(q, P_STK) + 32 * (uint32_t)i, arg >> 8));
     NEXT;
 }
-L_ATT: {
+L_PWORD: { /* template, terrain, attached to, AI behaviour and object */
     PARTY(1);
-    PUT(I32(q, P_ATT));
+    PUT(I32(q, arg >> 8));
+    NEXT;
+}
+L_PICON: {
+    PARTY(1);
+    PUT(q[P_ICON]);
+    NEXT;
+}
+L_TOWN: {
+    PARTY(1);
+    PUT(I32(q, P_AT) == 8 ? I32(q, P_AT + 4) : -1);
+    NEXT;
+}
+L_PSIZE: {
+    PARTY(1);
+    const uint8_t *s = PTR(q, P_STK);
+    uint32_t sum = 0;
+    for (int i = 0, ns = I32(q, P_NSTK); i < ns; i++, s += 32)
+        sum += U32(s, 0);
+    PUT((int32_t)sum);
     NEXT;
 }
 L_COUNT: { /* party_count_companions_of_type, _prisoners_of_type */
