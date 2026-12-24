@@ -73,7 +73,11 @@ def decide(module, common, mode='auto', ratio=1.3):
     if not mp:
         r['why'] = 'module map_tree_meshes.brf not found'
         return r
-    mv_, mf, mhave, all_mod = counts(mp, names)
+    try:
+        mv_, mf, mhave, all_mod = counts(mp, names)
+    except brf.BRFError as e:
+        r['why'] = 'kept: the module\'s map_tree_meshes.brf cannot be read (%s)' % e
+        return r
     r['mod'] = (mv_, mf)
     r['ratio'] = mv_ / nv if nv else 0
     # tree names defined by other loaded files too (which copy wins is not known)
@@ -169,7 +173,7 @@ def own_skin(module, common, main_tex):
     for n, d in ((OWN, data), (EARLY, skin)):
         with open(os.path.join(module, 'Resource', n + '.brf'), 'wb') as f:
             f.write(d)
-    shutil.copy2(tex, os.path.join(module, 'Textures', SKIN + '.dds'))
+    shutil.copyfile(tex, os.path.join(module, 'Textures', SKIN + '.dds'))
     i = at[0][0]
     lines[i] = re.sub(rb'load_resource([ \t]*=[ \t]*)map_tree_meshes', rb'load_mod_resource\1' + OWN.encode(), lines[i],
                       flags=re.I)

@@ -100,9 +100,14 @@ the memory is not enough.
 
 ## Install on the Vita
 
+The mod needs its own size on the memory card (the six above: 200 MB to 1.2 GB), and the game writes up to
+350 MB more (the model cache at the mod's first start, saves).
+
 1. Copy `<out>/<Name>` to `ux0:data/warband/patch/Modules/<Name>/` (VitaShell's FTP, USB or the
    SD card). `REPORT.md` is not needed there. `python3 tools/mods/send_mod.py <vita ip> <out>/<Name>`
-   uploads over VitaShell's FTP server (press SELECT in VitaShell) and goes on after Wi-Fi drops.
+   uploads over VitaShell's FTP server (press SELECT in VitaShell) and goes on after Wi-Fi drops. When an
+   older version of the mod is there, it sends the files that changed and deletes those the new one lacks.
+   Without it, delete the old folder first.
 2. Start the game and choose the module in the settings screen (or write its name into
    `ux0:data/warband/module.txt`, one line).
 3. Saves go to `ux0:data/warband/Savegames/<Name>/`.

@@ -61,6 +61,7 @@ sys.path.insert(0, HERE)
 import bodies       # noqa: E402
 import brf          # noqa: E402
 import decimate     # noqa: E402
+import filelist     # noqa: E402
 import gamefiles    # noqa: E402
 import plants       # noqa: E402
 import materials
@@ -159,8 +160,28 @@ def music_names(src):
     return {r.split()[0].lower() for r in rows if r.split()}
 
 
+class Folder:
+    """Copies files into a folder the way the Vita's card would: upper and lower case are the same, the first spelling
+    stays (Native's, which the steps below look for). Contents only: an archive's read-only files must stay writable."""
+    def __init__(self, out):
+        self.out, self.have = out, {}
+        for d, ds, fs in os.walk(out):
+            for x in ds + fs:
+                p = os.path.relpath(os.path.join(d, x), out)
+                self.have[p.lower()] = p
+
+    def put(self, path, rel):
+        at = ''
+        for x in os.path.normpath(rel).split(os.sep):
+            at = self.have.setdefault(os.path.join(at, x).lower(), os.path.join(at, x))
+        dst = os.path.join(self.out, at)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copyfile(path, dst)
+
+
 def copy_module(src, nat, out, rep):
-    shutil.copytree(nat, out, dirs_exist_ok=True)
+    shutil.copytree(nat, out, dirs_exist_ok=True, copy_function=shutil.copyfile)
+    to = Folder(out)
     keep_music = music_names(src)
     n = skipped = dropped_music = 0
     left_out = set()
@@ -170,7 +191,7 @@ def copy_module(src, nat, out, rep):
             if os.path.splitext(f)[1].lower() in SKIP_EXT:
                 skipped += 1
                 continue
-            shutil.copy2(p, os.path.join(out, f))
+            to.put(p, f)
             n += 1
         elif f.lower() in DIRS:
             canon = DIRS[f.lower()]
@@ -183,9 +204,7 @@ def copy_module(src, nat, out, rep):
                     if canon == 'Music' and keep_music is not None and (rel != '.' or g.lower() not in keep_music):
                         dropped_music += 1
                         continue
-                    dst = os.path.normpath(os.path.join(out, canon, rel, g))
-                    os.makedirs(os.path.dirname(dst), exist_ok=True)
-                    shutil.copy2(os.path.join(r, g), dst)
+                    to.put(os.path.join(r, g), os.path.join(canon, rel, g))
                     n += 1
         else:
             left_out.add(f)
@@ -1147,6 +1166,7 @@ def main(argv):
     rep['languages'] = languages.run(out, nat, game, extra)
     menu_panel(out, rep)
     rep['texpack'] = texpack.build(out)     # last: it holds the final textures
+    filelist.write(out)
     rep['size'] = du(out)
     write_report(out, name, rep)
     print('      languages: %s of Native\'s lines that do not fit the mod\'s texts, %d PC input lines taken out'

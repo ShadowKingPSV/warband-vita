@@ -21,6 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import gamefiles    # noqa: E402
 import known        # noqa: E402
+import send_mod     # noqa: E402
 
 WIN = os.name == 'nt'
 HOME = os.path.abspath(os.environ.get('WBMOD_HOME') or os.getcwd())
@@ -76,9 +77,11 @@ TEXT = {
     'missing': ('%s commands of this mod do not exist on the Vita, features that use them will not work. Details: REPORT.md',
                 'Bu modun %s komutu Vita\'da yok, bunları kullanan özellikler çalışmaz. Ayrıntı: REPORT.md'),
     'wse': ('This mod mentions WSE. If it needs WSE, it will not work.', 'Bu modda WSE adı geçiyor. WSE istiyorsa çalışmaz.'),
-    'send': ('SEND TO THE VITA\n1. Close the game. 2. Open VitaShell and press SELECT. 3. Type the address it shows here.\n'
+    'send': ('SEND TO THE VITA\nThe mod takes %d MB on the Vita\'s memory card. Keep another 350 MB free for the game.\n'
+             '1. Close the game. 2. Open VitaShell and press SELECT. 3. Type the address it shows here.\n'
              'To copy the folder yourself, just press Enter.',
-             'VITA\'YA GÖNDER\n1. Oyunu kapatın. 2. VitaShell\'i açıp SELECT\'e basın. 3. Ekrandaki adresi buraya yazın.\n'
+             'VITA\'YA GÖNDER\nMod, Vita\'nın hafıza kartında %d MB yer kaplar. Oyun için 350 MB daha boş yer bırakın.\n'
+             '1. Oyunu kapatın. 2. VitaShell\'i açıp SELECT\'e basın. 3. Ekrandaki adresi buraya yazın.\n'
              'Klasörü kendiniz kopyalayacaksanız yalnız Enter\'a basın.'),
     'ip': ('Address: ', 'Adres: '),
     'ip_old': ('Address (type + for %s, the last one): ', 'Adres (son kullanılan %s için + yazın): '),
@@ -88,6 +91,14 @@ TEXT = {
     'sent': ('Done. Start the game and choose %s on the first screen.', 'Bitti. Oyunu açın ve ilk ekranda %s modunu seçin.'),
     'notsent': ('The transfer did not finish. Start the tool again and choose "Send to the Vita", it goes on from there.',
                 'Aktarım bitmedi. Aracı yeniden açıp "Vita\'ya gönder"i seçin, kaldığı yerden devam eder.'),
+    'nogame': ('The game\'s folder (ux0:data/warband) is not on this Vita. Install the game and start it once, then send the '
+               'mod again.',
+               'Bu Vita\'da oyunun klasörü (ux0:data/warband) yok. Önce oyunu kurup bir kez açın, sonra modu yeniden '
+               'gönderin.'),
+    'noroom': ('The Vita did not take all files. Its memory card is probably full: this mod takes %d MB. Make room, start the '
+               'tool again and choose "Send to the Vita", it goes on from there.',
+               'Vita bütün dosyaları almadı. Hafıza kartı büyük olasılıkla dolu: bu mod %d MB yer kaplar. Yer açın, aracı '
+               'yeniden açıp "Vita\'ya gönder"i seçin, kaldığı yerden devam eder.'),
     'copy': ('Copy the folder "%s" to\n  ux0:data/warband/patch/Modules/\non the Vita. Then start the game and choose it on the first '
              'screen.\nDo not share this folder: it holds pieces of your game files.',
              '"%s" klasörünü Vita\'da şuraya kopyalayın:\n  ux0:data/warband/patch/Modules/\nSonra oyunu açın ve ilk ekranda modu '
@@ -258,8 +269,9 @@ def mod_folder(given):
         for i, p in enumerate(sorted(inner, key=os.path.getsize, reverse=True)[:3]):
             if unpack(p, os.path.join(MOD, 'inner%d' % i)):
                 found += modules(os.path.join(MOD, 'inner%d' % i))
-    if not found:
-        raise Stop(T('no_ini'))
+    if not found:                       # 7-Zip opens any .exe, a setup program it does not know as code sections
+        exe = any(f.lower().endswith('.exe') for _, _, fs in os.walk(MOD) for f in fs)
+        raise Stop(T('cannot' if exe or path.lower().endswith('.exe') else 'no_ini'))
     src = found[0] if len(found) == 1 else found[choose(T('which'), [os.path.relpath(f, MOD) for f in found])]
     base = os.path.basename(src)
     return src, os.path.splitext(os.path.basename(path))[0] if src == MOD or re.fullmatch(r'inner\d', base) else base
@@ -324,11 +336,6 @@ def translations(src):
     return opts
 
 
-def again_file(name):
-    """There while a mod prepared a second time is not sent yet: a changed file can have the same size."""
-    return os.path.join(WORK, name + '.again')
-
-
 def prepare(given):
     free = shutil.disk_usage(HOME).free >> 30
     if free < 6 and choose(T('space', free), [T('yes'), T('no')]):
@@ -343,7 +350,6 @@ def prepare(given):
         if choose(T('again', name), [T('yes'), T('no')]):
             return name
         clear(out)
-        open(again_file(name), 'w').close()
     say('wait')
     if run('prepare_mod.py', src, out, '--game', GAME, *translations(src)):
         clear(out)
@@ -365,7 +371,8 @@ def send(name):
     if os.path.isfile(IPFILE):
         with open(IPFILE, encoding='ascii', errors='replace') as f:
             old = f.read().strip()
-    say('send')
+    size = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(out) for f in fs) >> 20
+    say('send', size)
     while True:
         a = input(T('ip_old', old) if old else T('ip')).strip()
         if old and a == '+':
@@ -390,11 +397,13 @@ def send(name):
         break
     with open(IPFILE, 'w', encoding='ascii') as f:
         f.write(m[1])
-    again = os.path.exists(again_file(name))
-    if run('send_mod.py', m[1], out, *(['--all'] if again else [])) == 0:
-        if again:
-            os.remove(again_file(name))
+    r = run('send_mod.py', m[1], out)
+    if r == 0:
         say('sent', name)
+    elif r == send_mod.NO_GAME:
+        say('nogame')
+    elif r == send_mod.NO_ROOM:
+        say('noroom', size)
     else:
         say('notsent')
 

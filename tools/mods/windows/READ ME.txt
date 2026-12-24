@@ -7,6 +7,7 @@ You need
 - The two OBB files of your own Android copy of the game (main.40... and patch.60...), or the zip with them
 - The mod, as you downloaded it
 - About 6 GB of free disk space
+- On the Vita's memory card 200 MB to 1.2 GB for the mod, and 350 MB more for the game
 
 Steps
 1. Unpack this zip to a short path, for example C:\WarbandMods
@@ -32,6 +33,7 @@ Gerekenler
 - Oyunun size ait Android kopyasının iki OBB dosyası (main.40... ve patch.60...) ya da bunların olduğu zip
 - İndirdiğiniz mod dosyası
 - Yaklaşık 6 GB boş disk alanı
+- Vita'nın hafıza kartında mod için 200 MB ile 1,2 GB arası, oyun için 350 MB daha boş yer
 
 Adımlar
 1. Bu zip'i kısa bir yere çıkarın, örneğin C:\WarbandMods

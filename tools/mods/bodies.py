@@ -5,11 +5,11 @@ the points that stay are the author's. The Android game's own bodies are no repl
 the same name can be another, larger model."""
 import collections
 import os
-import re
 import struct
 
 import brf
 import decimate
+import meshtrim
 import props
 
 CAP = 100
@@ -280,14 +280,13 @@ def run(module, brfs):
                 f.write(data)
     if moved:
         ini = os.path.join(module, 'module.ini')
-        with open(ini, encoding='latin1', newline='') as f:
-            text = f.read()
-        for n in moved:
-            text, k = re.subn(r'(?im)^([ \t]*)load_resource([ \t]*=[ \t]*%s[ \t]*\r?$)' % re.escape(n),
-                              r'\1load_mod_resource\2', text)
-            if k != 1:
-                raise ValueError('module.ini: load_resource = %s found %d times' % (n, k))
+        with open(ini, 'rb') as f:
+            lines = f.read().splitlines(keepends=True)
+        for i, key, name in meshtrim.load_lines(b''.join(lines)):
+            if key == 'load_resource' and name.lower() in moved:
+                m = meshtrim.LOAD.match(lines[i])
+                lines[i] = lines[i][:m.start(3)] + b'load_mod_resource' + lines[i][m.end(3):]
         os.remove(ini)
-        with open(ini, 'w', encoding='latin1', newline='') as f:
-            f.write(text)
+        with open(ini, 'wb') as f:
+            f.write(b''.join(lines))
     return done
