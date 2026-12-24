@@ -51,7 +51,9 @@ static float sample(const float *v, int stride, int w, int h, int x, int y) {
 /* In place: a target cell only reads source cells at or after itself. */
 static int resample_paint(uint8_t *paint, int w, int h) {
     int n = *(int *)paint, done = 0;
-    int nw = (w - 1) * p_from / p_to + 1, nh = (h - 1) * p_from / p_to + 1;
+    /* The engine cuts the terrain's size in metres by the polygon size: the coarse grid can have one row more than
+     * the fine cells alone give (a side of 255 m: 127 cells of 2 m, 85 of 3 m). */
+    int nw = (w - 1) * p_from / p_to + 2, nh = (h - 1) * p_from / p_to + 2;
     for (int k = 0; k < n && k < 13; k++) {
         uint8_t *l = paint + 12 + k * 152;
         int id = *(int *)(l + 144);
@@ -60,10 +62,11 @@ static int resample_paint(uint8_t *paint, int w, int h) {
             continue;
         for (int x = 0; x < nw; x++)
             for (int y = 0; y < nh; y++)
-                if (id == -12565) /* colour: nearest */
+                if (id == -12565) { /* colour: nearest */
+                    int fx = x * p_to / p_from, fy = y * p_to / p_from;
                     ((uint32_t *)v)[x * PAINT_N + y] =
-                        ((uint32_t *)v)[x * p_to / p_from * PAINT_N + y * p_to / p_from];
-                else
+                        ((uint32_t *)v)[(fx < w ? fx : w - 1) * PAINT_N + (fy < h ? fy : h - 1)];
+                } else
                     v[x * PAINT_N + y] = sample(v, PAINT_N, w, h, x, y);
         done++;
     }
