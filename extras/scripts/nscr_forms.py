@@ -15,13 +15,14 @@ import os
 import sys
 
 NAMES = (('pcs', 'party_calculate_and_set_nearby_friend_enemy_follower_strengths'), ('alarms', 'process_alarms'),
-         ('home', 'lord_get_home_center'), ('init', 'init_ai_calculation'), ('recalc', 'recalculate_ais'),
-         ('lord', 'calculate_troop_ai'))
+         ('home', 'lord_get_home_center'), ('family', 'troop_get_family_relation_to_troop'),
+         ('lady', 'get_kingdom_lady_social_determinants'), ('init', 'init_ai_calculation'),
+         ('recalc', 'recalculate_ais'), ('lord', 'calculate_troop_ai'))
 MSG = {1105, 1106}                   # display_message, display_log_message
 KINDS = {2, 3, 5, 6, 9, 11, 12, 22}  # global, string, troop, faction, party, scene, menu, quick string
 SCRIPT = 13
 SLOT = {('home', 15, 1)}             # a slot number that differs (Diplomacy's forms)
-WRITTEN = {'pcs': (57,), 'alarms': (157, 166), 'home': (48, 73)}  # forms with a C version
+WRITTEN = {'pcs': (57,), 'alarms': (157, 166), 'home': (48, 73), 'family': (186,), 'lady': (58, 65)}  # with a C version
 
 
 def scripts(d):

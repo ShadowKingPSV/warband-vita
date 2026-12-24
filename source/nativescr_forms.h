@@ -6,7 +6,7 @@ static const nfree_t fr_alarms_157_341C7A2E[] = {
     { 111, 0 }, { 113, 1 }, { 117, 0 }, { 119, 1 }, { 126, 1 }, { 130, 0 }, { 137, 255 }, { 140, 255 }, { 143, 255 }, { 146, 255 },
     { 149, 255 }, { 152, 255 }, { 154, 255 },
 };
-/* Gekokujo, Floris, Diplomacy */
+/* Diplomacy, Floris, Gekokujo */
 static const nfree_t fr_alarms_166_D6E95509[] = {
     { 0, 1 }, { 1, 0 }, { 3, 0 }, { 4, 0 }, { 6, 1 }, { 6, 2 }, { 21, 1 }, { 21, 2 }, { 32, 1 }, { 48, 2 },
     { 65, 1 }, { 65, 2 }, { 69, 1 }, { 69, 2 }, { 75, 0 }, { 79, 255 }, { 83, 0 }, { 87, 255 }, { 102, 0 }, { 104, 255 },
@@ -21,11 +21,18 @@ static const nfree_t fr_alarms_166_9209E9FE[] = {
     { 139, 0 }, { 146, 255 }, { 149, 255 }, { 152, 255 }, { 155, 255 }, { 158, 255 }, { 161, 255 }, { 163, 255 },
 };
 /* Native, 1257AD, Nordlar */
+static const nfree_t fr_family_186_D9B83D8E[] = {
+    { 29, 1 }, { 29, 2 }, { 35, 1 }, { 35, 2 }, { 42, 1 }, { 50, 1 }, { 52, 1 }, { 57, 1 }, { 61, 1 }, { 68, 1 },
+    { 70, 1 }, { 78, 1 }, { 80, 1 }, { 87, 1 }, { 89, 1 }, { 96, 1 }, { 98, 1 }, { 106, 1 }, { 108, 1 }, { 116, 1 },
+    { 118, 1 }, { 124, 1 }, { 130, 1 }, { 132, 1 }, { 137, 1 }, { 142, 1 }, { 149, 1 }, { 151, 1 }, { 159, 1 }, { 161, 1 },
+    { 169, 1 }, { 171, 1 }, { 179, 1 }, { 181, 1 },
+};
+/* Native, 1257AD, Nordlar */
 static const nfree_t fr_home_48_4BAA9479[] = {
     { 2, 1 }, { 2, 2 }, { 9, 1 }, { 9, 2 }, { 13, 1 }, { 13, 2 }, { 22, 1 }, { 23, 0 }, { 23, 1 }, { 23, 2 },
     { 24, 1 }, { 25, 1 }, { 26, 1 }, { 40, 1 }, { 40, 2 },
 };
-/* Gekokujo, Floris, Rigale, Diplomacy */
+/* Diplomacy, Floris, Gekokujo, Rigale */
 static const nfree_t fr_home_73_62A5E3F5[] = {
     { 4, 1 }, { 4, 2 }, { 8, 1 }, { 8, 2 }, { 15, 1 }, { 18, 1 }, { 18, 2 }, { 26, 1 }, { 26, 2 }, { 33, 1 },
     { 33, 2 }, { 37, 1 }, { 37, 2 }, { 46, 1 }, { 47, 0 }, { 47, 1 }, { 47, 2 }, { 48, 1 }, { 49, 1 }, { 50, 1 },
@@ -40,7 +47,7 @@ static const nfree_t fr_init_28_6EC5B3FB[] = {
     { 0, 1 }, { 0, 2 }, { 5, 1 }, { 9, 1 }, { 9, 2 }, { 11, 1 }, { 14, 1 }, { 14, 2 }, { 16, 1 }, { 19, 1 },
     { 19, 2 }, { 24, 1 },
 };
-/* Gekokujo, Floris, Diplomacy */
+/* Diplomacy, Floris, Gekokujo */
 static const nfree_t fr_init_49_DD977F29[] = {
     { 1, 0 }, { 2, 1 }, { 2, 2 }, { 11, 1 }, { 11, 2 }, { 20, 1 }, { 20, 2 }, { 24, 1 }, { 24, 2 }, { 28, 1 },
     { 28, 2 }, { 35, 1 }, { 35, 2 }, { 39, 1 }, { 39, 2 }, { 42, 1 }, { 42, 2 },
@@ -50,10 +57,20 @@ static const nfree_t fr_init_49_74AF5789[] = {
     { 1, 0 }, { 2, 1 }, { 2, 2 }, { 11, 1 }, { 11, 2 }, { 20, 1 }, { 20, 2 }, { 24, 1 }, { 24, 2 }, { 28, 1 },
     { 28, 2 }, { 35, 1 }, { 35, 2 }, { 39, 1 }, { 39, 2 }, { 42, 1 }, { 42, 2 },
 };
+/* Native, Nordlar */
+static const nfree_t fr_lady_58_446B4C73[] = {
+    { 23, 1 }, { 23, 2 }, { 27, 0 }, { 27, 1 }, { 27, 2 }, { 28, 1 }, { 30, 1 }, { 30, 2 }, { 33, 1 }, { 33, 2 },
+    { 38, 1 }, { 38, 2 }, { 44, 0 }, { 48, 255 },
+};
+/* 1257AD */
+static const nfree_t fr_lady_65_57EF860B[] = {
+    { 23, 1 }, { 23, 2 }, { 28, 0 }, { 28, 1 }, { 28, 2 }, { 31, 1 }, { 31, 2 }, { 35, 1 }, { 35, 2 }, { 37, 1 },
+    { 37, 2 }, { 40, 1 }, { 40, 2 }, { 45, 1 }, { 45, 2 }, { 51, 0 }, { 55, 255 },
+};
 /* Native, 1257AD, Nordlar */
 static const nfree_t fr_lord_10_845A4D2D[] = {
 };
-/* Gekokujo, Floris, Diplomacy */
+/* Diplomacy, Floris, Gekokujo */
 static const nfree_t fr_lord_69_AD30AB6F[] = {
     { 13, 0 }, { 19, 1 }, { 19, 2 }, { 21, 255 }, { 24, 1 }, { 24, 2 }, { 26, 255 }, { 29, 1 }, { 29, 2 }, { 31, 255 },
     { 37, 255 }, { 43, 255 }, { 49, 255 }, { 52, 1 }, { 52, 2 }, { 54, 255 }, { 57, 1 }, { 57, 2 }, { 59, 255 }, { 62, 1 },
@@ -65,11 +82,11 @@ static const nfree_t fr_lord_69_1D8C54BB[] = {
     { 37, 255 }, { 43, 255 }, { 49, 255 }, { 52, 1 }, { 52, 2 }, { 54, 255 }, { 57, 1 }, { 57, 2 }, { 59, 255 }, { 62, 1 },
     { 62, 2 }, { 64, 255 }, { 66, 1 }, { 67, 1 },
 };
-/* Native, Gekokujo, 1257AD, Floris, Nordlar, Rigale, Diplomacy */
+/* Native, 1257AD, Diplomacy, Floris, Gekokujo, Nordlar, Rigale */
 static const nfree_t fr_pcs_57_6C293802[] = {
     { 5, 1 }, { 6, 1 }, { 8, 1 }, { 24, 1 }, { 24, 2 },
 };
-/* Native, Gekokujo, Floris, Nordlar, Rigale, Diplomacy */
+/* Native, Diplomacy, Floris, Gekokujo, Nordlar, Rigale */
 static const nfree_t fr_recalc_11_6511AFCD[] = {
     { 1, 1 }, { 1, 2 }, { 6, 1 }, { 6, 2 },
 };
@@ -79,18 +96,21 @@ static const nfree_t fr_recalc_15_0230C691[] = {
 };
 static const nform_t nforms[] = {
     { "alarms", 157, 0x341C7A2Eu, fr_alarms_157_341C7A2E, 33 }, /* Native, Nordlar */
-    { "alarms", 166, 0xD6E95509u, fr_alarms_166_D6E95509, 38 }, /* Gekokujo, Floris, Diplomacy */
+    { "alarms", 166, 0xD6E95509u, fr_alarms_166_D6E95509, 38 }, /* Diplomacy, Floris, Gekokujo */
     { "alarms", 166, 0x9209E9FEu, fr_alarms_166_9209E9FE, 38 }, /* Rigale */
+    { "family", 186, 0xD9B83D8Eu, fr_family_186_D9B83D8E, 34 }, /* Native, 1257AD, Nordlar */
     { "home", 48, 0x4BAA9479u, fr_home_48_4BAA9479, 15 }, /* Native, 1257AD, Nordlar */
-    { "home", 73, 0x62A5E3F5u, fr_home_73_62A5E3F5, 22 }, /* Gekokujo, Floris, Rigale, Diplomacy */
+    { "home", 73, 0x62A5E3F5u, fr_home_73_62A5E3F5, 22 }, /* Diplomacy, Floris, Gekokujo, Rigale */
     { "init", 20, 0xC97AA127u, fr_init_20_C97AA127, 8 }, /* Native, Nordlar */
     { "init", 28, 0x6EC5B3FBu, fr_init_28_6EC5B3FB, 12 }, /* 1257AD */
-    { "init", 49, 0xDD977F29u, fr_init_49_DD977F29, 17 }, /* Gekokujo, Floris, Diplomacy */
+    { "init", 49, 0xDD977F29u, fr_init_49_DD977F29, 17 }, /* Diplomacy, Floris, Gekokujo */
     { "init", 49, 0x74AF5789u, fr_init_49_74AF5789, 17 }, /* Rigale */
+    { "lady", 58, 0x446B4C73u, fr_lady_58_446B4C73, 14 }, /* Native, Nordlar */
+    { "lady", 65, 0x57EF860Bu, fr_lady_65_57EF860B, 17 }, /* 1257AD */
     { "lord", 10, 0x845A4D2Du, fr_lord_10_845A4D2D, 0 }, /* Native, 1257AD, Nordlar */
-    { "lord", 69, 0xAD30AB6Fu, fr_lord_69_AD30AB6F, 24 }, /* Gekokujo, Floris, Diplomacy */
+    { "lord", 69, 0xAD30AB6Fu, fr_lord_69_AD30AB6F, 24 }, /* Diplomacy, Floris, Gekokujo */
     { "lord", 69, 0x1D8C54BBu, fr_lord_69_1D8C54BB, 24 }, /* Rigale */
-    { "pcs", 57, 0x6C293802u, fr_pcs_57_6C293802, 5 }, /* Native, Gekokujo, 1257AD, Floris, Nordlar, Rigale, Diplomacy */
-    { "recalc", 11, 0x6511AFCDu, fr_recalc_11_6511AFCD, 4 }, /* Native, Gekokujo, Floris, Nordlar, Rigale, Diplomacy */
+    { "pcs", 57, 0x6C293802u, fr_pcs_57_6C293802, 5 }, /* Native, 1257AD, Diplomacy, Floris, Gekokujo, Nordlar, Rigale */
+    { "recalc", 11, 0x6511AFCDu, fr_recalc_11_6511AFCD, 4 }, /* Native, Diplomacy, Floris, Gekokujo, Nordlar, Rigale */
     { "recalc", 15, 0x0230C691u, fr_recalc_15_0230C691, 4 }, /* 1257AD */
 };

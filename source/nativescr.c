@@ -793,6 +793,14 @@ static struct {
     int32_t court, pf, f0, f1, slot;    /* global $g_player_court, the player's faction, kingdoms, a troop's center slot */
     int b;                              /* the form with 73 operations */
 } kh; /* n_home */
+static struct {
+    int32_t t0, t1; /* lords */
+} kf; /* n_family */
+static struct {
+    int32_t cheat, court;   /* globals: $cheat_mode, $g_player_court */
+    int32_t w0, w1, f0, f1; /* walled centers, kingdoms */
+    int b;                  /* the form with 65 operations (1257 AD): from the loop on one register and 7 operations more */
+} kl; /* n_lady */
 
 static int64_t opar(const uint8_t *b, int k, int j) { /* operand j of operation k */
     return ld64(ldp(b) + k * port_op_size(b) + 16 + 8 * j);
@@ -828,6 +836,26 @@ static int bind_alarms(const uint8_t *b) {
     return OPSAME(b, { 0, 1 }, { 1, 0 }, { 3, 0 }, { 4, 0 }) && OPSAME(b, { 6, 1 }, { 65, 1 }) &&
            OPSAME(b, { 6, 2 }, { 65, 2 }) && OPSAME(b, { 32, 1 }, { 119, 1 }) &&
            OPSAME(b, { 75, 0 }, { 83, 0 }, { 102, 0 }, { 117, 0 });
+}
+static int bind_family(const uint8_t *b) {
+    kf.t0 = ONUM(29, 1);
+    kf.t1 = ONUM(29, 2);
+    return OPSAME(b, { 29, 1 }, { 35, 1 }) && OPSAME(b, { 29, 2 }, { 35, 2 });
+}
+static int bind_lady(const uint8_t *b) {
+    kl.b = ld32(b + 4) == 65;
+    int s = kl.b ? 7 : 0, k = 27 + kl.b;
+    kl.w0 = ONUM(23, 1);
+    kl.w1 = ONUM(23, 2);
+    kl.court = ONUM(k, 0);
+    kl.f0 = ONUM(33 + s, 1);
+    kl.f1 = ONUM(33 + s, 2);
+    kl.cheat = ONUM(44 + s, 0);
+    if (kl.b ? !OPSAME(b, { 23, 1 }, { 31, 1 }, { 35, 1 }) || !OPSAME(b, { 23, 2 }, { 31, 2 }, { 35, 2 })
+             : !OPSAME(b, { 27, 0 }, { 28, 1 }))
+        return 0;
+    return OPSAME(b, { 23, 1 }, { k, 1 }, { 30 + s, 1 }) && OPSAME(b, { 23, 2 }, { k, 2 }, { 30 + s, 2 }) &&
+           OPSAME(b, { 33 + s, 1 }, { 38 + s, 1 }) && OPSAME(b, { 33 + s, 2 }, { 38 + s, 2 });
 }
 static int bind_home(const uint8_t *b) {
     kh.b = ld32(b + 4) == 73;
@@ -1295,11 +1323,11 @@ static int n_family(NC *c, int np, const int64_t *p) {
     c_tget(c, 25, 10, L[1], 31);
     c_tget(c, 26, 11, L[0], 32);
     c_tget(c, 27, 12, L[1], 32);
-    if (between(L[9], 194, 463))
+    if (between(L[9], kf.t0, kf.t1))
         c_tget(c, 30, 13, L[9], 31);
     else
         L[13] = -1;
-    if (between(L[10], 194, 463))
+    if (between(L[10], kf.t0, kf.t1))
         c_tget(c, 36, 14, L[10], 31);
     else
         L[14] = -1;
@@ -1390,7 +1418,7 @@ static int n_lady(NC *c, int np, const int64_t *p) {
             c_tget(c, 19, 6, L[3], 10);
             if (pactive(c->g, L[6])) {
                 X(c, 21); /* party_get_attached_to L7, L6 */
-                if (L[7] == L[5] && between(L[5], 21, 91)) {
+                if (L[7] == L[5] && between(L[5], kl.w0, kl.w1)) {
                     L[2] = L[5];
                     ok = 1;
                 }
@@ -1398,28 +1426,41 @@ static int n_lady(NC *c, int np, const int64_t *p) {
         }
     }
     if (!ok && c_tslot_eq(c, 26, 0, 30, L[0])) { /* 25 else_try */
-        int64_t pc = GLOB(413);
-        if (between(pc, 21, 91)) {
-            L[2] = pc;
-            ok = 1;
+        int64_t pc = GLOB(kl.court);
+        if (!kl.b) {
+            if (between(pc, kl.w0, kl.w1)) {
+                L[2] = pc;
+                ok = 1;
+            }
+        } else if (!between(pc, kl.w0, kl.w1)) { /* 27 try: with a court nothing is set (as the module has it) */
+            c_tget(c, 30, 8, L[0], 12);
+            if (between(L[8], kl.w0, kl.w1) && c_pslot_eq(c, 32, L[8], 7, 0)) { /* she is in a town of his */
+                L[2] = L[8];
+                ok = 1;
+            }
+            if (c->bail)
+                return -1;
         }
     }
     if (!ok) { /* 29 else_try */
-        L[8] = 21;
-        for (int32_t i = 21; i < 91; i++) { /* 30 */
-            L[8] = i;
-            c_pfac(c, 31, 9, i);
-            if (!(L[1] == L[9] || !between(L[1], 14, 21)))
+        int s = kl.b ? 7 : 0;
+        int64_t *lo = L + kl.b; /* its registers 8, 9, 10 */
+        lo[8] = kl.w0;
+        for (int32_t i = kl.w0; i < kl.w1; i++) { /* 30 */
+            lo[8] = i;
+            c_pfac(c, 31 + s, 9 + kl.b, i);
+            if (!(L[1] == lo[9] || !between(L[1], kl.f0, kl.f1)))
                 continue;
-            c_pget(c, 34, 10, i, 7);
-            if (!(L[10] > -1))
+            c_pget(c, 34 + s, 10 + kl.b, i, 7);
+            if (!(lo[10] > -1))
                 continue;
-            if (!nscall(c, 36)) /* call_script troop_get_family_relation_to_troop, L0, L10 */
+            if (!nscall(c, 36 + s)) /* call_script troop_get_family_relation_to_troop, L0, L10 */
                 continue;
             if (c->bail)
                 return -1;
-            /* 37 try: (or|is_between L1, 14, 21; troop_slot_eq trp_player, 30, L0); faction_slot_eq */
-            if ((between(L[1], 14, 21) || c_tslot_eq(c, 39, 0, 30, L[0])) && c_fslot_eq(c, 40, L[1], 11, L[10])) {
+            /* 37 try: (or|is_between L1, kingdoms; troop_slot_eq trp_player, 30, L0); faction_slot_eq */
+            if ((between(L[1], kl.f0, kl.f1) || c_tslot_eq(c, 39 + s, 0, 30, L[0])) &&
+                c_fslot_eq(c, 40 + s, L[1], 11, lo[10])) {
                 int32_t a = (int32_t)REG(0);
                 REG_SET(0, (int64_t)(a > 1 ? a : 1)); /* val_max reg0, 1 (int32) */
             }
@@ -1998,7 +2039,6 @@ typedef struct {
     int (*bind)(const uint8_t *blk); /* written for every module's numbers: takes them, 0 = not as expected */
     int scope; /* runs as bytecode, the pcs calls inside it use the table (init_ai_calculation of a module) */
 } nat_t;
-#define NAT(nm, k, h, np, f) { .name = nm, .key = k, .hash = h, .need = np, .fn = f, .nloc = 32, .sid = -1 }
 #define NATB(nm, k, np, f, b) { .name = nm, .key = k, .need = np, .fn = f, .nloc = 32, .sid = -1, .bind = b }
 #define NATG(nm, k, h, np, f, nl, sm, pm, r, ch) \
     { .name = nm, .key = k, .hash = h, .need = np, .fn = f, .nloc = nl, .smask = sm, .pmask = pm, .rng = r, .cheat = ch, .gen = 1, .sid = -1 }
@@ -2006,8 +2046,8 @@ static nat_t nat[] = {
     NATB("party_calculate_and_set_nearby_friend_enemy_follower_strengths", "pcs", 1, n_pcs, bind_pcs),
     NATB("process_alarms", "alarms", 0, n_alarms, bind_alarms),
     NATB("lord_get_home_center", "home", 1, n_home, bind_home),
-    NAT("troop_get_family_relation_to_troop", "family", 0xdd174163u, 2, n_family),
-    NAT("get_kingdom_lady_social_determinants", "lady", 0x4315a164u, 1, n_lady),
+    NATB("troop_get_family_relation_to_troop", "family", 2, n_family, bind_family),
+    NATB("get_kingdom_lady_social_determinants", "lady", 1, n_lady, bind_lady),
     NSCR_GEN_ROWS
 };
 #define NNAT ((int)(sizeof(nat) / sizeof(nat[0])))
@@ -2184,7 +2224,7 @@ static int pre_ok(const nat_t *t, int np) {
         return 0;
     if (t->fn == n_alarms && GLOB(ka.cheat) != 0) /* $cheat_mode: debug messages */
         return 0;
-    if (t->fn == n_lady && GLOB(291) == 2)
+    if (t->fn == n_lady && GLOB(kl.cheat) == 2)
         return 0;
     if (t->cheat && GLOB(GV_cheat_mode) != 0) /* generated: debug paths */
         return 0;

@@ -803,7 +803,7 @@ static void build_world(void) {
     h_ensure(A(basic + 0x80c), &n);
     for (int i = 0; i < NGLOB; i++)
         w64((uint32_t)r32(basic + 0x80c) + 8 * i, ri(0, 2) ? ri(-2, 5) : val());
-    w64((uint32_t)r32(basic + 0x80c) + 8 * g_court, ri(0, 3) ? ri(c0 - 6, w1 + 4) : -1);
+    w64((uint32_t)r32(basic + 0x80c) + 8 * g_court, ri(0, modded ? 1 : 3) ? ri(c0 - 6, w1 + 4) : -1);
     w64((uint32_t)r32(basic + 0x80c) + 8 * g_pk, modded && ri(0, 1) ? ri(f0, f1 - 1) : modded && ri(0, 1) ? NFAC + 3 : ri(0, NFAC - 5));
     w64((uint32_t)r32(basic + 0x80c) + 8 * g_mod, ri(0, 2));
     cheat_world = ri(0, 15) == 0;
@@ -934,6 +934,14 @@ static void build_world(void) {
     uint32_t court = modded && ri(0, 1) ? ref_party(gglob(g_court)) : 0; /* the player's own */
     if (court)
         w32(court + 496, f0);
+    if (ri(0, 1))
+        vset(tr + 4024, 30, ri(l0, l0 + 11)); /* his wife */
+    for (int t = l0; modded && t < l0 + 12; t++) /* 1257 AD's lady script: the center in her slot 12, if it is the player's */
+        if (ri(0, 1)) {
+            int c = ri(w0, w1 - 1);
+            vset(tr + 4040u * t + 4024, 12, c);
+            vset(party_ptr_idx(pool_of_id[c]) + 21376, 7, ri(0, 3) ? 0 : 1);
+        }
 }
 
 /* ---- state capture ---- */
@@ -998,7 +1006,9 @@ static void capture(st_t *s) {
     }
     s->ev[s->evlen] = 0;
 }
-static int same(const st_t *a, const st_t *b, const char *what) {
+/* again: the bytecode ran, maybe after a C run that stopped halfway: a string register the C run had set by then is
+ * set once more, so only its text counts, not the values before it (after the first <) */
+static int same(const st_t *a, const st_t *b, const char *what, int again) {
     if (a->n != b->n) {
         printf("%s: state size differs\n", what);
         return 0;
@@ -1009,7 +1019,8 @@ static int same(const st_t *a, const st_t *b, const char *what) {
             return 0;
         }
     for (int i = 0; i < NSREG; i++)
-        if (strcmp(a->s[i], b->s[i])) {
+        if (strcmp(a->s[i], b->s[i]) &&
+            (!again || strcspn(a->s[i], "<") != strcspn(b->s[i], "<") || strncmp(a->s[i], b->s[i], strcspn(a->s[i], "<")))) {
             printf("%s: s%d ref \"%s\" native \"%s\"\n", what, i, a->s[i], b->s[i]);
             return 0;
         }
@@ -1050,8 +1061,8 @@ static const struct {
     { "party_calculate_and_set_nearby_friend_enemy_follower_strengths", "P", 25, 25 },
     { "process_alarms", "", 3, 5 },
     { "lord_get_home_center", "T", 25, 40 },
-    { "troop_get_family_relation_to_troop", "TT", 25, 0 },
-    { "get_kingdom_lady_social_determinants", "T", 25, 0 },
+    { "troop_get_family_relation_to_troop", "TT", 25, 40 },
+    { "get_kingdom_lady_social_determinants", "L", 25, 40 },
     { "npc_decision_checklist_evaluate_enemy_center_for_attack", "tcfb", 25, 0 },
     { "calculate_center_assailability_score", "tcf", 25, 0 },
     { "find_total_prosperity_score", "c", 15, 0 },
@@ -1084,6 +1095,10 @@ static const struct {
 static int64_t param(char t) {
     switch (t) {
     case 'P': return rare_bad(ri(0, 3) ? ri(0, NPARTY - 10) : ri(c0 - 6, c1 + 4), 100000);
+    case 'L': /* a lady, now and then the player's wife */
+        if (ri(0, 2) == 0)
+            return vget(ref_troop(0) + 4024, 30);
+        /* fall through */
     case 'T': return rare_bad(ri(0, 3) ? ri(l0, l0 + 11) : ri(l0 - 4, l1 + 128), -5);
     case 't':
         if (ri(0, 7) == 0)
@@ -1111,12 +1126,13 @@ static int64_t opnd(const char *name, int k, int j) { /* operand j of operation 
     return r64((uint32_t)r32(sc_scripts + 308u * sid + 152) + 152u * k + 16 + 8 * j) & 0xffffffff;
 }
 static void numbers(void) { /* the module's own, where they stand in its scripts */
-    const char *pcs = T[0].name, *al = T[1].name, *home = T[2].name;
+    const char *pcs = T[0].name, *al = T[1].name, *home = T[2].name, *lady = T[4].name;
     int b = r32(sc_scripts + 308u * script_id(home) + 156) == 73;
     l0 = opnd(pcs, 6, 1), l1 = opnd(pcs, 5, 1), c0 = opnd(pcs, 24, 1), c1 = opnd(pcs, 24, 2);
     w0 = opnd(home, b ? 4 : 2, 1), w1 = opnd(home, b ? 4 : 2, 2), v0 = w1, v1 = c1;
     f0 = opnd(home, b ? 46 : 22, 1);
-    f1 = b ? opnd(home, 18, 2) : f0 + 7;
+    int nl = r32(sc_scripts + 308u * script_id(lady) + 156);
+    f1 = b ? opnd(home, 18, 2) : nl == 65 ? opnd(lady, 40, 2) : nl == 58 ? opnd(lady, 33, 2) : f0 + 7;
     g_court = opnd(home, b ? 47 : 23, 0), home_slot = b ? opnd(home, 15, 1) : 0;
     if (r32(sc_scripts + 308u * script_id(al) + 156) != 159) /* 1257 AD's own form */
         g_mod = opnd(al, 0, 1), g_cheat = opnd(al, 75, 0), g_pk = opnd(al, 32, 1);
@@ -1207,7 +1223,7 @@ int main(int argc, char **argv) {
                     if (r1 != r2) {
                         printf("%s: result ref %d native %d\n", what, r1, r2);
                         fails++;
-                    } else if (!same(&S1, &S2, what))
+                    } else if (!same(&S1, &S2, what, k == 0))
                         fails++;
                     if (fails > 5)
                         goto out;
