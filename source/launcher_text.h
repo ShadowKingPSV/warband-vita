@@ -8,6 +8,7 @@ enum { R_START, R_MODULE, R_LANG, R_SHADOW, R_REAR, R_LOG, R_REPAIR, R_SCREEN, R
 typedef struct {
     const char *label[R_N], *desc[R_N];
     const char *on, *off, *help;
+    const char *low; /* free MB, MB needed */
 } lt_text;
 
 static const lt_text texts[2] = {
@@ -24,6 +25,8 @@ static const lt_text texts[2] = {
           "Off: the game starts at once. Hold L or R while the game starts to see this screen again (nolauncher).",
           "Saves the changes and closes the game." },
         "On", "Off", "Up/Down: choose     Left/Right or Cross: change     Start: start the game",
+        "Only %u MB are free on the memory card. The first start of this module needs up to %u MB, the game can crash "
+        "without them.",
     },
     {
         { "Oyunu başlat", "Modül", "Dil", "Otomatik karakter gölgeleri", "Arka dokunmatikle silah değiştirme",
@@ -38,6 +41,8 @@ static const lt_text texts[2] = {
           "Kapalı: oyun hemen başlar. Bu ekranı yeniden görmek için oyun açılırken L ya da R'yi basılı tutun (nolauncher).",
           "Değişiklikleri kaydeder ve oyunu kapatır." },
         "Açık", "Kapalı", "Yukarı/Aşağı: seç     Sol/Sağ ya da Çarpı: değiştir     Start: oyunu başlat",
+        "Hafıza kartında yalnız %u MB boş yer var. Bu modül ilk açılışta %u MB'a varan bir dosya oluşturur, yer kalmazsa "
+        "oyun çökebilir.",
     },
 };
 

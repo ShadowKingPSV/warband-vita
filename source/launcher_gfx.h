@@ -27,6 +27,7 @@ typedef struct {
     int n, sel;
     const char *desc; /* the focused row, one or two lines at the foot of the panel */
     const char *help; /* the bottom line, over the picture */
+    int warn;         /* the description is a warning: red */
 } lg_view;
 
 /* The fixed part into base (LG_W x LG_H): bg cover-scaled (the main menu picture, main_menu_nord

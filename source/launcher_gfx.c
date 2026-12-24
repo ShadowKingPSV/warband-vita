@@ -358,7 +358,7 @@ void lg_draw(uint32_t *dst, const uint32_t *base, const lg_view *v) {
         y += ROW_H;
     }
     if (v->desc)
-        text_two_lines(dst, cx, y + 6, INX1 - INX0, &lfont_small, RGB(66, 46, 20), v->desc);
+        text_two_lines(dst, cx, y + 6, INX1 - INX0, &lfont_small, v->warn ? RGB(150, 20, 8) : RGB(66, 46, 20), v->desc);
     if (v->help) {
         fill(dst, 0, BAND_Y, LG_W, LG_H, RGB(0, 0, 0), 150);
         text(dst, LG_W / 2, BAND_Y + (LG_H - BAND_Y - lfont_small.asc - lfont_small.desc) / 2, &lfont_small,

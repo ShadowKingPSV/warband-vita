@@ -32,6 +32,9 @@
  * game starts as before. Everything is freed before returning: the newlib buffers (~5 MB at the
  * peak, 2 MB while the screen is up), the framebuffers and the OBB index.
  *
+ * A module's first start writes its model cache (lazymesh.c, meshcache_<module>.bin). When it is not there and the
+ * card has too little room for it, the description under Start and Module says so.
+ *
  * Off: ux0:data/warband/nolauncher (the screen's own "This screen at start" row writes it).
  * Test builds: shot.req (the screen to shot.bmp), press.req (up down left right cross circle start
  * wait) and quit.req work while the screen is up, as in the game (main.c remote thread).
@@ -44,6 +47,7 @@
 #include <strings.h>
 #include <psp2/ctrl.h>
 #include <psp2/display.h>
+#include <psp2/io/devctl.h>
 #include <psp2/io/dirent.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
@@ -269,6 +273,22 @@ static uint32_t pad(void) {
     return b;
 }
 
+static char low[256]; /* the note about too little room for the chosen module; "" when there is enough */
+static void check_room(void) {
+    int own = val[R_MODULE] != 0;
+    unsigned need = own ? 350 : 200; /* MB: the cache (Native 158, 1257 AD 292) and some saves */
+    char p[160];
+    SceIoStat st;
+    SceIoDevInfo d;
+    low[0] = 0;
+    snprintf(p, sizeof(p), DD "meshcache%s%s.idx", own ? "_" : "", own ? mods[val[R_MODULE]] : "");
+    if (sceIoGetstat(p, &st) >= 0) /* written when the first load is through */
+        return;
+    memset(&d, 0, sizeof(d));
+    if (sceIoDevctl("ux0:", 0x3001, NULL, 0, &d, sizeof(d)) >= 0 && d.free_size < (SceOff)need << 20)
+        snprintf(low, sizeof(low), texts[val[R_LANG] == 1].low, (unsigned)(d.free_size >> 20), need);
+}
+
 /* a value row (not Start / Quit) one step on */
 static void change(int row, int dir) {
     if (row == R_MODULE)
@@ -277,6 +297,8 @@ static void change(int row, int dir) {
         val[row] = (val[row] + dir + LT_LANGS) % LT_LANGS;
     else
         val[row] ^= 1;
+    if (row == R_MODULE || row == R_LANG)
+        check_room();
 }
 
 static void save_changes(void) {
@@ -398,7 +420,8 @@ static void run(uint32_t *base) {
                 rows[i].value = i == R_MODULE ? mods[val[i]] : i == R_LANG ? lang_name[val[i]]
                               : rows[i].kind == LG_OPTION ? (val[i] ? t->on : t->off) : NULL;
             }
-            lg_view v = { rows, R_N, sel, t->desc[sel], t->help };
+            int warn = low[0] && (sel == R_START || sel == R_MODULE);
+            lg_view v = { rows, R_N, sel, warn ? low : t->desc[sel], t->help, warn };
             uint32_t *cv = ui_canvas();
             if (cv) {
                 lg_draw(cv, base, &v);
@@ -472,6 +495,9 @@ void launcher_run(void) {
     if (file_there("log_on"))
         val[R_LOG] = 1;
     memcpy(val0, val, sizeof(val));
+    check_room();
+    if (low[0])
+        sceClibPrintf("[launcher] little room: %s\n", low);
     sceClibPrintf("[launcher] shown%s after %u ms: %d module(s) besides Native, module %s, language %s\n",
                   l || r ? " (L/R held)" : "", (unsigned)((sceKernelGetProcessTimeWide() - t0) / 1000), n_mods - 1,
                   mods[val[R_MODULE]], lt_code[val[R_LANG]]);

@@ -80,6 +80,12 @@ int main(int argc, char **argv) {
                 printf("FAIL: does not fit two lines: %s\n", texts[l].desc[i]);
                 bad++;
             }
+            char low[256];
+            snprintf(low, sizeof(low), texts[l].low, 349, 350);
+            if (i == R_START && !lg_desc_fits(low)) {
+                printf("FAIL: does not fit two lines: %s\n", low);
+                bad++;
+            }
             if (text_w(&lfont_row, texts[l].label[i]) > INX1 - INX0 - 120) {
                 printf("FAIL: label too wide: %s\n", texts[l].label[i]);
                 bad++;
@@ -93,7 +99,7 @@ int main(int argc, char **argv) {
 
     static const char *long_mod = "Floris Gameplay Expanded 2.55 with a very long folder name";
     lg_row rows[R_N];
-    lg_view v = { rows, R_N, 0, NULL, NULL };
+    lg_view v = { rows, R_N, 0, NULL, NULL, 0 };
     for (int l = 0; l < 2; l++) {
         const lt_text *t = &texts[l];
         for (int i = 0; i < R_N; i++) {
@@ -110,8 +116,11 @@ int main(int argc, char **argv) {
     }
 
     lg_compose(base, &bg, NULL, "v1.0.2 fast");
+    char low[256];
+    snprintf(low, sizeof(low), texts[1].low, 37, 350);
     v.sel = R_START;
-    v.desc = texts[1].desc[R_START];
+    v.desc = low;
+    v.warn = 1;
     lg_draw(fr, base, &v);
     save(argv[2], "launcher_nologo.ppm", fr);
     free(base);
