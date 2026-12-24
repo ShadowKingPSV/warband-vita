@@ -211,6 +211,8 @@ sticks for that.
 
 ### Settings screen
 
+![Settings screen](screenshots/settings-screen.png)
+
 A settings screen comes up before the game starts. Up/Down chooses a row, Left/Right or Cross
 changes it, Start starts the game. It holds what used to need a file in `ux0:data/warband/`:
 
@@ -612,6 +614,8 @@ Oyunun Seçenekler > Kontroller (Controls) ekranında PS Vita için hazırlanan 
 **Ön dokunmatik ekran:** Seçenekler menüsünden açılıp kapatılabilir ve varsayılan olarak açıktır. Menülerde, diyaloglarda, envanterde ve dünya haritasında dokunmatiği kullanabilir, Konuş / Kullan / Aç seçeneklerine dokunarak etkileşime girebilir ve diyaloglarda ekrana dokunarak ilerleyebilirsiniz. Savaşta ve karakterinizle dolaştığınız sahnelerde dokunmatik karakteri yürütmez, kamerayı da çevirmez. Bunun için analog çubukları kullanın.
 
 ### Açılış ekranı
+
+![Açılış ekranı](screenshots/settings-screen.png)
 
 Oyun başlamadan önce bir ayar ekranı gelir. Yukarı/Aşağı ile satır seçilir, Sol/Sağ ya da Çarpı ile değer değişir, Start oyunu başlatır. Eskiden `ux0:data/warband/` içinde dosya oluşturmayı gerektiren ayarlar burada toplandı:
 

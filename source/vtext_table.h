@@ -157,8 +157,8 @@ static const struct vtext_row vtext_rows[] = {
     { VT_HINT, "tr", "hint_12", NULL },
 
     /* ---------------- module strings (strings.txt ids), en ---------------- */
-    { VT_MOD, "en", "str_credits_1", "Mount&Blade: Warband^Copyright 2008-2014 Taleworlds Entertainment^^PS Vita Port " PORT_VERSION " by ShadowKing^Contributors: RobloxPro1453, remixer-dec^Testing: u/imtru9989, Ater-Solis" },
-    { VT_MOD, "tr", "str_credits_1", "Mount&Blade: Warband Copyright 2008-2010 Taleworlds Entertainment^^PS Vita Port " PORT_VERSION ": ShadowKing^Katkıda bulunanlar: RobloxPro1453, remixer-dec^Test: u/imtru9989, Ater-Solis" },
+    { VT_MOD, "en", "str_credits_1", "Mount&Blade: Warband^Copyright 2008-2014 Taleworlds Entertainment^^PS Vita Port " PORT_VERSION " by ShadowKing^Contributors: RobloxPro1453, remixer-dec, Kaays^Testing: u/imtru9989, Ater-Solis" },
+    { VT_MOD, "tr", "str_credits_1", "Mount&Blade: Warband Copyright 2008-2010 Taleworlds Entertainment^^PS Vita Port " PORT_VERSION ": ShadowKing^Katkıda bulunanlar: RobloxPro1453, remixer-dec, Kaays^Test: u/imtru9989, Ater-Solis" },
     { VT_MOD, "en", "str_msg_battle_won", "Battle won! Press SELECT to leave..." },
     { VT_MOD, "en", "str_tutorial_map1", "You are now viewing the overland map. Move your cursor anywhere on the map with the left stick and press Cross to move your party to that location, enter the selected town, or pursue the selected party. Time will pause on the overland map if your party is not moving, waiting or resting. To wait anywhere simply press and hold down Circle." },
     { VT_MOD, "en", "str_tutorial_failed", "You have been beaten this time, but don't worry. Follow the instructions carefully and you'll do better next time. Press SELECT to return to the menu where you can retry this tutorial." },
@@ -294,7 +294,7 @@ static const struct vtext_row vtext_rows[] = {
     { VT_HINT, "cns", "hint_10", "按 SELECT键 可 以 立 即 离 开 任 何 地 方 。" },
     { VT_HINT, "cns", "hint_11", "瞄 准 远 处 的 敌 人 时 ， 按 SELECT+上 方 向 键 可 以 放 大 视 野 。" },
     { VT_HINT, "cns", "hint_12", NULL },
-    { VT_MOD, "cns", "str_credits_1", "Mount&Blade: Warband^Copyright 2008-2014 Taleworlds Entertainment^^PS Vita 移植版 " PORT_VERSION "：ShadowKing^贡献者：RobloxPro1453, remixer-dec^测试：u/imtru9989, Ater-Solis" },
+    { VT_MOD, "cns", "str_credits_1", "Mount&Blade: Warband^Copyright 2008-2014 Taleworlds Entertainment^^PS Vita 移植版 " PORT_VERSION "：ShadowKing^贡献者：RobloxPro1453, remixer-dec, Kaays^测试：u/imtru9989, Ater-Solis" },
     { VT_MOD, "cns", "str_msg_battle_won", "战 斗 胜 利 ！ 按 SELECT键 离 开 ……" },
     { VT_MOD, "cns", "str_press_tab_to_exit_from_town", "按 SELECT键 马 上 离 开 。 游 戏 中 你 可 以 按 SELECT键 快 速 离 开 任 何 地 方 。" },
     { VT_MOD, "cns", "str_by_mouse_movement", "右 摇 杆 控 制" },
@@ -325,7 +325,7 @@ static const struct vtext_row vtext_rows[] = {
     { VT_HINT, "cnt", "hint_10", "按 SELECT鍵 可 以 立 即 離 開 任 何 地 方 。" },
     { VT_HINT, "cnt", "hint_11", "瞄 準 遠 處 的 敵 人 時 ， 按 SELECT+上 方 向 鍵 可 以 放 大 視 野 。" },
     { VT_HINT, "cnt", "hint_12", NULL },
-    { VT_MOD, "cnt", "str_credits_1", "Mount&Blade: Warband^Copyright 2008-2014 Taleworlds Entertainment^^PS Vita 移植版 " PORT_VERSION "：ShadowKing^貢獻者：RobloxPro1453, remixer-dec^測試：u/imtru9989, Ater-Solis" },
+    { VT_MOD, "cnt", "str_credits_1", "Mount&Blade: Warband^Copyright 2008-2014 Taleworlds Entertainment^^PS Vita 移植版 " PORT_VERSION "：ShadowKing^貢獻者：RobloxPro1453, remixer-dec, Kaays^測試：u/imtru9989, Ater-Solis" },
     { VT_MOD, "cnt", "str_msg_battle_won", "戰 鬥 勝 利 ！ 按 SELECT鍵 離 開 ……" },
     { VT_MOD, "cnt", "str_press_tab_to_exit_from_town", "按 SELECT鍵 馬 上 離 開 。 遊 戲 中 你 可 以 按 SELECT鍵 快 速 離 開 任 何 地 方 。" },
     { VT_MOD, "cnt", "str_by_mouse_movement", "右 搖 桿 控 制" },
