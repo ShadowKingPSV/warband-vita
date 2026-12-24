@@ -45,17 +45,32 @@ def record(path, name):
     raise ValueError('no material %s in %s' % (name, path))
 
 
+def sky_meshes(out, data_fallback):
+    """The meshes named in the module's skyboxes.txt (or Native's)."""
+    p = next(filter(None, (meshtrim.find_ci(d, 'skyboxes.txt')
+                           for d in [os.path.join(out, 'Data')] + data_fallback)), None)
+    if not p:
+        return set()
+    with open(p, encoding='latin1') as f:
+        return {w.split()[0] for w in f.read().splitlines() if re.match(r'[A-Za-z_]', w)}
+
+
+def sky_textures(out, data_fallback, brfs):
+    """The files (lower case) of the skies' pictures."""
+    meshes = sky_meshes(out, data_fallback)
+    mats = {m.material.lower() for b in brfs for m in b.meshes if m.name.split('.')[0] in meshes}
+    t = {texs[0].lower() for b in brfs for name, texs in b.materials if name.lower() in mats and texs}
+    return {n if n.endswith('.dds') else n + '.dds' for n in t if n != 'none'}
+
+
 def sky(out, common, data_fallback):
     """Sky materials of a PC mod with the Android game's sky shader. The common PC sky pack (Floris,
     1257AD, Diplomacy) draws its sky with simple_shader; on Android that shader applies the distance fog,
     so the whole sky is one flat fog colour. Flags, shader and the 16 bytes come from the Android
     skybox_clearday, the texture stays. Returns the names of the sky textures ([] if none changed)."""
-    p = next(filter(None, (meshtrim.find_ci(d, 'skyboxes.txt')
-                           for d in [os.path.join(out, 'Data')] + data_fallback)), None)
-    if not p:
+    meshes = sky_meshes(out, data_fallback)
+    if not meshes:
         return []
-    with open(p, encoding='latin1') as f:
-        meshes = {w.split()[0] for w in f.read().splitlines() if re.match(r'[A-Za-z_]', w)}
     res = os.path.join(out, 'Resource')
     files = [os.path.join(res, x) for x in sorted(os.listdir(res)) if x.lower().endswith('.brf')]
     use = set()

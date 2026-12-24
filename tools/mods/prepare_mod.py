@@ -344,9 +344,17 @@ def texture_step(out, game, data_fallback, budget_mb, keep_all, rep):
     back = backdrop_textures(out, brfs) | {t.name.lower() for t in texs if tx.is_backdrop_name(t.name)}
     # and the menu pictures (pic_*), shown ~400 px wide: 512 px instead of the port's 256
     pics = {t.name.lower() for t in texs if t.name.lower().startswith('pic_') or '_pic_' in t.name.lower() or 'gui_' in t.name.lower()} - back
-    r['fullres'] = []
+    skies = materials.sky_textures(out, data_fallback, brfs)
+    r['fullres'], sky = [], []
     for t in texs:
-        if t.name.lower() in back | pics and not t.native and t.ok:
+        if t.name.lower() in skies and not t.native and t.ok and max(t.w, t.h) > tx.SKY_MAX:
+            data = tx.make_mipless(t, tx.SKY_MAX)
+            if data:
+                t.fullres = True
+                nt = tx.as_tex(t.path, data, t)
+                t.new_bytes, t.why = data, 'sky'
+                sky.append((t.name, t.w, t.h, t.levels, nt.w, nt.h, tx.gpu_bytes(nt, True)))
+        elif t.name.lower() in back | pics and not t.native and t.ok:
             if tx.engine_skip(t):
                 # BRF flags without bit 0/1: the engine drops 2 levels of a mipmapped file and
                 # it is not known what it does with a mipless one (Native's mipless textures all
@@ -361,6 +369,14 @@ def texture_step(out, game, data_fallback, budget_mb, keep_all, rep):
                 nt = tx.as_tex(t.path, data, t)
                 t.new_bytes, t.why = data, 'backdrop'
                 r['fullres'].append((t.name, t.w, t.h, t.levels, nt.w, nt.h, tx.gpu_bytes(nt, True)))
+    r['fullres'].sort(key=lambda x: '_arms_' in x[0].lower())       # coats of arms are seen in the notes only
+    late = {x[0] for x in r['fullres'][tx.PICS_LISTED:]}
+    for t in texs:
+        if t.name in late:
+            t.fullres, t.new_bytes, t.why = False, None, ''
+    r['fullres'] = sky + r['fullres'][:tx.PICS_LISTED]
+    budget += sum(x[6] for x in sky) * 3 // 4           # on top of it: no armour gets coarser for a sky
+    r['budget'] = budget
     # 2. the port's rules, done once here (make_vtex.plan); what it cannot downscale, here
     shrunk = {}
     for t in texs:

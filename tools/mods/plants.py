@@ -8,6 +8,9 @@ it is drawn at any distance). Android's own plants have about 60 corners; 1257 A
  - misnamed models: rglResource_manager::get_meta_mesh_lods takes "<name>.lod<1-4>[.<part>]" as a
    distance model and everything else that starts with "<name>." as a part of the full one. 1257 AD
    has "snowy_pine_2.1.lod2": full, middle and far model were drawn on top of each other. Taken out.
+   Some trees have a trunk with right names and leaves with wrong ones ("tree_20_b.lod2" and
+   "tree_20_b.1.lod2"): without the leaves only a bare trunk is left far away. The leaves get the right
+   name; or, for a plant whose last model has more than FAR_MAX corners, all of its distance models are made new.
  - plants above MIN corners without distance models get .lod1, .lod2 and .lod3. Leaves are small
    separate cards: a part of them is kept, spread evenly, and enlarged to cover the same area
    (.lod2 and .lod3: one quad a card). Trunks and rocks go through decimate.reduce().
@@ -26,6 +29,7 @@ import decimate
 U = struct.Struct('<I')
 MIS = re.compile(r'^(.+)\.(\d+)\.lod([1-9])$', re.I)
 MIN = 150               # corners of the whole plant
+FAR_MAX = 400           # corners of a plant's last distance model, when some of it has a wrong name
 CARD = 14               # faces of a leaf card at most
 # (part of the leaf cards kept, leaf corners at most, quads, part of the trunk's faces kept, faces at most)
 LEVEL = ((0.60, 420, False, 0.60, 160), (0.45, 260, True, 0.30, 60), (0.25, 124, True, 0.12, 24))
@@ -386,26 +390,42 @@ def levels(m, trunks=()):
 
 
 def new_bytes(b, plants, log):
-    """The BRF's bytes with the misnamed models taken out and the missing ones added, or None."""
+    """The BRF's bytes with the misnamed models renamed or taken out and the missing ones added, or None."""
     mesh = {m.name.lower() for m in b.meshes}
-    drop, lods, total = set(), set(), {}
+    drop, name, own, mis, total = set(), {}, {}, {}, {}
     for i, m in enumerate(b.meshes):
         n = m.name.lower()
         g = MIS.match(n)
         if g and '%s.%s' % (g.group(1), g.group(2)) in mesh:
-            drop.add(i)
+            mis.setdefault(g.group(1), []).append((i, g.group(2), int(g.group(3))))
             continue
         r, lod, _ = decimate.split_name(n)
         if lod:
-            lods.add(r)
+            own.setdefault(r, {}).setdefault(int(lod), []).append(i)
         else:
             total[r] = total.get(r, 0) + m.vertices
+    for r, l in mis.items():
+        o = own.get(r, {})
+        last = max(o, default=0)
+        far = sum(b.meshes[i].vertices for i in o.get(last, [])) + sum(b.meshes[i].vertices for i, _, k in l if k == last)
+        if not o or r in plants and far > FAR_MAX:
+            drop.update(i for i, _, _ in l)
+            drop.update(i for k in o.values() for i in k)
+            own.pop(r, None)
+            continue
+        for i, part, k in l:                    # a level the trunk does not have: leaves alone, not wanted
+            t = '%s.lod%d.%s' % (b.meshes[i].name[:len(r)], k, part)
+            if k in o and t.lower() not in mesh:
+                name[i] = t
+            else:
+                drop.add(i)
+    lods = set(own)
     wood = {m.name.lower(): m for m in b.meshes}       # the plant's first mesh: its trunk
     extra = {}
     for i, m in enumerate(b.meshes):
         r, lod, part = decimate.split_name(m.name)
         k = r.lower()
-        if i in drop or lod or k not in plants or k in lods or total[k] <= MIN:
+        if i in drop or i in name or lod or k not in plants or k in lods or total[k] <= MIN:
             continue
         try:
             p = decimate.Parts(b.data, m)
@@ -422,8 +442,8 @@ def new_bytes(b, plants, log):
     fail = {decimate.split_name(n.lower())[0] for n, _, g in log if not g}
     for i in [i for i in extra if decimate.split_name(b.meshes[i].name.lower())[0] in fail]:
         del extra[i]            # all parts of a plant or none: a distance model without its trunk is worse
-    if not extra and not drop:
-        return None, 0, 0
+    if not extra and not drop and not name:
+        return None, 0, 0, 0
     out, last, k = [], 0, 0
     for sec, hs, rs, end, recs in b.sections:
         if sec != 'mesh':
@@ -431,7 +451,14 @@ def new_bytes(b, plants, log):
         body, cnt = [], 0
         for r in recs:
             if k not in drop:
-                body.append(b.data[r[1]:r[2]])
+                rec = b.data[r[1]:r[2]]
+                if k in name:                       # a record starts with its name
+                    old = U.unpack_from(rec)[0]
+                    if rec[4:4 + old].decode('latin1') != b.meshes[k].name:
+                        raise ValueError('%s: a mesh record without its name' % b.label)
+                    t = name[k].encode('latin1')
+                    rec = U.pack(len(t)) + t + rec[4 + old:]
+                body.append(rec)
                 body += extra.get(k, [])
                 cnt += 1 + len(extra.get(k, []))
             k += 1
@@ -442,18 +469,20 @@ def new_bytes(b, plants, log):
     nb = brf.BRF(new, b.label + ' (plants)')      # must read back
     if len(nb.meshes) != len(b.meshes) - len(drop) + sum(map(len, extra.values())):
         raise ValueError('%s: mesh count after the plants' % b.label)
-    return new, len(drop), len(done - fail)
+    if not {n.lower() for n in name.values()} <= {m.name.lower() for m in nb.meshes}:
+        raise ValueError('%s: renamed models after the plants' % b.label)
+    return new, len(drop), len(name), len(done - fail)
 
 
 def run(out, flora_kinds, warnings):
     """Every BRF of the module's Resource folder."""
-    plants, log, gone, made = names(flora_kinds), [], 0, 0
+    plants, log, gone, named, made = names(flora_kinds), [], 0, 0, 0
     res = os.path.join(out, 'Resource')
     for n in sorted(os.listdir(res)) if os.path.isdir(res) else ():
         if not n.lower().endswith('.brf'):
             continue
         try:
-            new, d, a = new_bytes(brf.read(os.path.join(res, n)), plants, log)
+            new, d, t, a = new_bytes(brf.read(os.path.join(res, n)), plants, log)
         except (brf.BRFError, ValueError) as e:
             warnings.append('plants of %s left as they are: %s' % (n, e))
             continue
@@ -462,9 +491,11 @@ def run(out, flora_kinds, warnings):
             with open(tmp, 'wb') as f:
                 f.write(new)
             os.replace(tmp, os.path.join(res, n))
-            gone, made = gone + d, made + a
+            gone, named, made = gone + d, named + t, made + a
     if gone:
         warnings.append('%d plant distance models with a name the engine draws with the full one taken out' % gone)
+    if named:
+        warnings.append('%d such models given the right name (their trunks had it)' % named)
     if made:
         big = sorted((x for x in log if x[2]), key=lambda x: -x[1])[:5]
         warnings.append('%d plants given distance models (%s)' % (

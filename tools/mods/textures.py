@@ -17,7 +17,7 @@ Plan per module texture (files the module ships in Textures/):
      plus main_menu* / loadscreen*): written as one mipless level of at most
      FULLRES_MAX px and listed in vita_fullres.txt, so the port uploads them at that
      size (source/modsel.c); without that list they still get the 512 px backdrop
-     rule when their name starts with main_menu / loadscreen.
+     rule when their name starts with main_menu / loadscreen. The skies too, at SKY_MAX px.
   2. the make_vtex.py rules: drop what the port would drop anyway (smaller files,
      same upload); mipless files the port cannot downscale (4096 px and up) are
      downscaled here.
@@ -35,9 +35,13 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'extras', 'scripts'))
 import make_vtex as mv  # noqa: E402  (repo copy of the port's rules)
+sys.path.insert(0, HERE)
+import dxtfine          # noqa: E402
 
 TEX_MAX = mv.TEX_MAX
 FULLRES_MAX = 1024
+SKY_MAX = 512               # as Native's skies (hiresgear.c): at the port's 256 a sky is made of large squares
+PICS_LISTED = 48            # other pictures in vita_fullres.txt; the ones after them get the port's size
 PIC_MAX = 512
 BUDGET_CAP = 128
 KEEP_SKY = set()            # sky textures (materials.sky): the budget leaves them at the port's size
@@ -168,8 +172,11 @@ def file_levels(t):
 
 
 def downscale(t, data, w, h, steps):
-    """Box-filter downscale of a DXT level by 2**steps (in passes of at most 3)."""
+    """Box-filter downscale of a DXT level by 2**steps: dxtfine.py, or the port's code (cut-outs; passes of at most 3)."""
     fmt = mv.GL_FMT[t.cc]
+    r = dxtfine.downscale(fmt, data, w, h, steps)
+    if r:
+        return r
     old = mv.DXT_BUF
     mv.DXT_BUF = 1 << 30
     try:
