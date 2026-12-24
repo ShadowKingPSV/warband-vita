@@ -62,6 +62,7 @@ TEXT = {
     'which': ('The file holds more than one module. Which one?', 'Dosyada birden çok modül var. Hangisi?'),
     'tried': ('This mod was tried on a Vita: %s', 'Bu mod Vita\'da denendi: %s'),
     'untried': ('This mod (or this version) was not tried. It may not work.', 'Bu mod (ya da bu sürümü) denenmedi. Çalışmayabilir.'),
+    'lang': ('A translation of this mod is added: %s', 'Bu modun çevirisi ekleniyor: %s'),
     'name': ('Name on the Vita (Enter = %s): ', 'Vita\'daki adı (Enter = %s): '),
     'name_bad': ('Only A-Z, digits, space, _ - and . can be used.', 'Yalnız İngilizce harf, rakam, boşluk, _ - ve . kullanılabilir.'),
     'again': ('%s is there already. Prepare it again?', '%s zaten hazır. Yeniden hazırlansın mı?'),
@@ -314,6 +315,15 @@ def run(script, *args):
     return p.wait()
 
 
+def translations(src):
+    """--lang options for translations/<known name>/<language>/*.csv next to Start.bat"""
+    root, opts = os.path.join(HOME, 'translations', known.find(src)[0] or '-'), []
+    for lang in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        say('lang', lang)
+        opts += ['--lang', '%s=%s' % (lang, os.path.join(root, lang))]
+    return opts
+
+
 def again_file(name):
     """There while a mod prepared a second time is not sent yet: a changed file can have the same size."""
     return os.path.join(WORK, name + '.again')
@@ -327,13 +337,15 @@ def prepare(given):
     src, start = mod_folder(given['mod'])
     name = mod_name(src, start)
     out = os.path.join(OUT, name)
+    if os.path.isdir(out) and not os.path.isfile(os.path.join(out, 'REPORT.md')):
+        clear(out)                      # the window was closed before it was ready: the report comes last
     if os.path.isdir(out):
         if choose(T('again', name), [T('yes'), T('no')]):
             return name
         clear(out)
         open(again_file(name), 'w').close()
     say('wait')
-    if run('prepare_mod.py', src, out, '--game', GAME):
+    if run('prepare_mod.py', src, out, '--game', GAME, *translations(src)):
         clear(out)
         raise Stop(T('failed', LOG))
     clear(MOD)

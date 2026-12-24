@@ -17,6 +17,9 @@ Nothing has to be installed, Python, FFmpeg and 7-Zip are inside.
    Vita. You can also copy the folder yourself.
 5. Start the game and choose the mod on the first screen.
 
+The package also has an unofficial Turkish translation of Gekokujo 3.0. It is added by itself and shows when the
+game's language is Turkish.
+
 The rest of this page is for Linux and macOS, and for those who like the command line.
 
 ## What you need

@@ -663,7 +663,7 @@ Bu seçeneklerin yerine geçtiği orijinal hasar, atış zorluğu, deneyim ve ka
 
 ### PC modları (deneysel)
 
-Tek oyunculu PC modülleri bilgisayarda Vita'ya hazırlanır, ardından açılış ekranından seçilir. Windows'ta sürümler sayfasından `WarbandModTool.zip` dosyasını indirin, bir klasöre çıkarın ve `Start.bat` dosyasına çift tıklayın. Kurulum gerekmez, araç Türkçe Windows'ta Türkçe açılır. Linux ve macOS için adımlar [tools/mods/README.md](tools/mods/README.md) dosyasında (İngilizce). Her modülün kayıtları ayrıdır, Native kayıtlarınıza dokunulmaz.
+Tek oyunculu PC modülleri bilgisayarda Vita'ya hazırlanır, ardından açılış ekranından seçilir. Windows'ta sürümler sayfasından `WarbandModTool.zip` dosyasını indirin, bir klasöre çıkarın ve `Start.bat` dosyasına çift tıklayın. Kurulum gerekmez, araç Türkçe Windows'ta Türkçe açılır. Gekokujo 3.0 için Türkçe çeviri de içindedir, araç kendisi ekler. Linux ve macOS için adımlar [tools/mods/README.md](tools/mods/README.md) dosyasında (İngilizce). Her modülün kayıtları ayrıdır, Native kayıtlarınıza dokunulmaz.
 
 - **Hangi modlar çalışır:** Android motoru PC'deki Warband 1.158 düzeyindedir. En çok şansı olanlar 1.158 ve öncesi için yapılmış modlardır. 1.160-1.174 için yapılanlar bazı özellikleri eksik çalışabilir. WSE isteyen modlar çalışmaz. Aracın raporu modda neyin eksik kalacağını gösterir.
 - Vita'da denenenler: Diplomacy 4.3, Floris 2.55, Rigale, Gekokujo, Nordların Yükselişi ve Anno Domini 1257. Hiçbiri sonuna kadar oynanmadı. Diğer modlar denenmedi. Modların linkleri: [Tried mods](tools/mods/README.md#tried-mods).

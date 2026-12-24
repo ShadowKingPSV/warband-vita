@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Builds the Windows package of the mod tool (runs on Linux, needs 7z for the 7-Zip installer).
 
-Usage: python3 tools/mods/windows/make_zip.py <work folder> <out.zip>
+Usage: python3 tools/mods/windows/make_zip.py <work folder> <out.zip> [translations folder]
 
 Downloads the parts once into <work folder>, checks their SHA-256, and puts them together with tools/mods.
+The translations folder holds <mod name of known.py>/<language>/*.csv, the tool adds them to that mod.
 """
 import hashlib
 import os
@@ -43,10 +44,10 @@ def fetch(folder):
 
 
 def main(argv):
-    if len(argv) != 2:
+    if len(argv) not in (2, 3):
         print(__doc__)
         return 2
-    work, out = argv
+    work, out = argv[:2]
     fetch(work)
     with zipfile.ZipFile(out + '.part', 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         def add(name, data):
@@ -63,6 +64,11 @@ def main(argv):
                 add_file('app/tools/mods/' + f, os.path.join(tools, f))
         for f in ('make_obbman.py', 'make_vtex.py'):        # what tools/mods imports from there
             add_file('app/extras/scripts/' + f, os.path.join(REPO, 'extras', 'scripts', f))
+        for d, ds, fs in os.walk(argv[2]) if len(argv) == 3 else ():
+            ds.sort()
+            for f in sorted(fs):
+                rel = os.path.relpath(os.path.join(d, f), argv[2]).replace(os.sep, '/')
+                add_file('translations/' + rel, os.path.join(d, f))
         add_file('licenses/warband-vita.txt', os.path.join(REPO, 'LICENSE'))
         with zipfile.ZipFile(os.path.join(work, 'python.zip')) as p:
             for n in p.namelist():
