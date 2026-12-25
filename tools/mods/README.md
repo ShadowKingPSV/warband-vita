@@ -22,6 +22,9 @@ game's language is Turkish.
 
 The rest of this page is for Linux and macOS, and for those who like the command line.
 
+The Windows package was tested under Wine, not yet on a real Windows PC. If it does not start for you, please
+open an issue.
+
 ## What you need
 
 - Python 3.9 or newer with Pillow: `python3 -m pip install --upgrade Pillow`.
