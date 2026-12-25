@@ -799,6 +799,10 @@ static uint64_t h_sorta(W12P) {
     sort_depth--;
     return r;
 }
+void pg3_sort_note(uint32_t us) { /* drawsort.c */
+    q_n[Q_SORT]++;
+    q_us[Q_SORT] += us;
+}
 static uint64_t (*o_sorti)(W4P);
 static uint64_t h_sorti(W4P) {
     if (sort_depth++) {

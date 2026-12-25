@@ -562,6 +562,13 @@ void so_patch(void) {
 	warband_mission_patch();
 	// Memory governor hooks (terrain key, manifold edge reserve), autosave verify, [hitch] probes.
 	memgov_patch();
+	// Collision faces of props stay out of a scene's rglManifold (scnsurf.c).
+	void scnsurf_patch(void);
+	scnsurf_patch();
+
+	// The sort of a frame's draws, without a cache miss per comparison (drawsort.c).
+	void drawsort_patch(void);
+	drawsort_patch();
 	void partypath_patch(void);
 	partypath_patch();
 	void opwidth_patch(void);

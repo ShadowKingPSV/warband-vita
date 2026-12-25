@@ -198,6 +198,8 @@ set(SOURCES
     source/modui.c
         source/modflora.c
     source/propbody.c
+    source/scnsurf.c
+    source/drawsort.c
     source/facekeys.c
     source/glslpack.c
     source/bootload.c
@@ -297,6 +299,8 @@ set_source_files_properties(source/fastscr.c PROPERTIES COMPILE_OPTIONS "-fno-fa
 set_source_files_properties(source/ptick.c PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off;-fno-tree-vectorize")
 # mapents.c transcribes rglStrategic_entity::tick and the grid cell index
 set_source_files_properties(source/mapents.c PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off;-fno-tree-vectorize;-fno-strict-aliasing")
+# scnsurf.c repeats the engine's bounds of the shadow map
+set_source_files_properties(source/scnsurf.c PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off")
 # mappath.c repeats the engine's way search bit for bit
 set_source_files_properties(source/mappath.c PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off;-fno-tree-vectorize;-fno-strict-aliasing")
 # perfmap.c transcribes Game::update_tracks (trkfast): the engine's float operations, in order

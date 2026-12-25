@@ -167,6 +167,13 @@ static int scene_allowed(const char *s) {
     return 0;
 }
 
+/* memgov.c, before a scene is built: can character shadows come on in it? */
+int shadowauto_may(const char *scene) {
+    const int *c = (const int *)so_symbol(&so_mod, "rgl_config");
+    return (c && c[CFG_ON / 4]) || (sa_on && scene_allowed(scene));
+}
+int scnsurf_thin(void); /* scnsurf.c */
+
 static int cur_fps10 = -1; /* game fps x10 over the last sample, -1 = no valid sample */
 static void set_state(int on, int reason, uint32_t t, int alive, int slots, int phy_kb, uint32_t spf_us,
                       const char *why) {
@@ -311,8 +318,9 @@ void shadowauto_tick(uint8_t *mission) {
     if (!m.decided) {
         m.decided = 1;
         m.want_on = 0;
-        if (!scene_allowed(m.scene))
-            m.final_off = 1, set_state(0, R_SCENE, t, alive, slots, phy_kb, spf, "scene not in the field list");
+        if (!scene_allowed(m.scene) || scnsurf_thin())
+            m.final_off = 1, set_state(0, R_SCENE, t, alive, slots, phy_kb, spf,
+                                       scnsurf_thin() ? "the scene's surface is thinned" : "scene not in the field list");
         else if (oom)
             m.final_off = 1, set_state(0, R_OOM, t, alive, slots, phy_kb, spf, "vgl oom");
         else if (phy_kb < k_phy_min_kb)

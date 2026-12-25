@@ -1286,11 +1286,24 @@ static void (*remove_gamma_orig)(uint8_t *mesh);
  * A mesh whose whole base chain was found resident is remembered with the generation lz_gen; the
  * next scan skips it while lz_gen is unchanged. lz_gen moves whenever residency can get worse:
  * every eviction (a mesh becomes lazy) and every destroyed mesh (a new mesh at the same address
- * may have another base chain). A reload only makes more meshes resident. Off: nolazymemo. */
+ * may have another base chain). A reload only makes more meshes resident. Off: nolazymemo.
+ * Two entries per slot: with one, 1200 draws shared slots so often that 770 of them took the long way every frame
+ * (Floris, a castle's gate: 4.6 ms). An entry also knows the epoch of the mesh's last "seen" stamp (below): one stamp
+ * per epoch is enough. A compact copy's entry (pointer | 1) stands for the stamp only. */
 #define LZM_N 2048
 static int lzmemo_on;
 static volatile uint32_t lz_gen = 1;
-static struct { uint8_t *m; uint32_t g; } lzm[LZM_N]; /* 16 KB */
+typedef struct { uintptr_t m; uint32_t t; } lzm_ent; /* t: generation << 8 | epoch */
+static lzm_ent lzm[LZM_N][2]; /* 32 KB */
+static inline lzm_ent *lzm_slot(const uint8_t *m) {
+    return lzm[((uint32_t)(uintptr_t)m >> 4) * 2654435761u >> 21]; /* 11 bits */
+}
+static inline void lzm_put(lzm_ent *e, uintptr_t m, uint32_t t) {
+    if (e[0].m != m)
+        e[1] = e[0];
+    e[0].m = m;
+    e[0].t = t;
+}
 volatile uint32_t lz_memo_hit, lz_memo_miss, lz_memo_bump;
 static void lz_gen_bump(void) {
     __sync_fetch_and_add(&lz_gen, 1);
@@ -2310,6 +2323,95 @@ static void sh_upload(uint8_t *rend, uint8_t *m) {
     sh_vb_kb += bytes >> 10;
 }
 
+/* End of a scene's setup. Each copy with colours per corner needs a vertex buffer of its own: 1257 AD's London has
+ * 1193 copies, 19 MB, with 11 MB of graphics memory left, and what finds none is not drawn. Over the budget the models
+ * whose copies ask for most go back to their base (as the copies nothing was shaded in): drawn from one buffer, lit
+ * like the model itself. Bump-mapped ones keep their record with "no lamp" for all corners and share a buffer (sh_join):
+ * the model's own 0 in that word is a lamp's direction, joints of walls glowed with it at night. */
+static uint32_t sh_gain(uint32_t bytes, uint32_t n) { /* one buffer stays */
+    return n ? bytes - bytes / n : 0;
+}
+void lazymesh_shade_budget(uint32_t budget_kb) {
+    enum { MODELS = 512 };
+    typedef struct {
+        const uint8_t *base;
+        uint32_t bytes;
+        uint16_t n;
+        uint8_t plain;
+    } model;
+    if (!sh_n)
+        return;
+    model *t = malloc_warband(MODELS * sizeof(model));
+    if (!t)
+        return;
+    memset(t, 0, MODELS * sizeof(model));
+    uint32_t total = 0, was = 0, copies = 0, models = 0, left = 0;
+    plk_lock(&lz_mutex, PLK_LZ);
+    for (int pass = 0; pass < 2; pass++) {
+        for (unsigned i = 0; i < SH_SIZE; i++) {
+            sh_rec *r = &sh_tab[i];
+            uint8_t *m = r->mesh;
+            if (!m || m == (uint8_t *)1 || r->b->full || r->b->busy || r->b->grp || *(uint32_t *)(m + 0x214))
+                continue;
+            const uint8_t *mat = *(const uint8_t *const *)(m + OFF_MAT);
+            const uint8_t *bmat = *(const uint8_t *const *)(r->b->base + OFF_MAT);
+            sh_grp k;
+            if (!mat || !mat_shader(mat) || sh_gkey(r->b, sh_layout(mat), &k))
+                continue; /* one colour: shares its buffer anyway */
+            uint32_t h = ((uint32_t)(uintptr_t)r->b->base >> 4) * 2654435761u >> 23, d = 0;
+            while (d < MODELS && t[h].base && t[h].base != r->b->base)
+                h = (h + 1) % MODELS, d++;
+            if (d == MODELS)
+                continue;
+            if (!pass) {
+                uint32_t b = r->b->n * ((sh_layout(mat) & 1) ? 64 : 40);
+                t[h].base = r->b->base;
+                t[h].bytes += b;
+                t[h].n++;
+                total += b;
+            } else if (t[h].plain) {
+                uint32_t st, *lamp = (uint32_t *)sh_col(r->b, 2, &st);
+                if ((sh_layout(mat) & 4) && r->b->mode[1] != 2 && lamp) {
+                    *lamp = 0x808080;
+                    r->b->mode[2] = 1;
+                    copies++;
+                    continue;
+                }
+                if (!bmat || !mat_shader(bmat) || (bmat != mat && sh_layout(bmat) != sh_layout(mat))) {
+                    left++;
+                    continue;
+                }
+                sh_del(r);
+                m[OFF_OWN_C] = 0;
+                copies++;
+            }
+        }
+        if (pass)
+            break;
+        was = total;
+        while (total > budget_kb << 10) {
+            int best = -1;
+            for (int i = 0; i < MODELS; i++)
+                if (t[i].n > 1 && !t[i].plain &&
+                    (best < 0 || sh_gain(t[i].bytes, t[i].n) > sh_gain(t[best].bytes, t[best].n)))
+                    best = i;
+            if (best < 0)
+                break;
+            t[best].plain = 1;
+            total -= sh_gain(t[best].bytes, t[best].n);
+            models++;
+        }
+        if (!models)
+            break;
+        pg3_m2m_barrier();
+    }
+    plk_unlock(&lz_mutex, PLK_LZ);
+    free_warband(t);
+    if (was > 1u << 20 || models)
+        sceClibPrintf("[shadeout] copies with colours per corner ask %u KB of buffers, room for %u KB: %u copies of %u models lit like the "
+                      "model (%u could not), %u KB stay\n", was >> 10, budget_kb, copies, models, left, total >> 10);
+}
+
 /* A mesh goes: its record with it. Under lz_mutex. */
 static void sh_forget(uint8_t *mesh) {
     sh_rec *r = sh_n ? sh_find(mesh) : NULL;
@@ -2405,14 +2507,19 @@ void lazymesh_need(uint8_t *mesh) {
 static void lazymesh_need_memo(uint8_t *mesh) {
     if (!mesh || (!lazy_count && !sh_n))
         return;
-    lz_stamp(mesh);
-    uint32_t h = ((uint32_t)(uintptr_t)mesh >> 4) * 2654435761u >> 21; /* 11 bits */
-    uint32_t g = lz_gen;
+    lzm_ent *e = lzm_slot(mesh);
+    uint32_t g = lz_gen << 8, ep = lz_epoch;
     __sync_synchronize();
-    if (lzm[h].m == mesh && lzm[h].g == g) {
-        lz_memo_hit++;
-        return;
-    }
+    for (int w = 0; w < 2; w++)
+        if (e[w].m == (uintptr_t)mesh && (e[w].t & ~0xffu) == g) {
+            if ((e[w].t & 0xff) != ep) {
+                lz_stamp(mesh);
+                e[w].t = g | ep;
+            }
+            lz_memo_hit++;
+            return;
+        }
+    lz_stamp(mesh);
     lz_memo_miss++;
     lazymesh_need(mesh);
     /* same walk as lazymesh_need: remember only if nothing on it is lazy now */
@@ -2429,10 +2536,17 @@ static void lazymesh_need_memo(uint8_t *mesh) {
         x = *(uint8_t **)(x + OFF_BASE);
     }
     plk_unlock(&lz_mutex, PLK_LZ);
-    if (all) {
-        lzm[h].m = mesh;
-        lzm[h].g = g; /* read before the walk: an eviction since then makes this entry stale */
-    }
+    if (all)
+        lzm_put(e, (uintptr_t)mesh, g | ep); /* g was read before the walk: an eviction since then makes this entry stale */
+}
+static void lz_stamp_copy(uint8_t *m) {
+    lzm_ent *e = lzm_slot(m);
+    uintptr_t k = (uintptr_t)m | 1;
+    uint32_t ep = lz_epoch;
+    if ((e[0].m == k && e[0].t == ep) || (e[1].m == k && e[1].t == ep))
+        return;
+    lz_stamp(m);
+    lzm_put(e, k, ep);
 }
 
 /* rglMesh destructor: forget the record so a new mesh at the same address
@@ -3339,11 +3453,18 @@ static int fill_buffers_hook(uint8_t *rend, const unsigned *count, uint8_t *flag
             uint8_t **e = *(uint8_t ***)(rend + q * 676 + OFF_QUEUE + sizeof(void *));
             for (; b && b < e; b++, n++)
                 if (*b) {
+                    if (b + 6 < e && b[6]) /* a record and a mesh are read here for the first time in the frame */
+                        __builtin_prefetch(b[6] + OFF_RECMESH);
+                    if (b + 3 < e && b[3])
+                        __builtin_prefetch(*(uint8_t **)(b[3] + OFF_RECMESH) + OFF_OWN_F);
                     uint8_t *m = *(uint8_t **)(*b + OFF_RECMESH);
                     if (!m)
                         continue;
                     if (sh_empty(m)) { /* compact copy: only its base is needed, for the faces and the buffer */
-                        lz_stamp(m);
+                        if (lzmemo_on)
+                            lz_stamp_copy(m);
+                        else
+                            lz_stamp(m);
                         sh_pend += vb_dirty(m) != 0;
                         m = *(uint8_t **)(m + OFF_BASE);
                     } else if (__builtin_expect(sh_fullg != 0, 0) && m[OFF_OWN_C] && vb_dirty(m)) {

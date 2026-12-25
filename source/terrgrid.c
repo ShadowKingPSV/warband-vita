@@ -48,20 +48,19 @@ static float sample(const float *v, int stride, int w, int h, int x, int y) {
     return (a[0] * (1 - fy) + a[n] * fy) * (1 - fx) + (b[0] * (1 - fy) + b[n] * fy) * fx;
 }
 
-/* In place: a target cell only reads source cells at or after itself. */
+/* In place: a target cell only reads source cells at or after itself. The whole painted area is done, a cell past the
+ * source takes its last one: how many rows the coarse grid has does not follow from the paint's size (a side of 255 m
+ * is 127 cells of 2 m, 85 of 3 m; the paint of some scenes is smaller than their grid). */
 static int resample_paint(uint8_t *paint, int w, int h) {
     int n = *(int *)paint, done = 0;
-    /* The engine cuts the terrain's size in metres by the polygon size: the coarse grid can have one row more than
-     * the fine cells alone give (a side of 255 m: 127 cells of 2 m, 85 of 3 m). */
-    int nw = (w - 1) * p_from / p_to + 2, nh = (h - 1) * p_from / p_to + 2;
     for (int k = 0; k < n && k < 13; k++) {
         uint8_t *l = paint + 12 + k * 152;
         int id = *(int *)(l + 144);
         float *v = *(float **)(l + 148);
         if (!v)
             continue;
-        for (int x = 0; x < nw; x++)
-            for (int y = 0; y < nh; y++)
+        for (int x = 0; x < w; x++)
+            for (int y = 0; y < h; y++)
                 if (id == -12565) { /* colour: nearest */
                     int fx = x * p_to / p_from, fy = y * p_to / p_from;
                     ((uint32_t *)v)[x * PAINT_N + y] =

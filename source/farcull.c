@@ -7,6 +7,7 @@
  *   - scene objects whose box is under 1.5 m and under FAR_PX pixels long on screen (THIN_PX for
  *     arrows and other thin things),
  *   - bone attachments farther than ATT_M metres (at the normal field of view).
+ * With a whole town in view (HUGE_CALLS: 1257 AD's London, 2000 objects) houses and walls under FAR_PX go too.
  * Both limits follow the field of view, so zooming in brings them back. The decision uses the number
  * asked for, not the number drawn, so it cannot flip back and forth. Calm scenes are not touched.
  * Off: ux0:data/warband/nofarcull. */
@@ -22,13 +23,16 @@ int port_flag(const char *name); /* bootcuts.c */
 #define LR_ENT 0x1d8b98 /* rglEntity::render */
 #define ON_CALLS 1000 /* Native: 700-800 in a battle of 50, which runs at 30 fps */
 #define OFF_CALLS 800
+#define HUGE_CALLS 1500
+#define HUGE_OFF 1200
+#define HUGE_PROPS 1000
 #define ON_ATT 60
 #define FAR_PX 8.0f
 #define THIN_PX 16.0f
 #define ATT_M 60.0f
 #define NORMAL_H 1.35f
 
-static int state = -1, on; /* -1: flag not read yet */
+static int state = -1, on, huge, hold; /* -1: flag not read yet */
 static uint32_t n_all, n_att, n_ent, d_att, d_ent;
 static float hx = 1.0f; /* half width of the view at distance 1 */
 static uint32_t s_fr, s_on, s_att, s_ent;
@@ -55,7 +59,23 @@ static void count_mats(const uint8_t *mm, int att) {
         }
     }
 }
+/* how long the scene objects are on screen: under 8, 12, 16, 24, 32, 48, 64, 96 pixels and more */
+static uint32_t sizes[9][2];
+static void count_size(const uint8_t *mm, float px2) {
+    static const float lim[8] = { 8, 12, 16, 24, 32, 48, 64, 96 };
+    int k = 0, lod = *(const int *)(mm + 0x74), n = *(const int *)(mm + 0x70);
+    while (k < 8 && px2 >= lim[k] * lim[k])
+        k++;
+    sizes[k][0]++;
+    if (lod >= 0 && lod < n && lod < 5)
+        sizes[k][1] += (*(const uint32_t *)(mm + 0x38 + lod * 12) - *(const uint32_t *)(mm + 0x34 + lod * 12)) / 4;
+}
 static void log_mats(void) {
+    sceClibPrintf("[farcull] objects(meshes)/fr by length on screen: <8 %u(%u) <12 %u(%u) <16 %u(%u) <24 %u(%u) <32 %u(%u) <48 %u(%u) <64 %u(%u) <96 %u(%u) more %u(%u)\n",
+                  sizes[0][0] / s_on, sizes[0][1] / s_on, sizes[1][0] / s_on, sizes[1][1] / s_on, sizes[2][0] / s_on, sizes[2][1] / s_on,
+                  sizes[3][0] / s_on, sizes[3][1] / s_on, sizes[4][0] / s_on, sizes[4][1] / s_on, sizes[5][0] / s_on, sizes[5][1] / s_on,
+                  sizes[6][0] / s_on, sizes[6][1] / s_on, sizes[7][0] / s_on, sizes[7][1] / s_on, sizes[8][0] / s_on, sizes[8][1] / s_on);
+    sceClibMemset(sizes, 0, sizeof(sizes));
     for (int r = 0; r < 20; r++) {
         int best = -1;
         for (int i = 0; i < MATS; i++)
@@ -80,10 +100,25 @@ static void log_mats(void) {
 #endif
 
 /* game thread, start of rglWindow_manager::display */
+/* memgov.c, a scene is ready: a town of this size starts with the far objects left out, so the models of its first
+ * frames need less memory */
+void farcull_scene(unsigned props) {
+    if (state < 0)
+        state = !port_flag("nofarcull");
+    huge = state && props >= HUGE_PROPS;
+    hold = huge ? 60 : 0;
+    on = huge;
+}
 void farcull_frame(void) {
     if (state < 0)
         state = !port_flag("nofarcull");
-    if (n_all >= ON_CALLS && n_att >= ON_ATT)
+    if (n_all >= HUGE_CALLS)
+        huge = state;
+    else if (hold)
+        hold--;
+    else if (n_all < HUGE_OFF)
+        huge = 0;
+    if (huge || (n_all >= ON_CALLS && n_att >= ON_ATT))
         on = state;
     else if (n_all < OFF_CALLS)
         on = 0;
@@ -167,7 +202,10 @@ int farcull_skip(const uint8_t *mm, const uint8_t *ctx, const float *m, uintptr_
     float a = ex > ey ? ex : ey, b = ex > ey ? ey : ex; /* a >= b */
     float mid = ez > a ? a : ez > b ? ez : b;
     float px = mid < 0.15f ? THIN_PX : FAR_PX;
-    if (g2 < 1e-6f || g2 > 1.5f * 1.5f || g2 * 480.0f * 480.0f >= px * px * d2 || glows(mm)) {
+#ifndef WARBAND_RELEASE
+    count_size(mm, d2 > 0.0f ? g2 * 480.0f * 480.0f / d2 : 1e9f);
+#endif
+    if (g2 < 1e-6f || (g2 > 1.5f * 1.5f && !huge) || g2 * 480.0f * 480.0f >= px * px * d2 || glows(mm)) {
         COUNT(mm, 0);
         return 0;
     }

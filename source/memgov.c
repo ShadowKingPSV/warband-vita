@@ -14,8 +14,8 @@
  *            the cache). The GL thread is first kept out of rglRenderer::render_all (perfgame2.c
  *            gate) and queued mesh merges are drained (perfgame3.c). Off: nogov_lazy.
  *   Terrain (Terrain_generator::set_key, called once by setup_battle_scene after the scene objects
- *   are loaded): the terrain key gives the grid (size x/y in word 3, polygon size 2 + word 5:
- *   castle_24 458x456 m / 3 m = 153 x 153 vertices). A predicted setup need (scene class base +
+ *   are loaded): the terrain key gives the grid (size x/y in word 3, polygon size 2 + the low two bits of
+ *   word 5: castle_24 458x456 m / 3 m = 153 x 153 vertices). A predicted setup need (scene class base +
  *   2.03 KB per vertex, fitted to device runs of the castle_31 and castle_24 sieges) is set against the
  *   headroom: "[gov] terrain ..." line, "big scene" when the grid is over 15000 vertices or the
  *   predicted end headroom is under 12 MB.
@@ -59,10 +59,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <kubridge.h>
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/kernel/processmgr.h>
 #include <so_util/so_util.h>
+#include "mappath.h"
 #include "bootcuts.h"
 #include "obbio.h"
 const char *port_module(void);
@@ -71,6 +73,7 @@ int port_module_is_native(void);
 #include "memgov.h"
 #include "hitch.h"
 #include "loadprof.h"
+#include "scnsurf.h"
 #include <vitaGL.h>     /* vglMemFree */
 
 extern so_module so_mod;
@@ -382,10 +385,112 @@ static uint32_t g2_kb, g2_res_after;
 static SceInt64 g2_t;
 volatile uint32_t memgov_map_nfree_kb;
 
+/* Render records. A frame's meshes go into pages of 256 records (526 KB each, kept for good); when a frame draws more
+ * than any before, rglRenderer::add_mesh_to_render takes one more page and clears it without a look at the pointer.
+ * In 1257 AD's London (14 pages in the first frames) that request came after the models had taken the memory: the
+ * game crashed. A mesh for which there is no page is not drawn in that frame now.
+ * Both threads go over all records several times a frame, and a page asked for in a battle came from memory the CPU
+ * does not cache (CDRAM spill, vitaGL's pools): 660 draws in Gekokujo then cost 6 ms more to sort and 5 us more each.
+ * So a scene with memory to spare gets its pages before its ground is built. */
+#define REC_PAGE  0x83800u
+#define REC_FIELD 4 /* 1024 draws: the crowded battles of Native */
+#define REC_SIEGE 6
+#define REC_AHEAD 8
+#define REC_VEC   0xaf38 /* rglRenderer: pages (begin, end, capacity), +0xc page in use, +0x10 records in it */
+void *new_warband(size_t size); /* warband.c */
+void *warband_cached_block(size_t size); /* warband.c */
+void *warband_phy_block(unsigned size); /* warband.c */
+void farcull_scene(unsigned props); /* farcull.c */
+static void (*add_mesh)(uint8_t *rend, uint8_t *ctx, uint8_t *mesh);
+static void *rec_ahead[REC_AHEAD];
+static int rec_n, rec_slow;  /* pages set aside; the first ones that are not cached */
+static int rec_given = 1;    /* pages the engine has: one from its constructor */
+static uint32_t rec_fail_fr, rec_lost;
+/* one page more set aside; any 0: cached memory or none */
+static int rec_more(int any) {
+    if (rec_n >= REC_AHEAD)
+        return 0;
+    void *p = warband_cached_block(REC_PAGE);
+    int slow = !p;
+    if (slow && any && !(p = warband_phy_block(REC_PAGE)))
+        p = new_warband(REC_PAGE);
+    if (!p)
+        return 0;
+    if (slow) {
+        memmove(rec_ahead + 1, rec_ahead, (size_t)rec_n * sizeof(rec_ahead[0]));
+        rec_ahead[0] = p;
+        rec_slow++;
+    } else
+        rec_ahead[rec_n] = p;
+    rec_n++;
+    sceClibPrintf("[gov] page of render records at %p%s\n", p, slow ? ", not cached" : "");
+    return 1;
+}
+static void *rec_take(void) {
+    rec_slow -= rec_n == rec_slow;
+    return rec_ahead[--rec_n];
+}
+static void *rec_page_c(uint32_t size) {
+    if (size != REC_PAGE)
+        return new_warband(size);
+    if (!rec_n && !rec_more(1))
+        return NULL;
+    rec_given++;
+    return rec_take();
+}
+static void add_mesh_c(uint8_t *rend, uint8_t *ctx, uint8_t *mesh) {
+    const uint32_t *v = (const uint32_t *)(rend + REC_VEC);
+    if (__builtin_expect(v[4] == 255, 0)) { /* this mesh gets the last record: the engine sees to the next page now */
+        uint32_t pages = (v[1] - v[0]) / 4;
+        if (v[3] + 1 >= pages && !rec_n && ((rec_lost && vgl_framecount - rec_fail_fr < 30) || !rec_more(1))) {
+            if (!rec_lost++ || vgl_framecount - rec_fail_fr >= 30) {
+                rec_fail_fr = vgl_framecount;
+                sceClibPrintf("[gov] no memory for page %u of render records: the frame goes without its last "
+                              "meshes (%u so far)\n", (unsigned)pages + 1, (unsigned)rec_lost);
+            }
+            return;
+        }
+    }
+    add_mesh(rend, ctx, mesh);
+}
+static void rec_drop(void) {
+    rec_slow = 0;
+    while (rec_n)
+        free_warband(rec_ahead[--rec_n]);
+}
+/* pages: the engine's included */
+static void rec_reserve(int pages, int any) {
+    int n0 = rec_n;
+    while (rec_given + rec_n < pages && rec_more(any))
+        ;
+    if (rec_n > n0)
+        sceClibPrintf("[gov] %d pages of render records set aside, the engine has %d\n", rec_n, rec_given);
+}
+static int rec_want, rec_any; /* the scene being set up */
+static int gov_rec_on;
+int shadowauto_may(const char *scene); /* shadowauto.c */
+#define ROOMY_KB (32 * 1024) /* left after a scene's setup: it can have more than it needs */
+/* rglStable_vector<Mission_object> at Mission + 0xc324: slots, pages of 16 (+0x14), 664 bytes each, +4 in use */
+static unsigned scene_objects(const uint8_t *mission) {
+    uint8_t *const *page = *(uint8_t *const *const *)(mission + 0xc338);
+    unsigned n = 0;
+    for (int i = 0, e = *(const int *)(mission + 0xc324); page && i < e; i++)
+        n += *(const int *)(page[i >> 4] + (i & 15) * 664 + 4) != 0;
+    return n;
+}
+static int rec_patch(void) {
+    uintptr_t t = so_mod.text_base;
+    add_mesh = (void *)(t + 0x1f08ac);
+    return ptick_patch_call(0x1f0954, 0x352b90, (uintptr_t)&rec_page_c) &&      /* add_mesh_to_render, operator new */
+           ptick_patch_call(0x1de25c, 0x1f08ac, (uintptr_t)&add_mesh_c) &&      /* rglMesh::render */
+           ptick_patch_call(0x1ed484, 0x1f08ac, (uintptr_t)&add_mesh_c);        /* prepare_render_contexts */
+}
+
 void memgov_left_mission(const char *why) {
     warband_ph_log(why);
     int was_in = memgov_in_mission;
     memgov_in_mission = 0;
+    rec_drop();
     if (was_in)
         c87_left_frame = vgl_framecount; /* G2 keeps the buffers drawn from here on */
     if (!gov_on)
@@ -421,6 +526,21 @@ void memgov_left_mission(const char *why) {
     warband_mpb_check(why);
 }
 
+/* build_terrain takes 2 m + the low two bits of key word 5. Jerusalem in 1257 AD (791 m, 115000 collision faces) does not
+ * fit with 5 m, so a scene the cap below gives more has four bits read. Not for the others: the next two bits are the
+ * scene's "no grass" (add_flora 0x11be74). Such a coarse scene has none either then. */
+static unsigned poly_max = 5;
+static const uint32_t poly_ldr[2] = { 0xE5906010, 0xE5906020 }; /* ldr r6, [r0, #16], #32: _rgl_two_to_the_power_table */
+static void poly_bits4(int want) {
+    static int now;
+    if (want == now || poly_max <= 5)
+        return;
+    uint32_t *at = (uint32_t *)(so_mod.text_base + 0xddd2c);
+    kuKernelCpuUnrestrictedMemcpy(at, &poly_ldr[want], 4);
+    kuKernelFlushCaches(at, 4);
+    now = want;
+}
+
 void memgov_setup_begin(void *mission) {
     memgov_in_mission = 1; /* reloads from here on belong to missions */
     g_mission = mission;
@@ -428,8 +548,15 @@ void memgov_setup_begin(void *mission) {
     g_need_pred = 0;
     g_music_kb = g_lazy_kb = g_edges_kb_saved = 0;
     g_scene[0] = 0;
+    rec_want = rec_any = 0;
+    rec_drop();
+    poly_bits4(0);
+    char name[sizeof(g_scene)];
+    scene_id(mission, name, sizeof(name));
+    scnsurf_begin(mission, shadowauto_may(name));
     g_t0 = sceKernelGetProcessTimeWide();
     ptick_gqidx_release(); /* map quad index (up to ~0.8 MB) not needed in the battle */
+    mappath_drop();        /* the way search's copy of the map (1.6 MB): made again at the first search on the map */
     void enginefix_counts(const char *where);
     enginefix_counts("mission setup start");
     if (!gov_on)
@@ -441,6 +568,10 @@ void memgov_setup_begin(void *mission) {
 
 /* ---- G1 ------------------------------------------------------------------------------------ */
 
+/* render_all begins with a wait of up to 2 s for a lock that this thread holds during a scene's setup (0x1ec6c0), and
+ * the gate counts that as busy: 200 ms were not enough in Antioch (1257 AD), its models stayed in memory and there was
+ * none for the buffers of its houses. */
+#define GATE_SETUP_MS 3000
 /* Keeps the GL thread out of render_all; 0 if it did not leave within max_ms (then no hold). */
 static int gl_gate_close(unsigned max_ms, unsigned *waited_ms) {
     *waited_ms = 0;
@@ -763,11 +894,11 @@ typedef struct {
 
 static scene_class classify(const char *s) {
     scene_class c = { "other", 4096 };
-    if (strstr(s, "castle_") && strstr(s, "_exterior"))
+    if (strstr(s, "castle_") && !strstr(s, "interior") && !strstr(s, "prison") && !strstr(s, "town_"))
         c.name = "siege", c.base_kb = 19046; /* castle_31 / castle_24 device fit */
-    else if (strstr(s, "_walls"))
+    else if (strstr(s, "walls")) /* town_1_walls; 1257 AD: walls_pskov, london_walls */
         c.name = "town siege", c.base_kb = 19046;
-    else if (strstr(s, "town_") && strstr(s, "_center"))
+    else if (strstr(s, "_center") || strstr(s, "center_"))
         c.name = "town centre", c.base_kb = 25600; /* props; no clean device figure yet */
     else if (strstr(s, "random_scene") || strstr(s, "field") || strstr(s, "quick_battle"))
         c.name = "field", c.base_kb = 2765;
@@ -806,24 +937,62 @@ static void set_key_hook(uint32_t *key, const void *str) {
     set_key_body(key, str);
     lp_leave(lp_t);
 }
+/* vertices along a side of `m` metres, as build_terrain cuts it (0xdddf0): 40 to 250 cells */
+static unsigned terr_verts(unsigned m, unsigned ps) {
+    unsigned n = m / ps;
+    return (n > 250 ? 250 : n < 40 ? 40 : n) + 1;
+}
+#define TERR_KEEP_KB (10 * 1024) /* what a scene is to leave free */
+/* What terrain costs: 1690 bytes a vertex, and 900 for those over 28000 (1257 AD's mountain battle with all that
+ * stands on it: 60 MB with 27889 vertices, 104 MB with 63001; since then 390 bytes a vertex less, scnsurf.c). */
+static unsigned terr_kb(int verts) {
+    unsigned v = (unsigned)verts, a = v > 28000 ? 28000 : v;
+    return (a * 1690u + (v - a) * 900u) / 1024u;
+}
+static int memgov_squeeze(unsigned want, const char *what);
 static void set_key_body(uint32_t *key, const void *str) {
     set_key_orig(key, str);
     extern volatile int port_in_setup;
     if (!gov_on || !port_in_setup || g_terrain_seen)
         return;
     g_terrain_seen = 1;
-    unsigned sx = key[3] & 0x3FF, sy = (key[3] >> 10) & 0x3FF, w5 = key[5];
-    unsigned ps = w5 < 14 ? 2 + w5 : 3; /* castle_24: w5 1 -> 3 m (measured) */
-    unsigned nx = sx / ps + 1, ny = sy / ps + 1;
+#ifndef WARBAND_RELEASE
+    /* "x y polygon" for every scene, to measure what terrain costs */
+    FILE *tk = port_flag("terrkey") ? fopen(DATA_PATH "terrkey", "r") : NULL;
+    if (tk) {
+        unsigned x, y, q;
+        if (fscanf(tk, "%u %u %u", &x, &y, &q) == 3 && x < 1024 && y < 1024 && q >= 2 && q <= 5) {
+            key[3] = (key[3] & ~0xFFFFFu) | x | y << 10;
+            key[5] = (key[5] & ~3u) | (q - 2);
+        }
+        fclose(tk);
+    }
+#endif
+    unsigned sx = key[3] & 0x3FF, sy = (key[3] >> 10) & 0x3FF;
+    unsigned ps = 2 + (key[5] & 3); /* build_terrain 0xddd3c: 2 to 5 m; the bits above are the grass */
+    unsigned nx = terr_verts(sx, ps), ny = terr_verts(sy, ps);
     g_verts = (int)(nx * ny);
     if (!g_scene[0])
         scene_id(g_mission, g_scene, sizeof(g_scene));
     scene_class c = classify(g_scene);
-    unsigned need_kb = c.base_kb + (unsigned)g_verts * 2080u / 1024u; /* 2.03 KB per vertex */
-    g_need_pred = (size_t)need_kb << 10;
+    unsigned need_kb = c.base_kb + terr_kb(g_verts), whole_kb = c.base_kb + (unsigned)g_verts * 2080u / 1024u;
     gov_head_t h;
     head_now(&h);
     size_t head = gov_head_bytes(&h);
+#ifndef WARBAND_RELEASE
+    FILE *th = port_flag("terrhead") ? fopen(DATA_PATH "terrhead", "r") : NULL; /* MB free, for the decision only */
+    if (th) {
+        unsigned mb;
+        if (fscanf(th, "%u", &mb) == 1 && mb < 400)
+            head = (size_t)mb << 20;
+        fclose(th);
+    }
+#endif
+    int whole = shadowauto_may(g_scene) && KB(head) >= whole_kb + ROOMY_KB; /* character shadows need it (scnsurf.c) */
+    scnsurf_choose(whole);
+    if (whole)
+        need_kb = whole_kb;
+    g_need_pred = (size_t)need_kb << 10;
     long end_kb = (long)KB(head) - (long)need_kb;
     g_big = g_verts > 15000 || end_kb < 12 * 1024;
     /* prefetch budget from the prediction: what stays above 24 MB at the predicted end, at most
@@ -843,33 +1012,57 @@ static void set_key_body(uint32_t *key, const void *str) {
                   "(base %u + terrain %u), head now %u KB (nfree %u, mpbss %u), predicted end head %ld KB%s\n",
                   g_scene, c.name, sx, sy, ps, nx, ny, g_verts, need_kb, c.base_kb, need_kb - c.base_kb, KB(head),
                   KB(h.nfree), KB(h.mpb_free), end_kb, g_big ? " -> BIG SCENE" : "");
-    /* Terrain (off: nogov_terrain): the next polygon size for an oversized siege/town scene that
-     * would not leave 10 MB. The multiplayer_data tier counts half (small requests only). The device
-     * data: key word 5 = polygon size - 2 m (castle_31 2 -> 4 m, castle_24 1 -> 3 m). */
+    /* Terrain (off: nogov_terrain): a coarser polygon size for a scene of over 15000 vertices that would not leave
+     * TERR_KEEP_KB, up to poly_max. The multiplayer_data tier counts half (small requests only).
+     * Mods have scenes of 840 m or 1023 m at 2 m: build_terrain stops at 250 cells, so only 500 m of them exist. The
+     * key gets that size, or a coarser grid would cover more ground with as many vertices. */
     long end_cons_kb = end_kb - (long)KB(h.mpb_free) / 2;
-    int town_or_siege = !strcmp(c.name, "siege") || !strcmp(c.name, "town siege") || !strcmp(c.name, "town centre") || !strcmp(c.name, "village");
-    if (town_or_siege && g_verts > 15000 && end_cons_kb < 10 * 1024 && w5 < 13) {
-        unsigned ps2 = ps + 1, nx2 = sx / ps2 + 1, ny2 = sy / ps2 + 1;
-        unsigned saved_kb = (unsigned)((g_verts - (int)(nx2 * ny2)) * 2080u / 1024u);
+    if (g_verts > 15000 && end_cons_kb < TERR_KEEP_KB && ps < poly_max) {
+        unsigned ex = sx > 250 * ps ? 250 * ps : sx, ey = sy > 250 * ps ? 250 * ps : sy;
+        unsigned ps2 = ps, nx2, ny2, saved_kb;
+        do {
+            ps2++;
+            nx2 = terr_verts(ex, ps2), ny2 = terr_verts(ey, ps2);
+            saved_kb = terr_kb(g_verts) - terr_kb((int)(nx2 * ny2));
+        } while (ps2 < poly_max && nx2 * ny2 > 15000 && end_cons_kb + (long)saved_kb < TERR_KEEP_KB);
         if (gov_terrain_on) {
-            key[5] = w5 + 1;
+            key[3] = (key[3] & ~0xFFFFFu) | ex | ey << 10;
+            poly_bits4(ps2 > 5);
+            key[5] = (key[5] & ~(ps2 > 5 ? 15u : 3u)) | (ps2 - 2);
             terrgrid_from = (int)ps;
             terrgrid_to = (int)ps2;
             g_verts = (int)(nx2 * ny2);
             g_need_pred -= (size_t)saved_kb << 10;
-            sceClibPrintf("[gov] terrain cap %s: poly %u -> %u m, grid %ux%u -> %ux%u = %d vertices, ~%u KB less "
-                          "(predicted end head %ld KB without the multiplayer_data half)\n",
-                          g_scene, ps, ps2, nx, ny, nx2, ny2, g_verts, saved_kb, end_cons_kb);
-        } else
-            sceClibPrintf("[gov] terrain cap %s would apply: poly %u -> %u m, grid %ux%u -> %ux%u, ~%u KB less "
-                          "(predicted end head %ld KB); off (nogov_terrain)\n",
-                          g_scene, ps, ps2, nx, ny, nx2, ny2, saved_kb, end_cons_kb);
+            end_kb += (long)saved_kb;
+        }
+        sceClibPrintf("[gov] terrain cap %s%s: poly %u -> %u m, grid %ux%u -> %ux%u = %u vertices, ~%u KB less "
+                      "(predicted end head %ld KB without the multiplayer_data half)\n",
+                      g_scene, gov_terrain_on ? "" : " (off, nogov_terrain)", ps, ps2, nx, ny, nx2, ny2, nx2 * ny2,
+                      saved_kb, end_cons_kb);
+    }
+    if (end_kb - (long)KB(h.mpb_free) / 2 < TERR_KEEP_KB) /* still tight: the map's models go too, they come back with the map */
+        memgov_squeeze((unsigned)g_need_pred, "the scene");
+    if (gov_rec_on) {
+        unsigned objs = scene_objects(g_mission);
+        rec_any = objs >= 1000;
+        rec_want = rec_any ? (int)(objs / 256) + 1 : g_big_cls ? REC_SIEGE : REC_FIELD;
+        if (!rec_any && end_kb >= ROOMY_KB)
+            rec_reserve(rec_want, 0);
     }
 }
 
 /* ---- manifold edges: one exact reservation instead of doubling ------------------------------- */
 
-static int memgov_squeeze(unsigned want, const char *what);
+/* Before a large request late in the setup, with less than this left after it: the squeeze first. Without it the
+ * request empties the last tiers, vitaGL's among them, and the small ones behind it find nothing (1257 AD's London:
+ * 2035 props, 24 MB of models read during the setup). */
+#define ROOM_KB (20 * 1024)
+static void memgov_room(size_t want, const char *what) {
+    gov_head_t h;
+    head_now(&h);
+    if (gov_head_bytes(&h) < want + ((size_t)ROOM_KB << 10))
+        memgov_squeeze((unsigned)want, what);
+}
 static void (*recompute_orig)(uint8_t *mf);
 static void mf_reserve_scene(uint8_t *mf);
 /* The edges recompute will append, counted the way it pairs them (0xe364c-0xe3824): corner a->b is
@@ -916,11 +1109,15 @@ static uint32_t edges_exact(uint8_t *mf, uint32_t corners) {
     return made;
 }
 static void recompute_hook(uint8_t *mf) {
+    const uintptr_t site = (uintptr_t)__builtin_return_address(0) - so_mod.text_base;
+    if (site == 0xd9b70 && scnsurf_again(mf)) { /* all props are in */
+        memgov_room(0, "what follows the props");
+        return;
+    }
     uint32_t end_want = 0;
     int lp_t = 0, lp_b = LPB_RECOMP;
     if (lp_win) { /* [loadprof]: build_manifold's call (0x11d880) and setup_battle_scene's (0xd9b6c) apart */
-        uintptr_t lr_ = (uintptr_t)__builtin_return_address(0) - so_mod.text_base;
-        lp_b = lr_ == 0x11d884 ? LPB_RECOMP1 : lr_ == 0xd9b70 ? LPB_RECOMP2 : LPB_RECOMP;
+        lp_b = site == 0x11d884 ? LPB_RECOMP1 : site == 0xd9b70 ? LPB_RECOMP2 : LPB_RECOMP;
         lp_t = lp_enter(LPB_GOVEDGE);
     }
     if (gov_edges_on) {
@@ -934,6 +1131,8 @@ static void recompute_hook(uint8_t *mf) {
                     corners += (uint32_t)(n < 32 ? n : 32);
             }
             uint32_t have = (uint32_t)(e[1] - e[0]) / 36, cap = (uint32_t)(e[2] - e[0]) / 36;
+            if (corners >= 16384)
+                memgov_room((size_t)corners * 36, "manifold edges");
             uint32_t made = corners >= 16384 ? edges_exact(mf, corners) : 0;
             uint32_t want = have + (made ? made : corners);
             end_want = made ? want : 0;
@@ -974,7 +1173,7 @@ static void recompute_hook(uint8_t *mf) {
         if (got != end_want)
             sceClibPrintf("[gov] manifold edges: counted %u, engine made %u\n", (unsigned)end_want, (unsigned)got);
     }
-    if ((uintptr_t)__builtin_return_address(0) - so_mod.text_base == 0x11d884)
+    if (site == 0x11d884 && !scnsurf_terrain(mf))
         mf_reserve_scene(mf); /* the terrain is in, the props come next */
 }
 
@@ -1015,7 +1214,7 @@ static int memgov_squeeze(unsigned want, const char *what) {
     lazy_reevict_t o;
     memset(&o, 0, sizeof(o));
     pg3_m2m_barrier();
-    int ok = gl_gate_close(200, &waited);
+    int ok = gl_gate_close(port_in_setup ? GATE_SETUP_MS : 200, &waited);
     if (ok) {
         lazymesh_reevict(&o, LZ_REEVICT_ALL);
         gl_gate_open();
@@ -1073,7 +1272,6 @@ static void mf_pregrow(uint8_t **v, unsigned n, unsigned elem) {
  * and leaves holes no later block fits in: out of memory at 59000 faces (device crash). The mod tool
  * writes vita_faces.txt, one line per heavy scene: name, faces and corners of its props. Both
  * vectors get their final size once, before the props. Without the file (Native) nothing changes. */
-void *warband_phy_block(unsigned size); /* warband.c */
 static void mf_reserve(uint8_t **v, unsigned add, unsigned elem, const char *what) {
     size_t size = (size_t)(v[1] - v[0]) / elem, cap = (size_t)(v[2] - v[0]) / elem;
     size_t want = size + add;
@@ -1192,6 +1390,8 @@ __attribute__((used)) void rows_fill_c(uint8_t *mf, uint32_t **row, uint32_t *co
         corners += n > 0 ? n : 0;
     }
     uint32_t *b = ok ? new_warband((unsigned)((nv + corners) * 4)) : NULL;
+    if (ok && !b && memgov_squeeze((unsigned)((nv + corners) * 4), "edge rows"))
+        b = new_warband((unsigned)((nv + corners) * 4));
     if (!b) {
         for (uint32_t i = 0; i < nv; i++) {
             row[i] = new_warband(128);
@@ -1252,7 +1452,11 @@ static void rows_patch(uintptr_t recompute) {
 
 /* ---- setup done ------------------------------------------------------------------------------ */
 
+#define SHADE_ROOM (8u << 20) /* graphics memory for the models' own buffers, the ground and the soldiers */
+void lazymesh_shade_budget(uint32_t budget_kb); /* lazymesh.c */
+
 void memgov_setup_done(void *mission) {
+    scnsurf_done(g_scene);
     if (!gov_on)
         return;
 #ifdef PERF_BUILD
@@ -1266,7 +1470,7 @@ void memgov_setup_done(void *mission) {
         unsigned waited = 0, before = KB(h.nfree);
         memset(&o, 0, sizeof(o));
         pg3_m2m_barrier();
-        int closed = gl_gate_close(200, &waited);
+        int closed = gl_gate_close(GATE_SETUP_MS, &waited);
         if (closed) {
             lazymesh_reevict(&o, LZ_REEVICT_SHADE);
             gl_gate_open();
@@ -1275,6 +1479,15 @@ void memgov_setup_done(void *mission) {
         sceClibPrintf("[shadeout] setup done, nfree %u KB: bases %s %u (%u KB, %u changed), nfree %u KB\n", before,
                       closed ? "evicted" : "kept (GL thread busy)", o.n, o.kb, o.changed, KB(h.nfree));
     }
+    size_t room = c87_vgl_free_soon(NULL, NULL);
+    lazymesh_shade_budget(room > SHADE_ROOM ? KB(room - SHADE_ROOM) : 0);
+    if (gov_head_bytes(&h) < (size_t)ROOM_KB << 10 && memgov_squeeze(0, "the first frames"))
+        head_now(&h);
+    void warband_lend_nfree(size_t nfree);
+    warband_lend_nfree(h.nfree);
+    if (gov_rec_on)
+        rec_reserve(rec_want, rec_any);
+    farcull_scene(scnsurf_props());
     size_t head = gov_head_bytes(&h);
     if (!g_scene[0])
         scene_id(mission, g_scene, sizeof(g_scene));
@@ -1459,6 +1672,9 @@ void memgov_frame(void) {
 /* ---- hooks ------------------------------------------------------------------------------------- */
 
 void memgov_patch(void) {
+    gov_rec_on = rec_patch();
+    if (!gov_rec_on)
+        sceClibPrintf("[gov] pages of render records: not patched as expected\n");
     gov_on = !port_flag("nogov");
     gov_music_on = gov_on && !port_flag("nogov_music");
     gov_lazy_on = gov_on && !port_flag("nogov_lazy");
@@ -1496,6 +1712,8 @@ void memgov_patch(void) {
     uintptr_t k = so_symbol(&so_mod, "_ZN17Terrain_generator7set_keyERK9rglString");
     uintptr_t r = so_symbol(&so_mod, "_ZN11rglManifold9recomputeEv");
     set_key_orig = (void *)(k ? make_trampoline(k, (uintptr_t)&set_key_hook, kx) : 0);
+    if (*(const uint32_t *)(so_mod.text_base + 0xddd2c) == poly_ldr[0])
+        poly_max = 8;
     recompute_orig = (void *)(r ? make_trampoline(r, (uintptr_t)&recompute_hook, rx) : 0);
     if (!recompute_orig)
         gov_edges_on = 0;

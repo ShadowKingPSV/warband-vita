@@ -276,7 +276,8 @@ not touched.
 - Tried on the Vita: Diplomacy 4.3, Floris 2.55, Rigale, Gekokujo, Nordların Yükselişi and Anno Domini 1257.
   None was played to the end. Other mods have not been tried. Links to the mods:
   [Tried mods](tools/mods/README.md#tried-mods).
-- Big mods take longer to load and can still run out of memory in large scenes. Save often.
+- Big mods take longer to load and can still run out of memory in large scenes. Save often. Two towns do not
+  fit at all: do not walk into Jerusalem or Antioch in Anno Domini 1257, use the options of their menus.
 - No mod files are included here. Download the mod from its author's page, and do not share the
   prepared folder: it also contains pieces of your game data.
 
@@ -315,7 +316,8 @@ The Custom Battle numbers are from the Farmhouse scene. Other scenes can differ.
   soldiers and horses), a few seconds after the start once the frame rate is steady. They stay off
   in towns, castles, sieges and bigger battles, and switch off if memory or the frame rate runs low.
   To keep them on everywhere, edit `ux0:data/warband/rgl_config.txt` while the game is closed: `enable_character_shadows = 1` and
-  `character_shadow_detail = 0.05`. They cost 2-3 fps in big battles. Do not raise
+  `character_shadow_detail = 0.05`. They cost 2-3 fps in big battles, and the biggest scenes of mods stay
+  without them (not enough memory). Do not raise
   `shadowmap_quality`. To keep them off everywhere, create an empty file named `noshadowauto` in
   `ux0:data/warband/`.
 - Edit `rgl_config.txt` only while the game is closed. If the file is missing, the default one is
@@ -668,7 +670,7 @@ Tek oyunculu PC modülleri bilgisayarda Vita'ya hazırlanır, ardından açılı
 
 - **Hangi modlar çalışır:** Android motoru PC'deki Warband 1.158 düzeyindedir. En çok şansı olanlar 1.158 ve öncesi için yapılmış modlardır. 1.160-1.174 için yapılanlar bazı özellikleri eksik çalışabilir. WSE isteyen modlar çalışmaz. Aracın raporu modda neyin eksik kalacağını gösterir.
 - Vita'da denenenler: Diplomacy 4.3, Floris 2.55, Rigale, Gekokujo, Nordların Yükselişi ve Anno Domini 1257. Hiçbiri sonuna kadar oynanmadı. Diğer modlar denenmedi. Modların linkleri: [Tried mods](tools/mods/README.md#tried-mods).
-- Büyük modlar daha uzun sürede açılır ve kalabalık sahnelerde bellek yetmeyebilir. Sık sık kaydedin.
+- Büyük modlar daha uzun sürede açılır ve kalabalık sahnelerde bellek yetmeyebilir. Sık sık kaydedin. İki kent hiç sığmıyor: Anno Domini 1257'de Kudüs ve Antakya'nın sokaklarına girmeyin, işinizi kentin menüsünden görün.
 - Burada mod dosyası paylaşılmaz. Modu yapımcısının sayfasından indirin. Hazırlanan klasörü de paylaşmayın, içinde oyun verilerinizden parçalar bulunur.
 
 ### Hileler
@@ -701,7 +703,7 @@ Portun hedefi **30 FPS**. Aşağıdaki değerler geliştirme sırasında gerçek
 
 - **Savaş büyüklüğü:** Özel Savaş modunda **Army Size ayarını her iki taraf için 40** olarak ayarlamanızı öneririm (toplam yaklaşık 80 asker). Bu ölçekte savaşlar oynanabilir seviyede kalıyor. Daha kalabalık savaşlar da mümkün ancak FPS düşüyor.
 - **Yükleme süreleri:** Meydan savaşı yaklaşık 3 saniye, şehir merkezi yaklaşık 7 saniye, kale kuşatması yaklaşık 9 saniye.
-- **Karakter gölgeleri:** Açık arazideki küçük savaşlarda (asker ve at sayısı toplam yaklaşık 80'e kadar) FPS istikrarlı hâle geldiğinde, savaş başladıktan birkaç saniye sonra karakter gölgeleri otomatik olarak açılır. Şehirlerde, kalelerde, kuşatmalarda ve büyük savaşlarda kapalı kalır. Boş bellek azaldığında veya FPS düştüğünde de otomatik olarak kapatılır. Gölgelerin her yerde açık kalmasını istiyorsanız oyun kapalıyken `ux0:data/warband/rgl_config.txt` dosyasındaki `enable_character_shadows = 1` ve `character_shadow_detail = 0.05` ayarlarını kullanın. Bu ayar büyük savaşlarda performansı 2-3 FPS düşürür. `shadowmap_quality` değerini yükseltmeyin. Otomatik karakter gölgelerini tamamen devre dışı bırakmak için `ux0:data/warband/` klasöründe `noshadowauto` adında boş bir dosya oluşturun.
+- **Karakter gölgeleri:** Açık arazideki küçük savaşlarda (asker ve at sayısı toplam yaklaşık 80'e kadar) FPS istikrarlı hâle geldiğinde, savaş başladıktan birkaç saniye sonra karakter gölgeleri otomatik olarak açılır. Şehirlerde, kalelerde, kuşatmalarda ve büyük savaşlarda kapalı kalır. Boş bellek azaldığında veya FPS düştüğünde de otomatik olarak kapatılır. Gölgelerin her yerde açık kalmasını istiyorsanız oyun kapalıyken `ux0:data/warband/rgl_config.txt` dosyasındaki `enable_character_shadows = 1` ve `character_shadow_detail = 0.05` ayarlarını kullanın. Bu ayar büyük savaşlarda performansı 2-3 FPS düşürür. Modların en büyük sahnelerinde bellek yetmediği için gölgeler yine kapalı kalır. `shadowmap_quality` değerini yükseltmeyin. Otomatik karakter gölgelerini tamamen devre dışı bırakmak için `ux0:data/warband/` klasöründe `noshadowauto` adında boş bir dosya oluşturun.
 - `rgl_config.txt` dosyasında yalnızca oyun kapalıyken değişiklik yapın. Dosya silinirse bir sonraki açılışta varsayılan ayar dosyası yeniden oluşturulur.
 
 ### Sık sorulan sorular

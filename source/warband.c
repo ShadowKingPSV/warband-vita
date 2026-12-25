@@ -501,8 +501,21 @@ static void *emerg_alloc(size_t size, uintptr_t lr, size_t keep, int no_vram) {
     emerg_fail_n++;
     return NULL;
 }
+static size_t nl_refresh(void);
+static inline void nl_add(int bytes);
+static void *spill_alloc_lr_ex(size_t size, int may_skip, uintptr_t lr, int force_cold);
+/* memgov.c rec_page: a block that is read all the time comes from memory the CPU caches: newlib (its floor stays), the
+ * PHYCONT spill. NULL: no room in them. free_warband() as any other. */
+void *warband_cached_block(size_t size) {
+    void *p = !spill_first || nl_refresh() >= size + nl_floor ? malloc(size) : NULL;
+    if (p)
+        nl_add((int)size);
+    else
+        p = spill_alloc_lr_ex(size, 0, so_mod.text_base, 4);
+    return p;
+}
 /* memgov.c mf_reserve: the collision faces of a mod's heavy scene go to vitaGL's idle PHYCONT pool
- * (cacheable, 14 MB free on average) while at least 5 MB of it stay free. free_warband() as any other. */
+ * (not cached by the CPU, 14 MB free on average) while at least 5 MB of it stay free. free_warband() as any other. */
 void *warband_phy_block(unsigned size) {
     if (vglMemFree(VGL_MEM_PHYCONT) < size + SPILL_HDR + (5u << 20))
         return NULL;
@@ -1192,8 +1205,8 @@ static void *spill_alloc_lr_ex(size_t size, int may_skip, uintptr_t lr, int forc
                 lr < fmod_mod.text_base + fmod_mod.text_size);
     plk_lock(&spill_mutex, PLK_SPILL);
     void *p = spill_alloc_locked(size, &in_use_kb, cold);
-    if (!p && cold == 3) {
-        ; /* the party record tier only (ph_early): the caller goes on */
+    if (!p && cold >= 3) {
+        ; /* one tier only (ph_early, warband_cached_block): the caller goes on */
     } else if (p) {
         ((uint32_t *)p)[-3] = (uint32_t)lr; /* header word 1 (word 0 = size) */
         unsigned i = ss_slot(lr);
@@ -1230,8 +1243,8 @@ static void *spill_alloc_locked(size_t size, size_t *log_kb, int cold) {
     if (!m) {
         for (unsigned k = 0; k < SPILL_POOLS; k++) {
             unsigned i = cold ? SPILL_POOLS - 1 - k : k;
-            if (!spill_pools[i].ms || (cold == 2 && k))
-                continue; /* cold == 2 (cold sites): the last (CDRAM) tier only */
+            if (!spill_pools[i].ms || (cold == 2 && k) || (cold == 4 && i))
+                continue; /* cold == 2 (cold sites): the last (CDRAM) tier only; 4: the first (PHYCONT) only */
             uint8_t *b = sceClibMspaceMalloc(spill_pools[i].ms, size + SPILL_HDR);
             if (!b)
                 continue;
@@ -1244,7 +1257,7 @@ static void *spill_alloc_locked(size_t size, size_t *log_kb, int cold) {
             }
             return b + SPILL_HDR;
         }
-        if (cold == 2 || ((mpb_first || !(m = mpb_alloc_locked(size))) && !(m = ph_alloc_locked(size, 1))))
+        if (cold == 2 || cold == 4 || ((mpb_first || !(m = mpb_alloc_locked(size))) && !(m = ph_alloc_locked(size, 1))))
             return NULL;
     }
     spill_used += size;
@@ -3177,6 +3190,11 @@ static size_t spill_phy_free_now(void) {
         if (spill_pools[i].ms && spill_pools[i].type == SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_RW)
             return spill_pools[i].size > spill_pools[i].used ? spill_pools[i].size - spill_pools[i].used : 0;
     return 0;
+}
+/* memgov.c, at the end of a scene's setup: the last tick may have seen the worst moment of it, and the first frames,
+ * which send all the scene's buffers, would find a narrow lend */
+void warband_lend_nfree(size_t nfree) {
+    lend_nfree_tick = nfree;
 }
 static size_t lend_nfree_now(void) {
     size_t t = lend_nfree_tick;
