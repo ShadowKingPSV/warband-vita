@@ -1161,9 +1161,9 @@ static const struct {
     { "get_information_about_troops_position", "Sb", 25, 0 },
     { "calculate_castle_prosperities_by_using_its_villages", "", 3, 0 },
     { "count_parties_of_faction_and_party_type", "fy", 15, 10 },
-    { "party_count_fit_regulars", "p", 15, 10 },
-    { "faction_get_number_of_armies", "f", 15, 0 },
-    { "faction_recalculate_strength", "f", 15, 0 },
+    { "party_count_fit_regulars", "p", 15, 30 },
+    { "faction_get_number_of_armies", "f", 15, 10 },
+    { "faction_recalculate_strength", "f", 15, 10 },
     { "game_get_skill_modifier_for_troop", "tk", 25, 0 },
     /* AI recalculation */
     { "find_center_to_attack_alt", "tfb", 6, 0 },
@@ -1186,6 +1186,8 @@ static const struct {
     { "cf_dplmc_troop_is_female", "t", 0, 10 },
     { "get_gender", "t", 0, 10 },
     { "gender_fix", "t", 0, 10 },
+    { "game_check_party_sees_party", "pp", 0, 200 },
+    { "get_relation_between_parties", "pp", 0, 30 },
 };
 #define NT ((int)(sizeof(T) / sizeof(T[0])))
 static int64_t param(char t) {

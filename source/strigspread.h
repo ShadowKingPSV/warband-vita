@@ -20,6 +20,9 @@ void ss_init(int hooks_ok); /* perfgame2_patch, after its hooks are in */
 extern int ss_late_on;
 int ss_late(uint8_t *blk, int ctx, int depth, int np, const int64_t *a);
 void ss_late_set(uint8_t *lord, uint8_t *kingdom); /* nativescr.c, when it has looked at the module (NULL: none) */
+#ifndef WARBAND_RELEASE
+void tg_print(void); /* test builds: which of the module's other triggers took how long */
+#endif
 /* Slow trigger profile (off: nostrigprof). perfgame2.c h_P_RUNAUX, around every run_aux that
  * runs, while sp_on: enter returns 1 for a profiled module simple trigger run (ret = run_aux's return
  * address, sp_ret_runaux), 2 for a script run inside one, 0 otherwise; leave(token) when nonzero */

@@ -11,6 +11,7 @@ int ptk_turn(uintptr_t party, uint32_t *dt); /* after ptk_enter; 1: skip this Pa
 int ptk_camera(float out[3]);
 void ptk_turn_stats(unsigned *skip, unsigned *all);
 void ptk_leave(void);              /* after Party::tick */
+int ptick_patch_call(uint32_t site, uint32_t target, uintptr_t fn); /* a "bl target" of the engine goes to fn; 0: not as expected */
 uintptr_t ptk_l2f_addr(void);      /* dynlib.c: the engine's __aeabi_l2f, 0 = keep libgcc's */
 void ptick_gqidx_release(void);    /* memgov_setup_begin: frees the get_quad sub-cell index (map only) */
 #endif

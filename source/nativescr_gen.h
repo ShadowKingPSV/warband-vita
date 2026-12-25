@@ -6538,46 +6538,6 @@ o_17:
     return 1;
 }
 
-/* count_parties_of_faction_and_party_type (Native #190, 11 ops, hash AA4DE636) */
-static int g_countfp(NC *c, int np, const int64_t *p) {
-    int64_t *L = c->L, v_;
-    uint32_t asg_ = 0;
-    int t_;
-    int32_t n3;
-    (void)np; (void)p; (void)v_; (void)asg_; (void)t_;
-    /* 0: 21 L[0] */
-    L[0] = p[0];
-    /* 1: 22 L[1] */
-    L[1] = p[1];
-    /* 2: 2133 REG(0), 0 */
-    REG_SET(0, 0);
-    /* 3: 11 L[2] */
-    n3 = pfirst_from(c->g, 0);
-    L[2] = (int64_t)n3;
-    if (!(n3 < ld32(c->g + G_PIDN))) goto o_11;
-o_4:
-    /* 4: 132 L[2] */
-    if (!(pactive(c->g, L[2]))) goto o_10;
-    /* 5: 521 L[3], L[2], 0 */
-    if (G_pget(c, 5, L[2], 0, &v_)) L[3] = v_;
-    CK;
-    /* 6: 2204 L[4], L[2] */
-    if (G_pfac(c, 6, L[2], &v_)) L[4] = v_;
-    CK;
-    /* 7: 31 L[3], L[1] */
-    if (!(L[3] == L[1])) goto o_10;
-    /* 8: 31 L[4], L[0] */
-    if (!(L[4] == L[0])) goto o_10;
-    /* 9: 2105 REG(0), 1 */
-    REG_SET(0, ADD64(REG(0), 1));
-o_10:
-    /* 10: 3  */
-    n3 = pnext(c->g, n3);
-    if (n3 < ld32(c->g + G_PIDN)) { L[2] = (int64_t)n3; goto o_4; }
-o_11:
-    return 1;
-}
-
 /* party_count_fit_regulars (Native #184, 11 ops, hash B4C6A835) */
 static int g_fitreg(NC *c, int np, const int64_t *p) {
     int64_t *L = c->L, v_;
@@ -6965,7 +6925,7 @@ o_19:
     NATG("get_troop_attached_party", "attached", 0xE9940A1BU, 1, g_attached, 3, 0x0ULL, 0x0U, 0, 0), /* bytecode callees: -; reads before assignment possible: - */ \
     NATG("get_information_about_troops_position", "trooppos", 0xC8C1DD19U, 2, g_trooppos, 7, 0x1EULL, 0x0U, 0, 0), /* bytecode callees: -; reads before assignment possible: - */ \
     NATG("calculate_castle_prosperities_by_using_its_villages", "castprosp", 0x12A4ADA9U, 0, g_castprosp, 7, 0x0ULL, 0x0U, 0, 0), /* bytecode callees: -; reads before assignment possible: - */ \
-    NATG("count_parties_of_faction_and_party_type", "countfp", 0xAA4DE636U, 2, g_countfp, 5, 0x0ULL, 0x0U, 0, 0), /* bytecode callees: -; reads before assignment possible: - */ \
+    NATG("count_parties_of_faction_and_party_type", "countfp", 0xAA4DE636U, 2, q_countfp, 5, 0x0ULL, 0x0U, 0, 0), /* bytecode callees: -; reads before assignment possible: - */ \
     NATG("party_count_fit_regulars", "fitreg", 0xB4C6A835U, 1, g_fitreg, 6, 0x0ULL, 0x0U, 0, 0), /* bytecode callees: -; reads before assignment possible: - */ \
     NATG("faction_get_number_of_armies", "armies", 0x565F182BU, 1, g_armies, 7, 0x0ULL, 0x0U, 0, 0), /* bytecode callees: -; reads before assignment possible: - */ \
     NATG("faction_recalculate_strength", "facstr", 0x4AC6C33BU, 1, g_facstr, 6, 0x0ULL, 0x0U, 0, 0), /* bytecode callees: -; reads before assignment possible: - */ \

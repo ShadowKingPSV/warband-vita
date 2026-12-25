@@ -2959,6 +2959,265 @@ o_99:
     return 1;
 }
 
+/* faction_get_number_of_armies (Gekokujo #193, 19 ops, hash BEA740C2) */
+static int m_armies_BEA740C2(NC *c, int np, const int64_t *p) {
+    int64_t *L = c->L, v_;
+    uint32_t asg_ = 0;
+    int t_;
+    int32_t n2;
+    (void)np; (void)p; (void)v_; (void)asg_; (void)t_;
+    /* 0: 21 L[0] */
+    L[0] = p[0];
+    /* 1: 2133 L[1], 0 */
+    L[1] = 0;
+    /* 2: 6 L[2], 660, 1023 */
+    n2 = 660;
+    L[2] = (int64_t)n2;
+    if (!(n2 < 1023)) goto o_18;
+o_3:
+    /* 3: 540 L[2], 2, 2 */
+    t_ = G_tslot_eq(c, 3, L[2], 2, 2);
+    CK;
+    if (!t_) goto o_17;
+    /* 4: 2173 L[3], L[2] */
+    if (G_tfac(c, 4, L[2], &v_)) L[3] = v_;
+    CK;
+    /* 5: 31 L[3], L[0] */
+    if (!(L[3] == L[0])) goto o_17;
+    /* 6: 520 L[4], L[2], 10 */
+    if (G_tget(c, 6, L[2], 10, &v_)) L[4] = v_;
+    CK;
+    /* 7: 30 L[4], 0 */
+    if (!(L[4] >= 0)) goto o_17;
+    /* 8: 132 L[4] */
+    if (!(pactive(c->g, L[4]))) goto o_17;
+    /* 9: 1 186, L[4] */
+    t_ = nscall(c, 9); /* party_count_fit_regulars */
+    CK;
+    if (!t_) goto o_17;
+    /* 10: 2133 L[5], REG(0) */
+    L[5] = REG(0);
+    /* 11: 1 128, L[4] */
+    t_ = nscall(c, 11); /* party_get_ideal_size */
+    CK;
+    if (!t_) goto o_17;
+    /* 12: 2133 L[6], REG(0) */
+    L[6] = REG(0);
+    /* 13: 2107 L[6], 60 */
+    L[6] = MUL64(L[6], 60);
+    /* 14: 2108 L[6], 100 */
+    if (G_div(c, 14, L[6], 100, &v_)) L[6] = v_;
+    CK;
+    /* 15: 32 L[5], L[6] */
+    if (!(L[5] > L[6])) goto o_17;
+    /* 16: 2105 L[1], 1 */
+    L[1] = ADD64(L[1], 1);
+o_17:
+    /* 17: 3  */
+    n2++;
+    if (n2 < 1023) { L[2] = (int64_t)n2; goto o_3; }
+o_18:
+    /* 18: 2133 REG(0), L[1] */
+    REG_SET(0, L[1]);
+    return 1;
+}
+
+/* faction_recalculate_strength (Gekokujo #194, 19 ops, hash 9C705085) */
+static int m_facstr_9C705085(NC *c, int np, const int64_t *p) {
+    int64_t *L = c->L, v_;
+    uint32_t asg_ = 0;
+    int t_;
+    int32_t n5;
+    (void)np; (void)p; (void)v_; (void)asg_; (void)t_;
+    /* 0: 21 L[0] */
+    L[0] = p[0];
+    /* 1: 1 193, L[0] */
+    t_ = nscall(c, 1); /* faction_get_number_of_armies */
+    CK;
+    if (!t_) return 0;
+    /* 2: 2133 L[1], REG(0) */
+    L[1] = REG(0);
+    /* 3: 2133 L[2], 0 */
+    L[2] = 0;
+    /* 4: 2133 L[3], 0 */
+    L[3] = 0;
+    /* 5: 6 L[4], 22, 293 */
+    n5 = 22;
+    L[4] = (int64_t)n5;
+    if (!(n5 < 293)) goto o_16;
+o_6:
+    /* 6: 2204 L[5], L[4] */
+    if (G_pfac(c, 6, L[4], &v_)) L[5] = v_;
+    CK;
+    /* 7: 31 L[5], L[0] */
+    if (!(L[5] == L[0])) goto o_15;
+    /* 8: 4  */
+    /* 9: 541 L[4], 0, 2 */
+    t_ = G_pslot_eq(c, 9, L[4], 0, 2);
+    CK;
+    if (!t_) goto o_12;
+    /* 10: 2105 L[2], 1 */
+    L[2] = ADD64(L[2], 1);
+    /* 11: 5  */
+    goto o_15;
+o_12:
+    /* 12: 541 L[4], 0, 3 */
+    t_ = G_pslot_eq(c, 12, L[4], 0, 3);
+    CK;
+    if (!t_) goto o_14;
+    /* 13: 2105 L[3], 1 */
+    L[3] = ADD64(L[3], 1);
+o_14:
+    /* 14: 3  */
+o_15:
+    /* 15: 3  */
+    n5++;
+    if (n5 < 293) { L[4] = (int64_t)n5; goto o_6; }
+o_16:
+    /* 16: 502 L[0], 80, L[1] */
+    G_fset(c, 16, L[0], 80, L[1]);
+    CK;
+    /* 17: 502 L[0], 81, L[2] */
+    G_fset(c, 17, L[0], 81, L[2]);
+    CK;
+    /* 18: 502 L[0], 82, L[3] */
+    G_fset(c, 18, L[0], 82, L[3]);
+    CK;
+    return 1;
+}
+
+/* game_check_party_sees_party (Gekokujo #135, 34 ops, hash 3966B95E) */
+static int m_sees_3966B95E(NC *c, int np, const int64_t *p) {
+    int64_t *L = c->L, v_;
+    uint32_t asg_ = 0;
+    int t_;
+    (void)np; (void)p; (void)v_; (void)asg_; (void)t_;
+    /* 0: 21 L[0] */
+    L[0] = p[0];
+    /* 1: 22 L[1] */
+    L[1] = p[1];
+    /* 2: 2133 L[2], 1 */
+    L[2] = 1;
+    /* 3: 2133 L[3], REG(0) */
+    L[3] = REG(0);
+    /* 4: 4  */
+    /* 5: 32 L[0], 363 */
+    if (!(L[0] > 363)) goto o_31;
+    /* 6: 32 L[1], 363 */
+    if (!(L[1] > 363)) goto o_31;
+    /* 7: 541 L[0], 0, 13 */
+    t_ = G_pslot_eq(c, 7, L[0], 0, 13);
+    CK;
+    if (!t_) goto o_31;
+    /* 8: 1 236, L[0], L[1] */
+    t_ = nscall(c, 8); /* get_relation_between_parties */
+    CK;
+    if (!t_) goto o_31;
+    /* 9: neg|30 REG(0), 0 */
+    if (!(!(REG(0) >= 0))) goto o_31;
+    /* 10: or|541 L[1], 0, 11 */
+    /* 11: or|541 L[1], 0, 21 */
+    /* 12: 541 L[1], 0, 15 */
+    t_ = G_pslot_eq(c, 10, L[1], 0, 11) || G_pslot_eq(c, 11, L[1], 0, 21) || G_pslot_eq(c, 12, L[1], 0, 15);
+    CK;
+    if (!t_) goto o_31;
+    /* 13: 1680 REG(0), L[1] */
+    X(c, 13);
+    CK;
+    /* 14: neg|30 REG(0), 0 */
+    if (!(!(REG(0) >= 0))) goto o_31;
+    /* 15: neg|541 L[1], 4, 1 */
+    t_ = !G_pslot_eq(c, 15, L[1], 4, 1);
+    CK;
+    if (!t_) goto o_31;
+    /* 16: neg|541 L[1], 4, 5 */
+    t_ = !G_pslot_eq(c, 16, L[1], 4, 5);
+    CK;
+    if (!t_) goto o_31;
+    /* 17: neg|541 L[1], 4, 10 */
+    t_ = !G_pslot_eq(c, 17, L[1], 4, 10);
+    CK;
+    if (!t_) goto o_31;
+    /* 18: neg|541 L[1], 4, 11 */
+    t_ = !G_pslot_eq(c, 18, L[1], 4, 11);
+    CK;
+    if (!t_) goto o_31;
+    /* 19: neg|541 L[1], 4, 12 */
+    t_ = !G_pslot_eq(c, 19, L[1], 4, 12);
+    CK;
+    if (!t_) goto o_31;
+    /* 20: 1650 L[4], L[0] */
+    if (G_ncomp(c, 20, L[0], &v_)) L[4] = v_;
+    CK;
+    /* 21: 30 L[4], 1 */
+    if (!(L[4] >= 1)) goto o_31;
+    /* 22: 1652 L[5], L[0], 0 */
+    if (G_stroop(c, 22, L[0], 0, &v_)) L[5] = v_;
+    CK;
+    /* 23: 30 L[5], 1 */
+    if (!(L[5] >= 1)) goto o_31;
+    /* 24: 1507 L[5] */
+    t_ = G_thero(c, 24, L[5]);
+    CK;
+    if (!t_) goto o_31;
+    /* 25: 1 623, L[5], 3 */
+    t_ = nscall(c, 25); /* dplmc_get_troop_morality_value */
+    CK;
+    if (!t_) goto o_31;
+    /* 26: 30 REG(0), 0 */
+    if (!(REG(0) >= 0)) goto o_31;
+    /* 27: or|30 REG(0), 1 */
+    /* 28: or|540 L[5], 52, 9 */
+    /* 29: 540 L[5], 52, 25 */
+    t_ = (REG(0) >= 1) || G_tslot_eq(c, 28, L[5], 52, 9) || G_tslot_eq(c, 29, L[5], 52, 25);
+    CK;
+    if (!t_) goto o_31;
+    /* 30: 2133 L[2], 0 */
+    L[2] = 0;
+o_31:
+    /* 31: 3  */
+    /* 32: 2133 REG(0), L[3] */
+    REG_SET(0, L[3]);
+    /* 33: 2075 L[2] */
+    TRES_SET(L[2]);
+    CK;
+    return 1;
+}
+
+/* get_relation_between_parties (Gekokujo #236, 11 ops, hash 7FBD677A) */
+static int m_partrel_7FBD677A(NC *c, int np, const int64_t *p) {
+    int64_t *L = c->L, v_;
+    uint32_t asg_ = 0;
+    int t_;
+    (void)np; (void)p; (void)v_; (void)asg_; (void)t_;
+    /* 0: 21 L[0] */
+    L[0] = p[0];
+    /* 1: 22 L[1] */
+    L[1] = p[1];
+    /* 2: 2204 L[2], L[0] */
+    if (G_pfac(c, 2, L[0], &v_)) L[2] = v_;
+    CK;
+    /* 3: 2204 L[3], L[1] */
+    if (G_pfac(c, 3, L[1], &v_)) L[3] = v_;
+    CK;
+    /* 4: 4  */
+    /* 5: 31 L[2], L[3] */
+    if (!(L[2] == L[3])) goto o_8;
+    /* 6: 2133 REG(0), 100 */
+    REG_SET(0, 100);
+    /* 7: 5  */
+    goto o_11;
+o_8:
+    /* 8: 2190 L[4], L[2], L[3] */
+    if (G_rel(c, 8, L[2], L[3], &v_)) L[4] = v_;
+    CK;
+    /* 9: 2133 REG(0), L[4] */
+    REG_SET(0, L[4]);
+    /* 10: 3  */
+o_11:
+    return 1;
+}
+
 /* troop_get_player_relation (Gekokujo #271, 65 ops, hash 8279E32F) */
 static int m_prel_8279E32F(NC *c, int np, const int64_t *p) {
     int64_t *L = c->L, v_;
@@ -6822,6 +7081,231 @@ o_96:
     return 1;
 }
 
+/* faction_get_number_of_armies (Floris #196, 19 ops, hash B88CB5E2) */
+static int m_armies_B88CB5E2(NC *c, int np, const int64_t *p) {
+    int64_t *L = c->L, v_;
+    uint32_t asg_ = 0;
+    int t_;
+    int32_t n2;
+    (void)np; (void)p; (void)v_; (void)asg_; (void)t_;
+    /* 0: 21 L[0] */
+    L[0] = p[0];
+    /* 1: 2133 L[1], 0 */
+    L[1] = 0;
+    /* 2: 6 L[2], 869, 1144 */
+    n2 = 869;
+    L[2] = (int64_t)n2;
+    if (!(n2 < 1144)) goto o_18;
+o_3:
+    /* 3: 540 L[2], 2, 2 */
+    t_ = G_tslot_eq(c, 3, L[2], 2, 2);
+    CK;
+    if (!t_) goto o_17;
+    /* 4: 2173 L[3], L[2] */
+    if (G_tfac(c, 4, L[2], &v_)) L[3] = v_;
+    CK;
+    /* 5: 31 L[3], L[0] */
+    if (!(L[3] == L[0])) goto o_17;
+    /* 6: 520 L[4], L[2], 10 */
+    if (G_tget(c, 6, L[2], 10, &v_)) L[4] = v_;
+    CK;
+    /* 7: 30 L[4], 0 */
+    if (!(L[4] >= 0)) goto o_17;
+    /* 8: 132 L[4] */
+    if (!(pactive(c->g, L[4]))) goto o_17;
+    /* 9: 1 189, L[4] */
+    t_ = nscall(c, 9); /* party_count_fit_regulars */
+    CK;
+    if (!t_) goto o_17;
+    /* 10: 2133 L[5], REG(0) */
+    L[5] = REG(0);
+    /* 11: 1 131, L[4] */
+    t_ = nscall(c, 11); /* party_get_ideal_size */
+    CK;
+    if (!t_) goto o_17;
+    /* 12: 2133 L[6], REG(0) */
+    L[6] = REG(0);
+    /* 13: 2107 L[6], 60 */
+    L[6] = MUL64(L[6], 60);
+    /* 14: 2108 L[6], 100 */
+    if (G_div(c, 14, L[6], 100, &v_)) L[6] = v_;
+    CK;
+    /* 15: 32 L[5], L[6] */
+    if (!(L[5] > L[6])) goto o_17;
+    /* 16: 2105 L[1], 1 */
+    L[1] = ADD64(L[1], 1);
+o_17:
+    /* 17: 3  */
+    n2++;
+    if (n2 < 1144) { L[2] = (int64_t)n2; goto o_3; }
+o_18:
+    /* 18: 2133 REG(0), L[1] */
+    REG_SET(0, L[1]);
+    return 1;
+}
+
+/* faction_recalculate_strength (Floris #197, 19 ops, hash C2381A18) */
+static int m_facstr_C2381A18(NC *c, int np, const int64_t *p) {
+    int64_t *L = c->L, v_;
+    uint32_t asg_ = 0;
+    int t_;
+    int32_t n5;
+    (void)np; (void)p; (void)v_; (void)asg_; (void)t_;
+    /* 0: 21 L[0] */
+    L[0] = p[0];
+    /* 1: 1 196, L[0] */
+    t_ = nscall(c, 1); /* faction_get_number_of_armies */
+    CK;
+    if (!t_) return 0;
+    /* 2: 2133 L[1], REG(0) */
+    L[1] = REG(0);
+    /* 3: 2133 L[2], 0 */
+    L[2] = 0;
+    /* 4: 2133 L[3], 0 */
+    L[3] = 0;
+    /* 5: 6 L[4], 22, 202 */
+    n5 = 22;
+    L[4] = (int64_t)n5;
+    if (!(n5 < 202)) goto o_16;
+o_6:
+    /* 6: 2204 L[5], L[4] */
+    if (G_pfac(c, 6, L[4], &v_)) L[5] = v_;
+    CK;
+    /* 7: 31 L[5], L[0] */
+    if (!(L[5] == L[0])) goto o_15;
+    /* 8: 4  */
+    /* 9: 541 L[4], 0, 2 */
+    t_ = G_pslot_eq(c, 9, L[4], 0, 2);
+    CK;
+    if (!t_) goto o_12;
+    /* 10: 2105 L[2], 1 */
+    L[2] = ADD64(L[2], 1);
+    /* 11: 5  */
+    goto o_15;
+o_12:
+    /* 12: 541 L[4], 0, 3 */
+    t_ = G_pslot_eq(c, 12, L[4], 0, 3);
+    CK;
+    if (!t_) goto o_14;
+    /* 13: 2105 L[3], 1 */
+    L[3] = ADD64(L[3], 1);
+o_14:
+    /* 14: 3  */
+o_15:
+    /* 15: 3  */
+    n5++;
+    if (n5 < 202) { L[4] = (int64_t)n5; goto o_6; }
+o_16:
+    /* 16: 502 L[0], 80, L[1] */
+    G_fset(c, 16, L[0], 80, L[1]);
+    CK;
+    /* 17: 502 L[0], 81, L[2] */
+    G_fset(c, 17, L[0], 81, L[2]);
+    CK;
+    /* 18: 502 L[0], 82, L[3] */
+    G_fset(c, 18, L[0], 82, L[3]);
+    CK;
+    return 1;
+}
+
+/* game_check_party_sees_party (Floris #138, 34 ops, hash 26099380) */
+static int m_sees_26099380(NC *c, int np, const int64_t *p) {
+    int64_t *L = c->L, v_;
+    uint32_t asg_ = 0;
+    int t_;
+    (void)np; (void)p; (void)v_; (void)asg_; (void)t_;
+    /* 0: 21 L[0] */
+    L[0] = p[0];
+    /* 1: 22 L[1] */
+    L[1] = p[1];
+    /* 2: 2133 L[2], 1 */
+    L[2] = 1;
+    /* 3: 2133 L[3], REG(0) */
+    L[3] = REG(0);
+    /* 4: 4  */
+    /* 5: 32 L[0], 236 */
+    if (!(L[0] > 236)) goto o_31;
+    /* 6: 32 L[1], 236 */
+    if (!(L[1] > 236)) goto o_31;
+    /* 7: 541 L[0], 0, 13 */
+    t_ = G_pslot_eq(c, 7, L[0], 0, 13);
+    CK;
+    if (!t_) goto o_31;
+    /* 8: 1 241, L[0], L[1] */
+    t_ = nscall(c, 8); /* get_relation_between_parties */
+    CK;
+    if (!t_) goto o_31;
+    /* 9: neg|30 REG(0), 0 */
+    if (!(!(REG(0) >= 0))) goto o_31;
+    /* 10: or|541 L[1], 0, 11 */
+    /* 11: or|541 L[1], 0, 21 */
+    /* 12: 541 L[1], 0, 15 */
+    t_ = G_pslot_eq(c, 10, L[1], 0, 11) || G_pslot_eq(c, 11, L[1], 0, 21) || G_pslot_eq(c, 12, L[1], 0, 15);
+    CK;
+    if (!t_) goto o_31;
+    /* 13: 1680 REG(0), L[1] */
+    X(c, 13);
+    CK;
+    /* 14: neg|30 REG(0), 0 */
+    if (!(!(REG(0) >= 0))) goto o_31;
+    /* 15: neg|541 L[1], 4, 1 */
+    t_ = !G_pslot_eq(c, 15, L[1], 4, 1);
+    CK;
+    if (!t_) goto o_31;
+    /* 16: neg|541 L[1], 4, 5 */
+    t_ = !G_pslot_eq(c, 16, L[1], 4, 5);
+    CK;
+    if (!t_) goto o_31;
+    /* 17: neg|541 L[1], 4, 10 */
+    t_ = !G_pslot_eq(c, 17, L[1], 4, 10);
+    CK;
+    if (!t_) goto o_31;
+    /* 18: neg|541 L[1], 4, 11 */
+    t_ = !G_pslot_eq(c, 18, L[1], 4, 11);
+    CK;
+    if (!t_) goto o_31;
+    /* 19: neg|541 L[1], 4, 12 */
+    t_ = !G_pslot_eq(c, 19, L[1], 4, 12);
+    CK;
+    if (!t_) goto o_31;
+    /* 20: 1650 L[4], L[0] */
+    if (G_ncomp(c, 20, L[0], &v_)) L[4] = v_;
+    CK;
+    /* 21: 30 L[4], 1 */
+    if (!(L[4] >= 1)) goto o_31;
+    /* 22: 1652 L[5], L[0], 0 */
+    if (G_stroop(c, 22, L[0], 0, &v_)) L[5] = v_;
+    CK;
+    /* 23: 30 L[5], 1 */
+    if (!(L[5] >= 1)) goto o_31;
+    /* 24: 1507 L[5] */
+    t_ = G_thero(c, 24, L[5]);
+    CK;
+    if (!t_) goto o_31;
+    /* 25: 1 684, L[5], 3 */
+    t_ = nscall(c, 25); /* dplmc_get_troop_morality_value */
+    CK;
+    if (!t_) goto o_31;
+    /* 26: 30 REG(0), 0 */
+    if (!(REG(0) >= 0)) goto o_31;
+    /* 27: or|30 REG(0), 1 */
+    /* 28: or|540 L[5], 52, 9 */
+    /* 29: 540 L[5], 52, 25 */
+    t_ = (REG(0) >= 1) || G_tslot_eq(c, 28, L[5], 52, 9) || G_tslot_eq(c, 29, L[5], 52, 25);
+    CK;
+    if (!t_) goto o_31;
+    /* 30: 2133 L[2], 0 */
+    L[2] = 0;
+o_31:
+    /* 31: 3  */
+    /* 32: 2133 REG(0), L[3] */
+    REG_SET(0, L[3]);
+    /* 33: 2075 L[2] */
+    TRES_SET(L[2]);
+    CK;
+    return 1;
+}
+
 /* troop_get_player_relation (Floris #277, 65 ops, hash CF125E97) */
 static int m_prel_CF125E97(NC *c, int np, const int64_t *p) {
     int64_t *L = c->L, v_;
@@ -10167,6 +10651,133 @@ o_44:
     L[1] = MIN32(L[1], 350);
     /* 45: 2133 REG(0), L[1] */
     REG_SET(0, L[1]);
+    return 1;
+}
+
+/* faction_get_number_of_armies (1257AD #194, 19 ops, hash 1D38DC2A) */
+static int m_armies_1D38DC2A(NC *c, int np, const int64_t *p) {
+    int64_t *L = c->L, v_;
+    uint32_t asg_ = 0;
+    int t_;
+    int32_t n2;
+    (void)np; (void)p; (void)v_; (void)asg_; (void)t_;
+    /* 0: 21 L[0] */
+    L[0] = p[0];
+    /* 1: 2133 L[1], 0 */
+    L[1] = 0;
+    /* 2: 6 L[2], 673, 1232 */
+    n2 = 673;
+    L[2] = (int64_t)n2;
+    if (!(n2 < 1232)) goto o_18;
+o_3:
+    /* 3: 540 L[2], 2, 2 */
+    t_ = G_tslot_eq(c, 3, L[2], 2, 2);
+    CK;
+    if (!t_) goto o_17;
+    /* 4: 2173 L[3], L[2] */
+    if (G_tfac(c, 4, L[2], &v_)) L[3] = v_;
+    CK;
+    /* 5: 31 L[3], L[0] */
+    if (!(L[3] == L[0])) goto o_17;
+    /* 6: 520 L[4], L[2], 10 */
+    if (G_tget(c, 6, L[2], 10, &v_)) L[4] = v_;
+    CK;
+    /* 7: 30 L[4], 0 */
+    if (!(L[4] >= 0)) goto o_17;
+    /* 8: 132 L[4] */
+    if (!(pactive(c->g, L[4]))) goto o_17;
+    /* 9: 1 187, L[4] */
+    t_ = nscall(c, 9); /* party_count_fit_regulars */
+    CK;
+    if (!t_) goto o_17;
+    /* 10: 2133 L[5], REG(0) */
+    L[5] = REG(0);
+    /* 11: 1 130, L[4] */
+    t_ = nscall(c, 11); /* party_get_ideal_size */
+    CK;
+    if (!t_) goto o_17;
+    /* 12: 2133 L[6], REG(0) */
+    L[6] = REG(0);
+    /* 13: 2107 L[6], 60 */
+    L[6] = MUL64(L[6], 60);
+    /* 14: 2108 L[6], 100 */
+    if (G_div(c, 14, L[6], 100, &v_)) L[6] = v_;
+    CK;
+    /* 15: 32 L[5], L[6] */
+    if (!(L[5] > L[6])) goto o_17;
+    /* 16: 2105 L[1], 1 */
+    L[1] = ADD64(L[1], 1);
+o_17:
+    /* 17: 3  */
+    n2++;
+    if (n2 < 1232) { L[2] = (int64_t)n2; goto o_3; }
+o_18:
+    /* 18: 2133 REG(0), L[1] */
+    REG_SET(0, L[1]);
+    return 1;
+}
+
+/* faction_recalculate_strength (1257AD #195, 19 ops, hash 8A854E73) */
+static int m_facstr_8A854E73(NC *c, int np, const int64_t *p) {
+    int64_t *L = c->L, v_;
+    uint32_t asg_ = 0;
+    int t_;
+    int32_t n5;
+    (void)np; (void)p; (void)v_; (void)asg_; (void)t_;
+    /* 0: 21 L[0] */
+    L[0] = p[0];
+    /* 1: 1 194, L[0] */
+    t_ = nscall(c, 1); /* faction_get_number_of_armies */
+    CK;
+    if (!t_) return 0;
+    /* 2: 2133 L[1], REG(0) */
+    L[1] = REG(0);
+    /* 3: 2133 L[2], 0 */
+    L[2] = 0;
+    /* 4: 2133 L[3], 0 */
+    L[3] = 0;
+    /* 5: 6 L[4], 21, 758 */
+    n5 = 21;
+    L[4] = (int64_t)n5;
+    if (!(n5 < 758)) goto o_16;
+o_6:
+    /* 6: 2204 L[5], L[4] */
+    if (G_pfac(c, 6, L[4], &v_)) L[5] = v_;
+    CK;
+    /* 7: 31 L[5], L[0] */
+    if (!(L[5] == L[0])) goto o_15;
+    /* 8: 4  */
+    /* 9: 541 L[4], 0, 2 */
+    t_ = G_pslot_eq(c, 9, L[4], 0, 2);
+    CK;
+    if (!t_) goto o_12;
+    /* 10: 2105 L[2], 1 */
+    L[2] = ADD64(L[2], 1);
+    /* 11: 5  */
+    goto o_15;
+o_12:
+    /* 12: 541 L[4], 0, 3 */
+    t_ = G_pslot_eq(c, 12, L[4], 0, 3);
+    CK;
+    if (!t_) goto o_14;
+    /* 13: 2105 L[3], 1 */
+    L[3] = ADD64(L[3], 1);
+o_14:
+    /* 14: 3  */
+o_15:
+    /* 15: 3  */
+    n5++;
+    if (n5 < 758) { L[4] = (int64_t)n5; goto o_6; }
+o_16:
+    /* 16: 502 L[0], 80, L[1] */
+    G_fset(c, 16, L[0], 80, L[1]);
+    CK;
+    /* 17: 502 L[0], 81, L[2] */
+    G_fset(c, 17, L[0], 81, L[2]);
+    CK;
+    /* 18: 502 L[0], 82, L[3] */
+    G_fset(c, 18, L[0], 82, L[3]);
+    CK;
     return 1;
 }
 
@@ -13633,6 +14244,231 @@ o_93:
     CK;
     /* 98: 2133 REG(0), L[1] */
     REG_SET(0, L[1]);
+    return 1;
+}
+
+/* faction_get_number_of_armies (Rigale #193, 19 ops, hash 4D05ABC7) */
+static int m_armies_4D05ABC7(NC *c, int np, const int64_t *p) {
+    int64_t *L = c->L, v_;
+    uint32_t asg_ = 0;
+    int t_;
+    int32_t n2;
+    (void)np; (void)p; (void)v_; (void)asg_; (void)t_;
+    /* 0: 21 L[0] */
+    L[0] = p[0];
+    /* 1: 2133 L[1], 0 */
+    L[1] = 0;
+    /* 2: 6 L[2], 344, 613 */
+    n2 = 344;
+    L[2] = (int64_t)n2;
+    if (!(n2 < 613)) goto o_18;
+o_3:
+    /* 3: 540 L[2], 2, 2 */
+    t_ = G_tslot_eq(c, 3, L[2], 2, 2);
+    CK;
+    if (!t_) goto o_17;
+    /* 4: 2173 L[3], L[2] */
+    if (G_tfac(c, 4, L[2], &v_)) L[3] = v_;
+    CK;
+    /* 5: 31 L[3], L[0] */
+    if (!(L[3] == L[0])) goto o_17;
+    /* 6: 520 L[4], L[2], 10 */
+    if (G_tget(c, 6, L[2], 10, &v_)) L[4] = v_;
+    CK;
+    /* 7: 30 L[4], 0 */
+    if (!(L[4] >= 0)) goto o_17;
+    /* 8: 132 L[4] */
+    if (!(pactive(c->g, L[4]))) goto o_17;
+    /* 9: 1 186, L[4] */
+    t_ = nscall(c, 9); /* party_count_fit_regulars */
+    CK;
+    if (!t_) goto o_17;
+    /* 10: 2133 L[5], REG(0) */
+    L[5] = REG(0);
+    /* 11: 1 129, L[4] */
+    t_ = nscall(c, 11); /* party_get_ideal_size */
+    CK;
+    if (!t_) goto o_17;
+    /* 12: 2133 L[6], REG(0) */
+    L[6] = REG(0);
+    /* 13: 2107 L[6], 60 */
+    L[6] = MUL64(L[6], 60);
+    /* 14: 2108 L[6], 100 */
+    if (G_div(c, 14, L[6], 100, &v_)) L[6] = v_;
+    CK;
+    /* 15: 32 L[5], L[6] */
+    if (!(L[5] > L[6])) goto o_17;
+    /* 16: 2105 L[1], 1 */
+    L[1] = ADD64(L[1], 1);
+o_17:
+    /* 17: 3  */
+    n2++;
+    if (n2 < 613) { L[2] = (int64_t)n2; goto o_3; }
+o_18:
+    /* 18: 2133 REG(0), L[1] */
+    REG_SET(0, L[1]);
+    return 1;
+}
+
+/* faction_recalculate_strength (Rigale #194, 19 ops, hash A52FF695) */
+static int m_facstr_A52FF695(NC *c, int np, const int64_t *p) {
+    int64_t *L = c->L, v_;
+    uint32_t asg_ = 0;
+    int t_;
+    int32_t n5;
+    (void)np; (void)p; (void)v_; (void)asg_; (void)t_;
+    /* 0: 21 L[0] */
+    L[0] = p[0];
+    /* 1: 1 193, L[0] */
+    t_ = nscall(c, 1); /* faction_get_number_of_armies */
+    CK;
+    if (!t_) return 0;
+    /* 2: 2133 L[1], REG(0) */
+    L[1] = REG(0);
+    /* 3: 2133 L[2], 0 */
+    L[2] = 0;
+    /* 4: 2133 L[3], 0 */
+    L[3] = 0;
+    /* 5: 6 L[4], 21, 201 */
+    n5 = 21;
+    L[4] = (int64_t)n5;
+    if (!(n5 < 201)) goto o_16;
+o_6:
+    /* 6: 2204 L[5], L[4] */
+    if (G_pfac(c, 6, L[4], &v_)) L[5] = v_;
+    CK;
+    /* 7: 31 L[5], L[0] */
+    if (!(L[5] == L[0])) goto o_15;
+    /* 8: 4  */
+    /* 9: 541 L[4], 0, 2 */
+    t_ = G_pslot_eq(c, 9, L[4], 0, 2);
+    CK;
+    if (!t_) goto o_12;
+    /* 10: 2105 L[2], 1 */
+    L[2] = ADD64(L[2], 1);
+    /* 11: 5  */
+    goto o_15;
+o_12:
+    /* 12: 541 L[4], 0, 3 */
+    t_ = G_pslot_eq(c, 12, L[4], 0, 3);
+    CK;
+    if (!t_) goto o_14;
+    /* 13: 2105 L[3], 1 */
+    L[3] = ADD64(L[3], 1);
+o_14:
+    /* 14: 3  */
+o_15:
+    /* 15: 3  */
+    n5++;
+    if (n5 < 201) { L[4] = (int64_t)n5; goto o_6; }
+o_16:
+    /* 16: 502 L[0], 80, L[1] */
+    G_fset(c, 16, L[0], 80, L[1]);
+    CK;
+    /* 17: 502 L[0], 81, L[2] */
+    G_fset(c, 17, L[0], 81, L[2]);
+    CK;
+    /* 18: 502 L[0], 82, L[3] */
+    G_fset(c, 18, L[0], 82, L[3]);
+    CK;
+    return 1;
+}
+
+/* game_check_party_sees_party (Rigale #136, 34 ops, hash 06DB5FF7) */
+static int m_sees_06DB5FF7(NC *c, int np, const int64_t *p) {
+    int64_t *L = c->L, v_;
+    uint32_t asg_ = 0;
+    int t_;
+    (void)np; (void)p; (void)v_; (void)asg_; (void)t_;
+    /* 0: 21 L[0] */
+    L[0] = p[0];
+    /* 1: 22 L[1] */
+    L[1] = p[1];
+    /* 2: 2133 L[2], 1 */
+    L[2] = 1;
+    /* 3: 2133 L[3], REG(0) */
+    L[3] = REG(0);
+    /* 4: 4  */
+    /* 5: 32 L[0], 274 */
+    if (!(L[0] > 274)) goto o_31;
+    /* 6: 32 L[1], 274 */
+    if (!(L[1] > 274)) goto o_31;
+    /* 7: 541 L[0], 0, 13 */
+    t_ = G_pslot_eq(c, 7, L[0], 0, 13);
+    CK;
+    if (!t_) goto o_31;
+    /* 8: 1 239, L[0], L[1] */
+    t_ = nscall(c, 8); /* get_relation_between_parties */
+    CK;
+    if (!t_) goto o_31;
+    /* 9: neg|30 REG(0), 0 */
+    if (!(!(REG(0) >= 0))) goto o_31;
+    /* 10: or|541 L[1], 0, 11 */
+    /* 11: or|541 L[1], 0, 21 */
+    /* 12: 541 L[1], 0, 15 */
+    t_ = G_pslot_eq(c, 10, L[1], 0, 11) || G_pslot_eq(c, 11, L[1], 0, 21) || G_pslot_eq(c, 12, L[1], 0, 15);
+    CK;
+    if (!t_) goto o_31;
+    /* 13: 1680 REG(0), L[1] */
+    X(c, 13);
+    CK;
+    /* 14: neg|30 REG(0), 0 */
+    if (!(!(REG(0) >= 0))) goto o_31;
+    /* 15: neg|541 L[1], 4, 1 */
+    t_ = !G_pslot_eq(c, 15, L[1], 4, 1);
+    CK;
+    if (!t_) goto o_31;
+    /* 16: neg|541 L[1], 4, 5 */
+    t_ = !G_pslot_eq(c, 16, L[1], 4, 5);
+    CK;
+    if (!t_) goto o_31;
+    /* 17: neg|541 L[1], 4, 10 */
+    t_ = !G_pslot_eq(c, 17, L[1], 4, 10);
+    CK;
+    if (!t_) goto o_31;
+    /* 18: neg|541 L[1], 4, 11 */
+    t_ = !G_pslot_eq(c, 18, L[1], 4, 11);
+    CK;
+    if (!t_) goto o_31;
+    /* 19: neg|541 L[1], 4, 12 */
+    t_ = !G_pslot_eq(c, 19, L[1], 4, 12);
+    CK;
+    if (!t_) goto o_31;
+    /* 20: 1650 L[4], L[0] */
+    if (G_ncomp(c, 20, L[0], &v_)) L[4] = v_;
+    CK;
+    /* 21: 30 L[4], 1 */
+    if (!(L[4] >= 1)) goto o_31;
+    /* 22: 1652 L[5], L[0], 0 */
+    if (G_stroop(c, 22, L[0], 0, &v_)) L[5] = v_;
+    CK;
+    /* 23: 30 L[5], 1 */
+    if (!(L[5] >= 1)) goto o_31;
+    /* 24: 1507 L[5] */
+    t_ = G_thero(c, 24, L[5]);
+    CK;
+    if (!t_) goto o_31;
+    /* 25: 1 633, L[5], 3 */
+    t_ = nscall(c, 25); /* dplmc_get_troop_morality_value */
+    CK;
+    if (!t_) goto o_31;
+    /* 26: 30 REG(0), 0 */
+    if (!(REG(0) >= 0)) goto o_31;
+    /* 27: or|30 REG(0), 1 */
+    /* 28: or|540 L[5], 52, 9 */
+    /* 29: 540 L[5], 52, 25 */
+    t_ = (REG(0) >= 1) || G_tslot_eq(c, 28, L[5], 52, 9) || G_tslot_eq(c, 29, L[5], 52, 25);
+    CK;
+    if (!t_) goto o_31;
+    /* 30: 2133 L[2], 0 */
+    L[2] = 0;
+o_31:
+    /* 31: 3  */
+    /* 32: 2133 REG(0), L[3] */
+    REG_SET(0, L[3]);
+    /* 33: 2075 L[2] */
+    TRES_SET(L[2]);
+    CK;
     return 1;
 }
 
@@ -17589,6 +18425,167 @@ o_95:
     return 1;
 }
 
+/* faction_get_number_of_armies (Diplomacy #193, 19 ops, hash 6BD737A7) */
+static int m_armies_6BD737A7(NC *c, int np, const int64_t *p) {
+    int64_t *L = c->L, v_;
+    uint32_t asg_ = 0;
+    int t_;
+    int32_t n2;
+    (void)np; (void)p; (void)v_; (void)asg_; (void)t_;
+    /* 0: 21 L[0] */
+    L[0] = p[0];
+    /* 1: 2133 L[1], 0 */
+    L[1] = 0;
+    /* 2: 6 L[2], 245, 522 */
+    n2 = 245;
+    L[2] = (int64_t)n2;
+    if (!(n2 < 522)) goto o_18;
+o_3:
+    /* 3: 540 L[2], 2, 2 */
+    t_ = G_tslot_eq(c, 3, L[2], 2, 2);
+    CK;
+    if (!t_) goto o_17;
+    /* 4: 2173 L[3], L[2] */
+    if (G_tfac(c, 4, L[2], &v_)) L[3] = v_;
+    CK;
+    /* 5: 31 L[3], L[0] */
+    if (!(L[3] == L[0])) goto o_17;
+    /* 6: 520 L[4], L[2], 10 */
+    if (G_tget(c, 6, L[2], 10, &v_)) L[4] = v_;
+    CK;
+    /* 7: 30 L[4], 0 */
+    if (!(L[4] >= 0)) goto o_17;
+    /* 8: 132 L[4] */
+    if (!(pactive(c->g, L[4]))) goto o_17;
+    /* 9: 1 186, L[4] */
+    t_ = nscall(c, 9); /* party_count_fit_regulars */
+    CK;
+    if (!t_) goto o_17;
+    /* 10: 2133 L[5], REG(0) */
+    L[5] = REG(0);
+    /* 11: 1 128, L[4] */
+    t_ = nscall(c, 11); /* party_get_ideal_size */
+    CK;
+    if (!t_) goto o_17;
+    /* 12: 2133 L[6], REG(0) */
+    L[6] = REG(0);
+    /* 13: 2107 L[6], 60 */
+    L[6] = MUL64(L[6], 60);
+    /* 14: 2108 L[6], 100 */
+    if (G_div(c, 14, L[6], 100, &v_)) L[6] = v_;
+    CK;
+    /* 15: 32 L[5], L[6] */
+    if (!(L[5] > L[6])) goto o_17;
+    /* 16: 2105 L[1], 1 */
+    L[1] = ADD64(L[1], 1);
+o_17:
+    /* 17: 3  */
+    n2++;
+    if (n2 < 522) { L[2] = (int64_t)n2; goto o_3; }
+o_18:
+    /* 18: 2133 REG(0), L[1] */
+    REG_SET(0, L[1]);
+    return 1;
+}
+
+/* game_check_party_sees_party (Diplomacy #135, 34 ops, hash 72EEEA24) */
+static int m_sees_72EEEA24(NC *c, int np, const int64_t *p) {
+    int64_t *L = c->L, v_;
+    uint32_t asg_ = 0;
+    int t_;
+    (void)np; (void)p; (void)v_; (void)asg_; (void)t_;
+    /* 0: 21 L[0] */
+    L[0] = p[0];
+    /* 1: 22 L[1] */
+    L[1] = p[1];
+    /* 2: 2133 L[2], 1 */
+    L[2] = 1;
+    /* 3: 2133 L[3], REG(0) */
+    L[3] = REG(0);
+    /* 4: 4  */
+    /* 5: 32 L[0], 234 */
+    if (!(L[0] > 234)) goto o_31;
+    /* 6: 32 L[1], 234 */
+    if (!(L[1] > 234)) goto o_31;
+    /* 7: 541 L[0], 0, 13 */
+    t_ = G_pslot_eq(c, 7, L[0], 0, 13);
+    CK;
+    if (!t_) goto o_31;
+    /* 8: 1 236, L[0], L[1] */
+    t_ = nscall(c, 8); /* get_relation_between_parties */
+    CK;
+    if (!t_) goto o_31;
+    /* 9: neg|30 REG(0), 0 */
+    if (!(!(REG(0) >= 0))) goto o_31;
+    /* 10: or|541 L[1], 0, 11 */
+    /* 11: or|541 L[1], 0, 21 */
+    /* 12: 541 L[1], 0, 15 */
+    t_ = G_pslot_eq(c, 10, L[1], 0, 11) || G_pslot_eq(c, 11, L[1], 0, 21) || G_pslot_eq(c, 12, L[1], 0, 15);
+    CK;
+    if (!t_) goto o_31;
+    /* 13: 1680 REG(0), L[1] */
+    X(c, 13);
+    CK;
+    /* 14: neg|30 REG(0), 0 */
+    if (!(!(REG(0) >= 0))) goto o_31;
+    /* 15: neg|541 L[1], 4, 1 */
+    t_ = !G_pslot_eq(c, 15, L[1], 4, 1);
+    CK;
+    if (!t_) goto o_31;
+    /* 16: neg|541 L[1], 4, 5 */
+    t_ = !G_pslot_eq(c, 16, L[1], 4, 5);
+    CK;
+    if (!t_) goto o_31;
+    /* 17: neg|541 L[1], 4, 10 */
+    t_ = !G_pslot_eq(c, 17, L[1], 4, 10);
+    CK;
+    if (!t_) goto o_31;
+    /* 18: neg|541 L[1], 4, 11 */
+    t_ = !G_pslot_eq(c, 18, L[1], 4, 11);
+    CK;
+    if (!t_) goto o_31;
+    /* 19: neg|541 L[1], 4, 12 */
+    t_ = !G_pslot_eq(c, 19, L[1], 4, 12);
+    CK;
+    if (!t_) goto o_31;
+    /* 20: 1650 L[4], L[0] */
+    if (G_ncomp(c, 20, L[0], &v_)) L[4] = v_;
+    CK;
+    /* 21: 30 L[4], 1 */
+    if (!(L[4] >= 1)) goto o_31;
+    /* 22: 1652 L[5], L[0], 0 */
+    if (G_stroop(c, 22, L[0], 0, &v_)) L[5] = v_;
+    CK;
+    /* 23: 30 L[5], 1 */
+    if (!(L[5] >= 1)) goto o_31;
+    /* 24: 1507 L[5] */
+    t_ = G_thero(c, 24, L[5]);
+    CK;
+    if (!t_) goto o_31;
+    /* 25: 1 621, L[5], 3 */
+    t_ = nscall(c, 25); /* dplmc_get_troop_morality_value */
+    CK;
+    if (!t_) goto o_31;
+    /* 26: 30 REG(0), 0 */
+    if (!(REG(0) >= 0)) goto o_31;
+    /* 27: or|30 REG(0), 1 */
+    /* 28: or|540 L[5], 52, 9 */
+    /* 29: 540 L[5], 52, 25 */
+    t_ = (REG(0) >= 1) || G_tslot_eq(c, 28, L[5], 52, 9) || G_tslot_eq(c, 29, L[5], 52, 25);
+    CK;
+    if (!t_) goto o_31;
+    /* 30: 2133 L[2], 0 */
+    L[2] = 0;
+o_31:
+    /* 31: 3  */
+    /* 32: 2133 REG(0), L[3] */
+    REG_SET(0, L[3]);
+    /* 33: 2075 L[2] */
+    TRES_SET(L[2]);
+    CK;
+    return 1;
+}
+
 /* troop_get_player_relation (Diplomacy #271, 65 ops, hash 4E712509) */
 static int m_prel_4E712509(NC *c, int np, const int64_t *p) {
     int64_t *L = c->L, v_;
@@ -20747,6 +21744,133 @@ o_27:
     return 1;
 }
 
+/* faction_get_number_of_armies (Nordlar #190, 19 ops, hash 19CDB33E) */
+static int m_armies_19CDB33E(NC *c, int np, const int64_t *p) {
+    int64_t *L = c->L, v_;
+    uint32_t asg_ = 0;
+    int t_;
+    int32_t n2;
+    (void)np; (void)p; (void)v_; (void)asg_; (void)t_;
+    /* 0: 21 L[0] */
+    L[0] = p[0];
+    /* 1: 2133 L[1], 0 */
+    L[1] = 0;
+    /* 2: 6 L[2], 214, 368 */
+    n2 = 214;
+    L[2] = (int64_t)n2;
+    if (!(n2 < 368)) goto o_18;
+o_3:
+    /* 3: 540 L[2], 2, 2 */
+    t_ = G_tslot_eq(c, 3, L[2], 2, 2);
+    CK;
+    if (!t_) goto o_17;
+    /* 4: 2173 L[3], L[2] */
+    if (G_tfac(c, 4, L[2], &v_)) L[3] = v_;
+    CK;
+    /* 5: 31 L[3], L[0] */
+    if (!(L[3] == L[0])) goto o_17;
+    /* 6: 520 L[4], L[2], 10 */
+    if (G_tget(c, 6, L[2], 10, &v_)) L[4] = v_;
+    CK;
+    /* 7: 30 L[4], 0 */
+    if (!(L[4] >= 0)) goto o_17;
+    /* 8: 132 L[4] */
+    if (!(pactive(c->g, L[4]))) goto o_17;
+    /* 9: 1 183, L[4] */
+    t_ = nscall(c, 9); /* party_count_fit_regulars */
+    CK;
+    if (!t_) goto o_17;
+    /* 10: 2133 L[5], REG(0) */
+    L[5] = REG(0);
+    /* 11: 1 128, L[4] */
+    t_ = nscall(c, 11); /* party_get_ideal_size */
+    CK;
+    if (!t_) goto o_17;
+    /* 12: 2133 L[6], REG(0) */
+    L[6] = REG(0);
+    /* 13: 2107 L[6], 60 */
+    L[6] = MUL64(L[6], 60);
+    /* 14: 2108 L[6], 100 */
+    if (G_div(c, 14, L[6], 100, &v_)) L[6] = v_;
+    CK;
+    /* 15: 32 L[5], L[6] */
+    if (!(L[5] > L[6])) goto o_17;
+    /* 16: 2105 L[1], 1 */
+    L[1] = ADD64(L[1], 1);
+o_17:
+    /* 17: 3  */
+    n2++;
+    if (n2 < 368) { L[2] = (int64_t)n2; goto o_3; }
+o_18:
+    /* 18: 2133 REG(0), L[1] */
+    REG_SET(0, L[1]);
+    return 1;
+}
+
+/* faction_recalculate_strength (Nordlar #191, 19 ops, hash 6CB5F0DF) */
+static int m_facstr_6CB5F0DF(NC *c, int np, const int64_t *p) {
+    int64_t *L = c->L, v_;
+    uint32_t asg_ = 0;
+    int t_;
+    int32_t n5;
+    (void)np; (void)p; (void)v_; (void)asg_; (void)t_;
+    /* 0: 21 L[0] */
+    L[0] = p[0];
+    /* 1: 1 190, L[0] */
+    t_ = nscall(c, 1); /* faction_get_number_of_armies */
+    CK;
+    if (!t_) return 0;
+    /* 2: 2133 L[1], REG(0) */
+    L[1] = REG(0);
+    /* 3: 2133 L[2], 0 */
+    L[2] = 0;
+    /* 4: 2133 L[3], 0 */
+    L[3] = 0;
+    /* 5: 6 L[4], 20, 201 */
+    n5 = 20;
+    L[4] = (int64_t)n5;
+    if (!(n5 < 201)) goto o_16;
+o_6:
+    /* 6: 2204 L[5], L[4] */
+    if (G_pfac(c, 6, L[4], &v_)) L[5] = v_;
+    CK;
+    /* 7: 31 L[5], L[0] */
+    if (!(L[5] == L[0])) goto o_15;
+    /* 8: 4  */
+    /* 9: 541 L[4], 0, 2 */
+    t_ = G_pslot_eq(c, 9, L[4], 0, 2);
+    CK;
+    if (!t_) goto o_12;
+    /* 10: 2105 L[2], 1 */
+    L[2] = ADD64(L[2], 1);
+    /* 11: 5  */
+    goto o_15;
+o_12:
+    /* 12: 541 L[4], 0, 3 */
+    t_ = G_pslot_eq(c, 12, L[4], 0, 3);
+    CK;
+    if (!t_) goto o_14;
+    /* 13: 2105 L[3], 1 */
+    L[3] = ADD64(L[3], 1);
+o_14:
+    /* 14: 3  */
+o_15:
+    /* 15: 3  */
+    n5++;
+    if (n5 < 201) { L[4] = (int64_t)n5; goto o_6; }
+o_16:
+    /* 16: 502 L[0], 80, L[1] */
+    G_fset(c, 16, L[0], 80, L[1]);
+    CK;
+    /* 17: 502 L[0], 81, L[2] */
+    G_fset(c, 17, L[0], 81, L[2]);
+    CK;
+    /* 18: 502 L[0], 82, L[3] */
+    G_fset(c, 18, L[0], 82, L[3]);
+    CK;
+    return 1;
+}
+
 /* troop_get_player_relation (Nordlar #269, 30 ops, hash 347DB291) */
 static int m_prel_347DB291(NC *c, int np, const int64_t *p) {
     int64_t *L = c->L, v_;
@@ -21050,6 +22174,10 @@ o_86:
     NATM("good_price_affects_good_production", "gpa", 0x5DA3F264U, 4, m_gpa_5DA3F264, 9, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Gekokujo; callees left: -; reads before assignment possible: - */ \
     NATM("center_get_goods_availability", "goods", 0x16317A34U, 1, m_goods_16317A34, 9, 0x10ULL, 0x0U, 0, 292, -1, 0x00000000U, 0), /* Gekokujo; callees left: -; reads before assignment possible: - */ \
     NATM("party_get_ideal_size", "ideal", 0x372F01BCU, 1, m_ideal_372F01BC, 18, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Gekokujo; callees left: -; reads before assignment possible: - */ \
+    NATM("faction_get_number_of_armies", "armies", 0xBEA740C2U, 1, m_armies_BEA740C2, 7, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Gekokujo; callees left: -; reads before assignment possible: - */ \
+    NATM("faction_recalculate_strength", "facstr", 0x9C705085U, 1, m_facstr_9C705085, 6, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Gekokujo; callees left: -; reads before assignment possible: - */ \
+    NATM("game_check_party_sees_party", "sees", 0x3966B95EU, 2, m_sees_3966B95E, 6, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Gekokujo; callees left: -; reads before assignment possible: - */ \
+    NATM("get_relation_between_parties", "partrel", 0x7FBD677AU, 2, m_partrel_7FBD677A, 5, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Gekokujo; callees left: -; reads before assignment possible: - */ \
     NATM("troop_get_player_relation", "prel", 0x8279E32FU, 1, m_prel_8279E32F, 4, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Gekokujo; callees left: -; reads before assignment possible: - */ \
     NATM("dplmc_get_troop_standing_in_faction", "standing", 0xE1E916E3U, 2, m_standing_E1E916E3, 6, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Gekokujo; callees left: -; reads before assignment possible: - */ \
     NATM("dplmc_get_troop_morality_value", "moral", 0x1CD9D2F4U, 2, m_moral_1CD9D2F4, 2, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Gekokujo; callees left: -; reads before assignment possible: - */ \
@@ -21068,6 +22196,9 @@ o_86:
     NATM("good_price_affects_good_production", "gpa", 0x85EE838EU, 4, m_gpa_85EE838E, 9, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Floris; callees left: -; reads before assignment possible: - */ \
     NATM("center_get_goods_availability", "goods", 0x62EDE0ACU, 1, m_goods_62EDE0AC, 8, 0x10ULL, 0x0U, 0, 292, -1, 0x00000000U, 0), /* Floris; callees left: -; reads before assignment possible: - */ \
     NATM("party_get_ideal_size", "ideal", 0x02880D5BU, 1, m_ideal_02880D5B, 20, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Floris; callees left: -; reads before assignment possible: - */ \
+    NATM("faction_get_number_of_armies", "armies", 0xB88CB5E2U, 1, m_armies_B88CB5E2, 7, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Floris; callees left: -; reads before assignment possible: - */ \
+    NATM("faction_recalculate_strength", "facstr", 0xC2381A18U, 1, m_facstr_C2381A18, 6, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Floris; callees left: -; reads before assignment possible: - */ \
+    NATM("game_check_party_sees_party", "sees", 0x26099380U, 2, m_sees_26099380, 6, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Floris; callees left: -; reads before assignment possible: - */ \
     NATM("troop_get_player_relation", "prel", 0xCF125E97U, 1, m_prel_CF125E97, 4, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Floris; callees left: -; reads before assignment possible: - */ \
     NATM("dplmc_get_troop_standing_in_faction", "standing", 0x561067D1U, 2, m_standing_561067D1, 6, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Floris; callees left: -; reads before assignment possible: - */ \
     NATM("dplmc_get_troop_morality_value", "moral", 0xAE134D6CU, 2, m_moral_AE134D6C, 2, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Floris; callees left: -; reads before assignment possible: - */ \
@@ -21082,6 +22213,8 @@ o_86:
     NATM("good_price_affects_good_production", "gpa", 0x1DEA8029U, 4, m_gpa_1DEA8029, 6, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* 1257AD; callees left: -; reads before assignment possible: - */ \
     NATM("center_get_goods_availability", "goods", 0xD2BEE97FU, 1, m_goods_D2BEE97F, 8, 0x10ULL, 0x0U, 0, 292, -1, 0x00000000U, 0), /* 1257AD; callees left: -; reads before assignment possible: - */ \
     NATM("party_get_ideal_size", "ideal", 0xFED4EF86U, 1, m_ideal_FED4EF86, 12, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* 1257AD; callees left: -; reads before assignment possible: op31:l3 op38:l2 op38:l3 */ \
+    NATM("faction_get_number_of_armies", "armies", 0x1D38DC2AU, 1, m_armies_1D38DC2A, 7, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* 1257AD; callees left: -; reads before assignment possible: - */ \
+    NATM("faction_recalculate_strength", "facstr", 0x8A854E73U, 1, m_facstr_8A854E73, 6, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* 1257AD; callees left: -; reads before assignment possible: - */ \
     NATM("distance_between_factions", "facdist", 0x21F65D8BU, 2, m_facdist_21F65D8B, 7, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* 1257AD; callees left: -; reads before assignment possible: - */ \
     NATM("raf_aor_faction_to_region", "region", 0xD2E7C029U, 1, m_region_D2E7C029, 1, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* 1257AD; callees left: -; reads before assignment possible: - */ \
     NATM("randomly_start_war_peace_new", "warpeace", 0x89E5B15EU, 1, m_warpeace_89E5B15E, 15, 0x20000000007D010ULL, 0x0U, 1, 292, -1, 0x00000000U, 1), /* 1257AD; callees left: add_notification_menu diplomacy_start_peace_between_kingdoms diplomacy_start_war_between_kingdoms; reads before assignment possible: - */ \
@@ -21098,6 +22231,9 @@ o_86:
     NATM("good_price_affects_good_production", "gpa", 0x5B547970U, 4, m_gpa_5B547970, 9, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Rigale; callees left: -; reads before assignment possible: - */ \
     NATM("center_get_goods_availability", "goods", 0x57B894D2U, 1, m_goods_57B894D2, 9, 0x10ULL, 0x0U, 0, 282, -1, 0x00000000U, 0), /* Rigale; callees left: -; reads before assignment possible: - */ \
     NATM("party_get_ideal_size", "ideal", 0x42820B01U, 1, m_ideal_42820B01, 20, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Rigale; callees left: -; reads before assignment possible: - */ \
+    NATM("faction_get_number_of_armies", "armies", 0x4D05ABC7U, 1, m_armies_4D05ABC7, 7, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Rigale; callees left: -; reads before assignment possible: - */ \
+    NATM("faction_recalculate_strength", "facstr", 0xA52FF695U, 1, m_facstr_A52FF695, 6, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Rigale; callees left: -; reads before assignment possible: - */ \
+    NATM("game_check_party_sees_party", "sees", 0x06DB5FF7U, 2, m_sees_06DB5FF7, 6, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Rigale; callees left: -; reads before assignment possible: - */ \
     NATM("troop_get_player_relation", "prel", 0x99B27A1FU, 1, m_prel_99B27A1F, 4, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Rigale; callees left: -; reads before assignment possible: - */ \
     NATM("dplmc_get_troop_standing_in_faction", "standing", 0x3E11E360U, 2, m_standing_3E11E360, 6, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Rigale; callees left: -; reads before assignment possible: - */ \
     NATM("dplmc_get_troop_morality_value", "moral", 0x10A0EC26U, 2, m_moral_10A0EC26, 2, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Rigale; callees left: -; reads before assignment possible: - */ \
@@ -21117,6 +22253,8 @@ o_86:
     NATM("good_price_affects_good_production", "gpa", 0xA8BDD8FDU, 4, m_gpa_A8BDD8FD, 9, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Diplomacy; callees left: -; reads before assignment possible: - */ \
     NATM("center_get_goods_availability", "goods", 0xFCE0D545U, 1, m_goods_FCE0D545, 9, 0x10ULL, 0x0U, 0, 265, -1, 0x00000000U, 0), /* Diplomacy; callees left: -; reads before assignment possible: - */ \
     NATM("party_get_ideal_size", "ideal", 0x532FE6D6U, 1, m_ideal_532FE6D6, 18, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Diplomacy; callees left: -; reads before assignment possible: - */ \
+    NATM("faction_get_number_of_armies", "armies", 0x6BD737A7U, 1, m_armies_6BD737A7, 7, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Diplomacy; callees left: -; reads before assignment possible: - */ \
+    NATM("game_check_party_sees_party", "sees", 0x72EEEA24U, 2, m_sees_72EEEA24, 6, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Diplomacy; callees left: -; reads before assignment possible: - */ \
     NATM("troop_get_player_relation", "prel", 0x4E712509U, 1, m_prel_4E712509, 4, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Diplomacy; callees left: -; reads before assignment possible: - */ \
     NATM("dplmc_get_troop_standing_in_faction", "standing", 0x0E8F964EU, 2, m_standing_0E8F964E, 6, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Diplomacy; callees left: -; reads before assignment possible: - */ \
     NATM("dplmc_get_troop_morality_value", "moral", 0x733697E5U, 2, m_moral_733697E5, 2, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Diplomacy; callees left: -; reads before assignment possible: - */ \
@@ -21130,5 +22268,7 @@ o_86:
     NATM("good_price_affects_good_production", "gpa", 0x7E64E045U, 4, m_gpa_7E64E045, 9, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Nordlar; callees left: -; reads before assignment possible: - */ \
     NATM("center_get_goods_availability", "goods", 0xB9B19C52U, 1, m_goods_B9B19C52, 8, 0x10ULL, 0x0U, 0, 301, -1, 0x00000000U, 0), /* Nordlar; callees left: -; reads before assignment possible: - */ \
     NATM("party_get_ideal_size", "ideal", 0xCC404BB9U, 1, m_ideal_CC404BB9, 11, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Nordlar; callees left: -; reads before assignment possible: - */ \
+    NATM("faction_get_number_of_armies", "armies", 0x19CDB33EU, 1, m_armies_19CDB33E, 7, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Nordlar; callees left: -; reads before assignment possible: - */ \
+    NATM("faction_recalculate_strength", "facstr", 0x6CB5F0DFU, 1, m_facstr_6CB5F0DF, 6, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Nordlar; callees left: -; reads before assignment possible: - */ \
     NATM("troop_get_player_relation", "prel", 0x347DB291U, 1, m_prel_347DB291, 4, 0x0ULL, 0x0U, 0, 0, -1, 0x00000000U, 0), /* Nordlar; callees left: -; reads before assignment possible: - */ \
     NATM("randomly_start_war_peace_new", "warpeace", 0x1C7B9949U, 1, m_warpeace_1C7B9949, 13, 0x20000000007D010ULL, 0x0U, 1, 301, -1, 0x00000000U, 1), /* Nordlar; callees left: add_notification_menu diplomacy_start_peace_between_kingdoms diplomacy_start_war_between_kingdoms; reads before assignment possible: - */

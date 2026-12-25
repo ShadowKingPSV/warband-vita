@@ -125,6 +125,7 @@ void hitch_frame(uint32_t r3d_us) {
 }
 
 static int party_depth, gtick_depth;
+static uint32_t party_t; /* end of the last Party::tick in this Game::tick; 0: none yet */
 static uint64_t (*party_orig)(uint32_t, uint32_t, uint32_t, uint32_t);
 static uint64_t party_hook(uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
     if (party_depth)
@@ -137,13 +138,19 @@ static uint64_t party_hook(uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
         party_depth = 0;
         return r;
     }
-    uint32_t t0 = sceKernelGetProcessTimeLow();
+    /* reading the clock costs as much as skipping a party: one read per party that has a turn, from the end of the
+     * last one (Game::tick's loop does nothing else in between) */
+    uint32_t t0 = gtick_depth && party_t ? party_t : sceKernelGetProcessTimeLow();
     party_depth = 1;
     ptk_enter(a); /* counted in the party time */
-    uint64_t r = ptk_turn(a, &b) ? 0 : party_orig(a, b, c, d);
+    int skip = ptk_turn(a, &b);
+    uint64_t r = skip ? 0 : party_orig(a, b, c, d);
     ptk_leave();
     party_depth = 0;
-    hz_us[HZ_PARTY] += sceKernelGetProcessTimeLow() - t0;
+    if (!skip) {
+        party_t = sceKernelGetProcessTimeLow();
+        hz_us[HZ_PARTY] += party_t - t0;
+    }
     hz_n[HZ_PARTY]++;
     return r;
 }
@@ -151,8 +158,9 @@ static uint64_t (*gtick_orig)(uint32_t, uint32_t, uint32_t, uint32_t);
 static uint64_t gtick_hook(uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
     if (gtick_depth)
         return gtick_orig(a, b, c, d);
-    ptk_gtick(a); /* the Game whose party slots Party::tick walks */
     uint32_t t0 = sceKernelGetProcessTimeLow();
+    party_t = 0;
+    ptk_gtick(a); /* the Game whose party slots Party::tick walks */
     gtick_depth = 1;
     uint64_t r = gtick_orig(a, b, c, d);
     gtick_depth = 0;

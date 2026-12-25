@@ -57,6 +57,7 @@ void pg2_scene_pre(uint8_t *scene, uint32_t dt_bits);
 void pg2_scene_post(void);
 void pg2_mapscene_pre(uint8_t *scene); /* world map scene tick */
 void pg2_mapscene_post(void);
+#include "mapents.h" /* the same in C */
 void pg2_mtick_begin(uint8_t *mission);
 void pg2_mtick_end(void);
 void pg2_ai_after(uint8_t *ag, uint32_t lo_before);
@@ -266,12 +267,25 @@ static uint64_t stick_hook(uint32_t a0, uint32_t a1) {
 #endif
     if (lr != 0xe5a84) { /* not the mission scene: tableaus, map, face/character windows */
         int map = lr == 0x32b6f0; /* the world map scene, Game::tick 0x32b6ec */
-        if (map)
+#ifndef WARBAND_RELEASE
+        extern uint32_t gt_us[2];
+        uint32_t gt0 = map ? sceKernelGetProcessTimeLow() : 0;
+#endif
+        if (map) {
+            void partypath_warm(uintptr_t scene);
+            partypath_warm(a0);
             pg2_mapscene_pre((uint8_t *)a0);
-        uint64_t r = stick_orig(a0, a1);
+        }
+        uint64_t r = 0;
+        if (map && mapents_on)
+            mapents_tick(a0, a1, stick_orig);
+        else
+            r = stick_orig(a0, a1);
         if (map)
             pg2_mapscene_post();
 #ifndef WARBAND_RELEASE
+        if (map)
+            gt_us[1] += sceKernelGetProcessTimeLow() - gt0;
         pg2_add(1, sceKernelGetProcessTimeLow() - t0_);
 #endif
         return r;

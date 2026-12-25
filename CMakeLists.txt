@@ -225,6 +225,8 @@ set(SOURCES
     source/saveasync.c
     source/hitch.c
     source/ptick.c
+    source/mapents.c
+    source/mappath.c
     source/loadprof.c
     source/enghot.c
     source/strigspread.c
@@ -293,6 +295,10 @@ set_source_files_properties(source/nativescr.c PROPERTIES COMPILE_OPTIONS "-fno-
 set_source_files_properties(source/fastscr.c PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off;-fno-tree-vectorize;-O2;-marm;-fno-gcse;-fno-crossjumping;-mfpu=vfpv3-d16")
 # ptick.c transcribes engine float code (get_quad_at_point edge test, grid index) and memoises libm
 set_source_files_properties(source/ptick.c PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off;-fno-tree-vectorize")
+# mapents.c transcribes rglStrategic_entity::tick and the grid cell index
+set_source_files_properties(source/mapents.c PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off;-fno-tree-vectorize;-fno-strict-aliasing")
+# mappath.c repeats the engine's way search bit for bit
+set_source_files_properties(source/mappath.c PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off;-fno-tree-vectorize;-fno-strict-aliasing")
 # perfmap.c transcribes Game::update_tracks (trkfast): the engine's float operations, in order
 set_source_files_properties(source/perfmap.c PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off;-fno-tree-vectorize")
 # Installer audio (source/install/audconv.c and its callers): the swresample/IMA arithmetic of

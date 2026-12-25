@@ -14,9 +14,10 @@
  *              [game+0x1408c], active when [slot+4] == 1). Before each Party::tick (hitch.c's hook) the
  *              slot index of `this` is found from the previous one, and with PLD (a hint: no fault, no
  *              change to memory): slot i+4 its Party lines, slot i+3 its entity lines, slot i+2 its
- *              skeleton and mesh vector lines, slot i+1 its bone and mesh lines. Every pointer read
- *              comes from an active slot at that moment (an active party's entity is always valid:
- *              Party::tick 0x1cac38 writes it unconditionally). Reads and PLDs only.
+ *              skeleton and mesh vector lines, slot i+1 its bone and mesh lines. With turns (9) these are
+ *              the next four parties that have one. Every pointer read comes from an active slot at that moment
+ *              (an active party's entity is always valid: Party::tick 0x1cac38 writes it unconditionally). Reads
+ *              and PLDs only.
  *  2. noptsf   rglStrategic_entity::set_factor_for_all_meshes 0x203f94 (from Party::tick 0x1ccea8 for
  *              every party, visible or not) and rglSkeleton::set_factor_for_all_meshes 0x2046b4 in C:
  *              the same stores in the same order (mesh+0x144 = factor; mesh+0x30d = 0 when the
@@ -44,11 +45,19 @@
  *              Game::tick, nearest to the camera / longest waiting first; hidden parties wait.
  *  7. nogqidx  sub-cell index for get_quad_at_point's miss path (section 3b), same candidates and order.
  *  8. novisc   Party::get_visible_parties in C (section 7), same parties in the same order.
+ *     With parties in turns (9) it does not walk the slots: 1900 parties were 0.56 ms a call, 15 calls a tick. It looks
+ *              through a table of their places (vis_x, vis_y), written after each party's tick, and checks those near
+ *              enough as before, with their size up to 64 ticks old: counting the men in 100 parties in sight was
+ *              0.5 ms a call in Gekokujo (novisidx: walks the slots; visidxcheck: test builds compare).
  *  9. noptturn NOT bit for bit, only on maps with more than TN_MIN parties (Native has about 630, Gekokujo 875,
  *              1257 AD 1860 = 19 ms per frame): parties far from the player and from the camera take turns, moving ones
- *              every 2nd Game::tick, fixed places and attached parties every 4th, with the time since their
- *              last turn. Their timers are absolute, so only the moment of a decision moves by a frame or three.
+ *              every 2nd Game::tick, from 40 map units on every 4th, fixed places and attached parties every 8th, with
+ *              the time since their last turn. Their timers are absolute, so only the moment of a decision moves by
+ *              a few frames.
+ *              The loops of Game::tick and Game::update_opacities step over the parties without a turn (noptstep:
+ *              each is looked at; noptcheck: test builds count those update_opacities would have changed).
  */
+#include <arm_neon.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -58,6 +67,7 @@
 #include <psp2/kernel/processmgr.h>
 #include <so_util/so_util.h>
 #include "bootcuts.h"
+#include "mapents.h"
 #include "ptick.h"
 #ifdef VITA3K_BUILD
 #define kuKernelCpuUnrestrictedMemcpy(d, s, n) sceClibMemcpy((d), (s), (n))
@@ -127,62 +137,260 @@ int ptk_cur_idx = -1;
 /* ---- 9. parties in turns ---------------------------------------------------------------------- */
 #define TN_MIN   (port_module_is_native() ? 900 : 700) /* parties on the map */
 #define TN_ME2   (15.0f * 15.0f) /* map units: about twice the sight range */
+#define TN_FAR2  (40.0f * 40.0f)
 #define TN_CAM2  (25.0f * 25.0f)
+#define G_NEXTID 0x140a8 /* Game: the id the next new party gets */
+#define G_IDS    0x7d0   /* Game: 10007 pairs of party id and slot, open hash (0x32b440..0x32b4bc) */
+#define P_OPAC   0x1e8   /* Party: 0 to 1, how far it is faded in; +0x1ec: seen now */
 static int tn_on, tn_live;
-static unsigned tn_tick, tn_calls, tn_skip, tn_all;
-static float tn_acc[PT_MAX];
+static unsigned tn_tick, tn_skip, tn_all;
 #define LB_SLOTS 4096
 static uint32_t lb_gen = 1;          /* Game::tick count (never 0) */
 static uint32_t lb_sel[LB_SLOTS];    /* == lb_gen: picked for this tick */
-static uint32_t tn_id[PT_MAX]; /* whose time tn_acc is: a slot can get a new party */
 static float tn_me[2];
 static float lb_cam[3];
 static int lb_cam_ok;
+/* A party is 23.8 KB and every line of it a cache miss, so who has a turn is settled at the start of Game::tick from
+ * what was seen at each party's last tick, and Game::tick's loop over the slots (0x32b594) steps from one party with a
+ * turn to the next. Game::update_opacities (0x32dd40, just before that loop) steps the same way: it leaves out a far
+ * party for which it would write what is there already (op_settled) until that party has had a tick again. */
+static uint32_t tn_id[PT_MAX];    /* the party in the slot at its last tick */
+static float tn_pos[PT_MAX][3];
+/* the sum of the ticks' time steps: now, at the last Game::tick, at each party's last tick */
+static double tn_clock, tn_prev, tn_last[PT_MAX];
+static uint32_t tn_ran[PT_MAX];   /* the Game::tick (tn_tick) of its last tick */
+static uint8_t tn_mask[PT_MAX];   /* turns: every (mask + 1)th tick; 0: every one */
+static uint8_t tn_have[PT_MAX];   /* there is a party in the slot */
+static uint8_t tn_due[PT_MAX];    /* it has a tick in this Game::tick (also set for an empty slot: the engine looks) */
+static uint8_t op_same[PT_MAX];
+static uint16_t tn_list[PT_MAX], op_list[PT_MAX]; /* the slots with a turn; those update_opacities looks at */
+static int tn_n, tn_p, op_n, op_p, tn_slots, tn_count, tn_ran_n;
+/* where the parties are that others can see, for get_visible_parties (7); VIS_AWAY: none in the slot, or never seen */
+#define VIS_AWAY 1e9f
+static float vis_x[PT_MAX] __attribute__((aligned(16))), vis_y[PT_MAX] __attribute__((aligned(16)));
+static uint32_t vis_from; /* the first Game::tick (tn_tick) with a whole table */
+static struct {
+    float z, size;           /* size: how far it is seen, 0.4 to 1, by the men in it */
+    uint32_t id, made;       /* made: the tn_tick size is from (0: none, or in a battle) */
+    int32_t on;              /* +0x5324, what it stands on */
+    int32_t hold;            /* +0x2c0 */
+} vis_r[PT_MAX];
+#define VIS_OLD 64 /* ticks a size may be old */
+static int rest_on = 1;   /* the map objects of parties without a tick may rest (mapents.c) */
+static uint32_t tn_next_id;
+uintptr_t ptk_tick_back __attribute__((used)), ptk_opac_back __attribute__((used)); /* where the two loops go on */
+#ifndef WARBAND_RELEASE
+static int op_chk;
+static unsigned op_left, op_bad; /* noptcheck: parties update_opacities left out, those it would have changed */
+#endif
+
+static inline uintptr_t slot_at(const uintptr_t *pages, int i) {
+    return pages[i >> 4] + (uintptr_t)(i & 15) * SLOT_SZ;
+}
+/* the slot of a party id, as the engine looks it up; -1: none */
+static int slot_of(uint32_t id) {
+    uintptr_t t = g_game + G_IDS;
+    if (id <= 10006 && rd32(t + id * 8) == id)
+        return rdi(t + id * 8 + 4);
+    uint32_t h = id % 10007;
+    for (int k = 0; k < 1000; k++) {
+        if (rd32(t + h * 8) == id)
+            return rdi(t + h * 8 + 4);
+        h = (h + 79) % 10007;
+    }
+    return -1;
+}
+static void vis_put(int i, uintptr_t p) {
+    int seen = rdi(p + 4) == 1 && rdi(p + 0x264) < 0 && !(rd32(p + 0x230) & 0x1080500u);
+    vis_x[i] = seen ? rdf(p + 0x130) : VIS_AWAY;
+    vis_y[i] = seen ? rdf(p + 0x134) : VIS_AWAY;
+    if (!seen)
+        return;
+    if (vis_r[i].id != rd32(p + 8) || rdi(p + 0x208) != -1)
+        vis_r[i].made = 0;
+    vis_r[i].id = rd32(p + 8);
+    vis_r[i].z = rdf(p + 0x138);
+    vis_r[i].on = rdi(p + 0x5324);
+    vis_r[i].hold = rdi(p + 0x2c0);
+}
+static void tn_new_slot(int i) {
+    if (i < 0 || i >= PT_MAX)
+        return;
+    vis_put(i, slot_at((const uintptr_t *)rdp(g_game + G_PAGES), i));
+    tn_have[i] = 1;
+    tn_mask[i] = 0; /* a tick at once */
+    op_same[i] = 0;
+}
 
 int port_module_is_native(void); /* modsel.c */
 static void tn_gtick(void) {
-    tn_live = tn_on && tn_calls > TN_MIN && lb_cam_ok;
-    tn_calls = 0;
+    if (!tn_on)
+        return;
+    int n = rdi(g_game + G_NSLOT), count = 0;
+    if (n > PT_MAX)
+        n = PT_MAX;
+    if (tn_ran_n) /* a slot whose turn came and nothing ran is empty */
+        for (int i = 0; i < n; i++) {
+            if (tn_due[i] && tn_ran[i] != tn_tick && tn_have[i]) {
+                tn_have[i] = 0;
+                vis_x[i] = VIS_AWAY;
+            }
+            count += tn_have[i];
+        }
+    else
+        count = tn_count;
+    uint32_t next = rd32(g_game + G_NEXTID), was = tn_tick;
+    if (next < tn_next_id || next - tn_next_id > 256) { /* another game was loaded */
+        memset(tn_have, 0, sizeof(tn_have));
+        memset(op_same, 0, sizeof(op_same));
+        for (int i = 0; i < PT_MAX; i++)
+            vis_x[i] = VIS_AWAY;
+        vis_from = tn_tick + 2; /* all parties have a tick in the coming one */
+        count = 0;
+    } else
+        for (uint32_t id = tn_next_id; id < next; id++)
+            tn_new_slot(slot_of(id));
+    tn_next_id = next;
+    tn_count = count;
+    tn_slots = n;
     tn_tick++;
+    tn_ran_n = 0;
+    tn_n = tn_p = op_n = op_p = 0;
+    tn_live = count > TN_MIN && lb_cam_ok;
+    mapents_rest = tn_live && rest_on;
+    if (!tn_live) {
+        memset(tn_due, 1, sizeof(tn_due));
+        return;
+    }
+    for (int i = 0; i < n; i++) {
+        tn_due[i] = 1;
+        if (!tn_have[i])
+            continue;
+        const float *q = tn_pos[i];
+        float a = q[0] - tn_me[0], b = q[1] - tn_me[1], c = q[0] - lb_cam[0], d = q[1] - lb_cam[1], e = q[2] - lb_cam[2];
+        int far = tn_mask[i] && a * a + b * b > TN_ME2 && c * c + d * d + e * e > TN_CAM2;
+        /* a party picked for a new label (lb_tick, just before) keeps its tick, or the pick is lost */
+        if (far && (((unsigned)i + tn_tick) & tn_mask[i]) && lb_sel[i] != lb_gen)
+            tn_due[i] = 0;
+        else
+            tn_list[tn_n++] = (uint16_t)i;
+        if (!far || !op_same[i] || tn_ran[i] == was)
+            op_list[op_n++] = (uint16_t)i;
+    }
+    tn_all += (unsigned)count;
+    tn_skip += (unsigned)(count - tn_n);
 }
 /* 1: not this party's turn. Else *dt gets the time it has waited. */
 int ptk_turn(uintptr_t p, uint32_t *dt) {
     int i = g_cur;
     if (!tn_on || !g_game || i < 0 || i >= PT_MAX)
         return 0;
-    tn_calls++;
-    float t, x = rdf(p + 0x130), y = rdf(p + 0x134);
-    uint32_t id = rd32(p + 8);
+    float t;
     memcpy(&t, dt, 4);
-    if (id == rd32(g_game + 0x6c8)) {
-        tn_me[0] = x;
-        tn_me[1] = y;
-        return 0;
+    if (!tn_ran_n++) { /* the same step for all parties of a tick */
+        tn_prev = tn_clock;
+        tn_clock += t;
     }
-    if (tn_id[i] != id) { /* a new party gets its first tick at once */
-        tn_id[i] = id;
-        tn_acc[i] = 0.0f;
-        return 0;
+    uint32_t id = rd32(p + 8);
+    int same = tn_have[i] && tn_id[i] == id;
+    if (tn_live && same && !tn_due[i])
+        return 1; /* the loop's first party, or the steps are not patched */
+    tn_pos[i][0] = rdf(p + 0x130);
+    tn_pos[i][1] = rdf(p + 0x134);
+    tn_pos[i][2] = rdf(p + 0x138);
+    float mx = tn_pos[i][0] - tn_me[0], my = tn_pos[i][1] - tn_me[1];
+    tn_mask[i] = (rd32(p + 0x230) & 0x400u) || rdi(p + 0x264) >= 0 ? 7 : mx * mx + my * my > TN_FAR2 ? 3 : 1;
+    if (id == rd32(g_game + 0x6c8)) { /* the player */
+        tn_me[0] = tn_pos[i][0];
+        tn_me[1] = tn_pos[i][1];
+        tn_mask[i] = 0;
     }
-    if (tn_live) {
-        float a = x - tn_me[0], b = y - tn_me[1], c = x - lb_cam[0], d = y - lb_cam[1], e = rdf(p + 0x138) - lb_cam[2];
-        unsigned every = (rd32(p + 0x230) & 0x400u) || rdi(p + 0x264) >= 0 ? 4 : 2;
-        tn_all++;
-        /* a party picked for a new label (lb_tick, just before) keeps its tick, or the pick is lost */
-        int label = i < LB_SLOTS && lb_sel[i] == lb_gen;
-        if (!label && a * a + b * b > TN_ME2 && c * c + d * d + e * e > TN_CAM2 && ((unsigned)i + tn_tick) % every) {
-            tn_acc[i] += t;
-            tn_skip++;
-            return 1;
-        }
-    }
-    if (tn_acc[i] != 0.0f) {
-        t += tn_acc[i];
-        tn_acc[i] = 0.0f;
+    if (same && tn_last[i] != tn_prev) {
+        t = (float)(tn_clock - tn_last[i]);
         memcpy(dt, &t, 4);
     }
+    tn_id[i] = id;
+    tn_have[i] = 1;
+    tn_ran[i] = tn_tick;
+    tn_last[i] = tn_clock;
     return 0;
 }
+/* Game::tick's loop, after the party in slot cur: the next slot to look at */
+__attribute__((used)) int ptk_next_tick(int cur) {
+    int i = cur + 1;
+    if (tn_live && cur >= 0)
+        while (i < tn_slots && !tn_due[i])
+            i++;
+    g_cur = i - 1; /* find_idx starts there */
+    return i;
+}
+/* update_opacities left the party alone or wrote what it would write again: far from the player and not seen (or a
+ * place that always shows). Its other writers are the party's own tick and rare script operations; after those it is
+ * looked at again within the party's next turn. */
+static int op_settled(uintptr_t p) {
+    uint32_t fl = rd32(p + 0x230);
+    if (rdi(p + 0x264) >= 0 || (fl & 0x1000100u) || !rdp(p + P_ENT)) /* 0x32e7b0..0x32e7e8 */
+        return 1;
+    return !rdi(p + P_OPAC + 4) && rd32(p + P_OPAC) == (fl & 0x4000u ? 0x3f800000u : 0u);
+}
+/* update_opacities' loop, after the party in slot cur */
+__attribute__((used)) int ptk_next_opac(int cur) {
+    if (!tn_live || cur < 0)
+        return cur + 1;
+    const uintptr_t *pages = (const uintptr_t *)rdp(g_game + G_PAGES);
+    if (cur < PT_MAX)
+        op_same[cur] = (uint8_t)op_settled(slot_at(pages, cur));
+    while (op_p < op_n && op_list[op_p] <= cur)
+        op_p++;
+    if (op_p + 4 < op_n) {
+        uintptr_t q = slot_at(pages, op_list[op_p + 4]);
+        PLD(q);
+        PLD(q + 0x130);
+        PLD(q + P_OPAC);
+        PLD(q + 0x230);
+        PLD(q + 0x264);
+        PLD(q + P_ENT);
+        q = rdp(slot_at(pages, op_list[op_p + 2]) + P_ENT);
+        if (q)
+            PLD(q + 0x140);
+    }
+    int to = op_p < op_n ? op_list[op_p] : tn_slots; /* the end, or the slots past the tables */
+    if (to <= cur)
+        to = cur + 1;
+#ifndef WARBAND_RELEASE
+    if (op_chk)
+        for (int i = cur + 1; i < to && i < tn_slots; i++) {
+            uintptr_t p = slot_at(pages, i), e;
+            if (rdi(p + 4) != 1)
+                continue;
+            uint32_t fl = rd32(p + 0x230), on = fl & 0x4000u ? 0x3f800000u : 0u;
+            op_left++;
+            if (!tn_have[i] || rd32(p + 8) != tn_id[i] || !op_settled(p) ||
+                (rdi(p + 0x264) < 0 && !(fl & 0x1000100u) && (e = rdp(p + P_ENT)) != 0 &&
+                 (rd32(e + 0x140) != on || rd32(e + 0x144) != on || rd32(e + 0x148))))
+                op_bad++;
+        }
+#endif
+    return to;
+}
+/* in place of "add r1, r2, #1" (r2: the slot just done) in the two loops; everything but r1 stays */
+#define STEP_STUB(name, next, back)                                                                    \
+    __attribute__((naked, target("arm"))) static void name(void) {                                     \
+        __asm__ volatile("push {r0, r2, r3, r4, ip, lr}\n\t"                                           \
+                         "mov r0, r2\n\t"                                                              \
+                         "bl " #next "\n\t"                                                            \
+                         "mov r1, r0\n\t"                                                              \
+                         "pop {r0, r2, r3, r4, ip, lr}\n\t"                                            \
+                         "sub sp, sp, #8\n\t"                                                          \
+                         "str r0, [sp]\n\t"                                                            \
+                         "movw r0, #:lower16:" #back "\n\t"                                            \
+                         "movt r0, #:upper16:" #back "\n\t"                                            \
+                         "ldr r0, [r0]\n\t"                                                            \
+                         "str r0, [sp, #4]\n\t"                                                        \
+                         "pop {r0, pc}\n\t");                                                          \
+    }
+STEP_STUB(tn_step, ptk_next_tick, ptk_tick_back)
+STEP_STUB(op_step, ptk_next_opac, ptk_opac_back)
 /* the map camera (position the engine renders with); 0: unknown */
 int ptk_camera(float out[3]) {
     out[0] = lb_cam[0], out[1] = lb_cam[1], out[2] = lb_cam[2];
@@ -191,6 +399,11 @@ int ptk_camera(float out[3]) {
 void ptk_turn_stats(unsigned *skip, unsigned *all) {
     *skip = tn_skip, *all = tn_all;
     tn_skip = tn_all = 0;
+#ifndef WARBAND_RELEASE
+    if (op_chk)
+        sceClibPrintf("[ptick] opacities checked: %u parties left out, %u would have changed\n", op_left, op_bad);
+    op_left = op_bad = 0;
+#endif
 }
 
 void ptk_gtick(uintptr_t game) {
@@ -201,10 +414,6 @@ void ptk_gtick(uintptr_t game) {
     if (lb_on)
         lb_tick();
     tn_gtick();
-}
-
-static inline uintptr_t slot_at(const uintptr_t *pages, int i) {
-    return pages[i >> 4] + (uintptr_t)(i & 15) * SLOT_SZ;
 }
 
 static int find_idx(uintptr_t p, const uintptr_t *pages, int n) {
@@ -224,80 +433,76 @@ static int find_idx(uintptr_t p, const uintptr_t *pages, int n) {
 
 static inline int slot_active(uintptr_t q) { return rdi(q + 4) == 1; }
 
-static void prefetch_ahead(const uintptr_t *pages, int i, int n) {
-    uintptr_t q;
-    /* i+4: the Party lines Party::tick reads (0x0, 0x120..0x160, 0x1e0..0x320, 0x5320..0x53a0) */
-    if (i + 4 < n) {
-        q = slot_at(pages, i + 4);
-        PLD(q);
+/* q1..q4: the slots of the next parties with a tick, nearest first; 0: none */
+static void prefetch_ahead(uintptr_t q1, uintptr_t q2, uintptr_t q3, uintptr_t q4) {
+    /* the fourth: the Party lines Party::tick reads (0x0, 0x120..0x160, 0x1e0..0x320, 0x5320..0x53a0) */
+    if (q4) {
+        PLD(q4);
         for (uintptr_t o = 0x120; o < 0x160; o += 32)
-            PLD(q + o);
+            PLD(q4 + o);
         for (uintptr_t o = 0x1e0; o < 0x320; o += 32)
-            PLD(q + o);
+            PLD(q4 + o);
         for (uintptr_t o = 0x5320; o < 0x53a0; o += 32)
-            PLD(q + o);
+            PLD(q4 + o);
     }
-    /* i+3: entity lines (matrix 0x58..0x98, vectors 0xf4..0x104, visible 0x120, 0x29c, skeleton 0x2b8) */
-    if (i + 3 < n) {
-        q = slot_at(pages, i + 3);
-        if (slot_active(q)) {
-            uintptr_t e = rdp(q + P_ENT);
-            if (e) {
-                PLD(e);
-                PLD(e + 0x40);
-                PLD(e + 0x60);
-                PLD(e + 0x80);
-                PLD(e + 0xe0);
-                PLD(e + 0x100);
-                PLD(e + 0x120);
-                PLD(e + 0x280);
-                PLD(e + 0x2a0);
-            }
+    /* the third: entity lines (matrix 0x58..0x98, vectors 0xf4..0x104, visible 0x120, 0x29c, skeleton 0x2b8) */
+    if (q3 && slot_active(q3)) {
+        uintptr_t e = rdp(q3 + P_ENT);
+        if (e) {
+            PLD(e);
+            PLD(e + 0x40);
+            PLD(e + 0x60);
+            PLD(e + 0x80);
+            PLD(e + 0xe0);
+            PLD(e + 0x100);
+            PLD(e + 0x120);
+            PLD(e + 0x280);
+            PLD(e + 0x2a0);
         }
     }
-    /* i+2: skeleton head, entity mesh vector */
-    if (i + 2 < n) {
-        q = slot_at(pages, i + 2);
-        if (slot_active(q)) {
-            uintptr_t e = rdp(q + P_ENT);
-            if (e) {
-                uintptr_t s = rdp(e + E_SKEL);
-                if (s) {
-                    PLD(s);
-                    PLD(s + 0x20);
-                    PLD(s + 0x40);
-                }
-                PLD(rdp(e + E_MESHES));
-                PLD(rdp(e + E_LODS));
+    /* the second: skeleton head, entity mesh vector */
+    if (q2 && slot_active(q2)) {
+        uintptr_t e = rdp(q2 + P_ENT);
+        if (e) {
+            uintptr_t s = rdp(e + E_SKEL);
+            if (s) {
+                PLD(s);
+                PLD(s + 0x20);
+                PLD(s + 0x40);
             }
+            PLD(rdp(e + E_MESHES));
+            PLD(rdp(e + E_LODS));
         }
     }
-    /* i+1: bones and meshes */
-    if (i + 1 < n) {
-        q = slot_at(pages, i + 1);
-        if (slot_active(q)) {
-            uintptr_t e = rdp(q + P_ENT);
-            if (e) {
-                uintptr_t mb = rdp(e + E_MESHES), me = rdp(e + E_MESHES + 4);
-                for (int k = 0; mb < me && k < 16; mb += 4, k++) {
-                    uintptr_t m = rdp(mb);
-                    PLD(m + M_MAT);
-                    PLD(m + M_FACTOR);
-                }
-                uintptr_t s = rdp(e + E_SKEL);
-                if (s) {
-                    int nb = rdi(s);
-                    uintptr_t b = rdp(s + 4);
-                    if (nb > 96)
-                        nb = 96;
-                    for (int k = 0; k < nb; k++, b += BONE_SZ) {
-                        PLD(b + BONE_MESH);
-                        PLD(b + BONE_MESH + 0x13);
-                    }
+    /* the next: bones and meshes */
+    if (q1 && slot_active(q1)) {
+        uintptr_t e = rdp(q1 + P_ENT);
+        if (e) {
+            uintptr_t mb = rdp(e + E_MESHES), me = rdp(e + E_MESHES + 4);
+            for (int k = 0; mb < me && k < 16; mb += 4, k++) {
+                uintptr_t m = rdp(mb);
+                PLD(m + M_MAT);
+                PLD(m + M_FACTOR);
+            }
+            uintptr_t s = rdp(e + E_SKEL);
+            if (s) {
+                int nb = rdi(s);
+                uintptr_t b = rdp(s + 4);
+                if (nb > 96)
+                    nb = 96;
+                for (int k = 0; k < nb; k++, b += BONE_SZ) {
+                    PLD(b + BONE_MESH);
+                    PLD(b + BONE_MESH + 0x13);
                 }
             }
         }
     }
+}
+
+/* the slot of the k-th next party with a turn (tn_list) */
+static inline uintptr_t slot_due(const uintptr_t *pages, int k, int n) {
+    int j = tn_p + k;
+    return j < tn_n && tn_list[j] < n ? slot_at(pages, tn_list[j]) : 0;
 }
 
 void ptk_enter(uintptr_t party) {
@@ -314,12 +519,29 @@ void ptk_enter(uintptr_t party) {
         return;
     g_cur = i;
     ptk_cur_idx = i;
-    if (pf_on)
-        prefetch_ahead(pages, i, n);
+    if (!pf_on)
+        return;
+    if (!tn_live || i >= PT_MAX) {
+        prefetch_ahead(i + 1 < n ? slot_at(pages, i + 1) : 0, i + 2 < n ? slot_at(pages, i + 2) : 0,
+                       i + 3 < n ? slot_at(pages, i + 3) : 0, i + 4 < n ? slot_at(pages, i + 4) : 0);
+        return;
+    }
+    if (!tn_due[i])
+        return;
+    while (tn_p < tn_n && tn_list[tn_p] < i)
+        tn_p++;
+    prefetch_ahead(slot_due(pages, 1, n), slot_due(pages, 2, n), slot_due(pages, 3, n), slot_due(pages, 4, n));
 }
 
 void ptk_leave(void) {
+    int i = ptk_cur_idx;
     ptk_cur_idx = -1;
+    if (tn_on && i >= 0 && i < PT_MAX && tn_ran[i] == tn_tick) {
+        uintptr_t p = slot_at((const uintptr_t *)rdp(g_game + G_PAGES), i), e = rdp(p + P_ENT);
+        vis_put(i, p);
+        if (e)
+            *(uint8_t *)(e + 0x123) = 1; /* mapents.c E_MARK: its map object has a tick too */
+    }
 }
 
 int ptk_party_hook_wanted(void) {
@@ -1029,11 +1251,41 @@ static int vis_plook(uintptr_t g, uint32_t id) { /* the engine's lookup: pool in
     return rdi(t + 8 * h + 4);
 }
 
+/* the slots of the parties within r of a place, in order: 16 slots at a time */
+static int vis_near(float tx, float ty, float r, int n, uint16_t *out) {
+    const float32x4_t mx = vdupq_n_f32(tx), my = vdupq_n_f32(ty), lim = vdupq_n_f32(r * r);
+    int c = 0;
+    for (int i = 0; i < n; i += 16) {
+        uint16x4_t m[4];
+        for (int k = 0; k < 4; k++) {
+            float32x4_t dx = vsubq_f32(vld1q_f32(vis_x + i + 4 * k), mx), dy = vsubq_f32(vld1q_f32(vis_y + i + 4 * k), my);
+            m[k] = vmovn_u32(vcltq_f32(vmlaq_f32(vmulq_f32(dx, dx), dy, dy), lim));
+        }
+        uint8x8_t a = vmovn_u16(vcombine_u16(m[0], m[1])), b = vmovn_u16(vcombine_u16(m[2], m[3]));
+        if (!vget_lane_u64(vreinterpret_u64_u8(vorr_u8(a, b)), 0))
+            continue;
+        uint8_t hit[16];
+        vst1_u8(hit, a);
+        vst1_u8(hit + 8, b);
+        for (int k = 0; k < 16; k++)
+            if (hit[k] && i + k < n)
+                out[c++] = (uint16_t)(i + k);
+    }
+    return c;
+}
+static int visidx_on;
+static int vis_busy; /* the module's script runs */
+#ifndef WARBAND_RELEASE
+static int visidx_chk, vis_walk;
+static unsigned vis_calls, vis_differ;
+#endif
+
 /* 1 = done: ids in out[0..*cnt), *any = a party passed (trigger result 1); 0 = give it to the engine
  * (then nothing was written; get_skill_level may have run, an engine call the engine repeats) */
 static int vis_c(uintptr_t self, int32_t *out, const volatile int32_t *maxp, int32_t *cnt) {
     uintptr_t g = rdp(vis_curgame);
-    if (rdi(vis_smgr + 0x80) >= 0 || *maxp > VIS_MAX)
+    int sc = rdi(vis_smgr + 0x80); /* the module's game_check_party_sees_party, asked last (Diplomacy and mods with it) */
+    if (*maxp > VIS_MAX || vis_busy || (sc >= 0 && rdi(g + 0x19240)))
         return 0;
     int s = vis_skill(self, 13);
     float hours = (float)*vis_time / 100000.0f;
@@ -1051,11 +1303,30 @@ static int vis_c(uintptr_t self, int32_t *out, const volatile int32_t *maxp, int
     float tx = rdf(self + 0x130), ty = rdf(self + 0x134), tz = rdf(self + 0x138);
     uintptr_t ptab = g + 2000, evp = rdp(g + 0x7bc), troops = rdp(g + 0x140d4);
     int c = 0;
-    for (int j = 0; j < n; j++) {
-        if (j + 6 < n) {
-            uintptr_t q = slot_at(pages, j + 6);
+    static uint16_t near[PT_MAX];
+    int table = visidx_on && tn_live && (int32_t)(tn_tick - vis_from) >= 0 && g == g_game && lim == tn_next_id && n <= PT_MAX;
+#ifndef WARBAND_RELEASE
+    table = table && !vis_walk;
+#endif
+    int m = table ? vis_near(tx, ty, range + 1.0f, n, near) : n;
+    for (int k = 0; k < m; k++) {
+        int j = table ? near[k] : k;
+        if (table ? k + 3 < m : k + 6 < m) {
+            uintptr_t q = slot_at(pages, table ? near[k + 3] : k + 6);
             PLD(q);
             PLD(q + 0x120);
+        }
+        if (table) { /* those the checks below would refuse anyway, by what was seen at their last tick */
+            int32_t v = vis_r[j].on;
+            int a = ((0x83 >> (v & 7)) & 1) ? v == 7 : 1;
+            if ((t_in ? a != t7 : !a) || vis_r[j].hold == 8)
+                continue;
+            float ax = vis_x[j] - tx, ay = vis_y[j] - ty, az = vis_r[j].z - tz, r = range;
+            if (vis_r[j].made && vis_r[j].size < 0.85f)
+                r = r * (vis_r[j].size * 1.15f);
+            r += 0.5f;
+            if (!(ax * ax + ay * ay + az * az < r * r))
+                continue;
         }
         uintptr_t p = slot_at(pages, j);
         if (rdi(p + 4) != 1)
@@ -1101,7 +1372,9 @@ static int vis_c(uintptr_t self, int32_t *out, const volatile int32_t *maxp, int
         if (rdi(p + 0x2c0) == 8)
             continue;
         float f = 1.0f;
-        if (e == -1) {
+        if (e == -1 && table && vis_r[j].id == id && vis_r[j].made && tn_tick - vis_r[j].made < VIS_OLD)
+            f = vis_r[j].size;
+        else if (e == -1) {
             int ns = rdi(p + 0x244), hm = 0, foot = 0;
             uintptr_t st = rdp(p + 0x238);
             for (int k = 0; k < ns; k++, st += 32) {
@@ -1120,22 +1393,98 @@ static int vis_c(uintptr_t self, int32_t *out, const volatile int32_t *maxp, int
                 f = 0.0f;
             else if (f >= 1.0f)
                 f = 1.0f;
+            if (table && vis_r[j].id == id)
+                vis_r[j].size = f, vis_r[j].made = tn_tick;
         }
         if (!(d < range * f))
             continue;
+        if (sc >= 0) { /* as at 0x1c24fc */
+            int64_t a[2] = { (int32_t)self_id, (int32_t)id };
+            int na = 2;
+            *(volatile int64_t *)(basic_game + 0x770) = 1;
+            vis_busy = 1;
+            ((int (*)(uintptr_t, int, int, const int *, const int64_t *, int))(tb + 0x1ad754))(rdp(vis_smgr) + 308u * (uint32_t)sc + 152, 0x200000, 0,
+                                                                                               &na, a, -1);
+            vis_busy = 0;
+            if (!*(volatile int64_t *)(basic_game + 0x770))
+                continue;
+        }
         out[c++] = (int32_t)id;
     }
     *cnt = c;
     return 1;
 }
 
+#ifndef WARBAND_RELEASE
+/* test builds: where Party::tick's time goes */
+enum { PP_DECIDE, PP_SEE, PP_GOAL, PP_MOVE, PP_PARAMS, PP_N };
+static uint32_t pp_us[PP_N], pp_n[PP_N];
+static uintptr_t pp_fn[PP_N];
+#define PP_WRAP(name, k)                                                                      \
+    static uint32_t name(uint32_t a, uint32_t b, uint32_t c, uint32_t d) {                    \
+        uint32_t t = NOW();                                                                   \
+        uint32_t r = ((uint32_t(*)(uint32_t, uint32_t, uint32_t, uint32_t))pp_fn[k])(a, b, c, d); \
+        pp_us[k] += NOW() - t;                                                                \
+        pp_n[k]++;                                                                            \
+        return r;                                                                             \
+    }
+PP_WRAP(pp_decide, PP_DECIDE)
+PP_WRAP(pp_goal, PP_GOAL)
+PP_WRAP(pp_move, PP_MOVE)
+PP_WRAP(pp_params, PP_PARAMS)
+void ptk_parts(char *out, unsigned cap, unsigned ticks) { /* since the last call */
+    static const char *const nm[PP_N] = { "decide", "of it looking around", "goal", "move", "params" };
+    unsigned len = (unsigned)sceClibSnprintf(out, cap, "[ptime] per Game::tick:");
+    for (int k = 0; k < PP_N && len < cap; k++) {
+        len += (unsigned)sceClibSnprintf(out + len, cap - len, " %s %u us (%u.%u)", nm[k], pp_us[k] / ticks, pp_n[k] / ticks, pp_n[k] * 10 / ticks % 10);
+        pp_us[k] = pp_n[k] = 0;
+    }
+    if (visidx_chk && len < cap)
+        len += (unsigned)sceClibSnprintf(out + len, cap - len, "; looked around %u times, %u not the same", vis_calls, vis_differ);
+    if (len < cap)
+        sceClibSnprintf(out + len, cap - len, "\n");
+}
+static int patch_site(uint32_t site, uint32_t plt, uintptr_t fn);
+static void pp_patch(void) {
+    static const uint32_t w[][3] = { { PP_DECIDE, 0x1cacc4, 0x1c3d70 }, { PP_GOAL, 0x1cadc0, 0x1c62f8 }, { PP_MOVE, 0x1caf18, 0x1c7f08 },
+                                     { PP_PARAMS, 0x1cb168, 0x1c9cf4 } };
+    static const uintptr_t f[] = { (uintptr_t)&pp_decide, (uintptr_t)&pp_goal, (uintptr_t)&pp_move, (uintptr_t)&pp_params };
+    for (int i = 0; i < 4; i++) {
+        pp_fn[w[i][0]] = tb + w[i][2];
+        if (!patch_site(w[i][1], w[i][2], f[i]))
+            sceClibPrintf("[ptick] time of %x is not taken\n", (unsigned)w[i][1]);
+    }
+}
+#endif
+
+static void vis_run(uintptr_t self, int32_t *out, const int32_t *max, int32_t *count);
 static void vis_main(uintptr_t self, int32_t *out, const int32_t *max, int32_t *count) {
+#ifndef WARBAND_RELEASE
+    uint32_t t = NOW();
+    vis_run(self, out, max, count);
+    pp_us[PP_SEE] += NOW() - t;
+    pp_n[PP_SEE]++;
+#else
+    vis_run(self, out, max, count);
+#endif
+}
+static void vis_run(uintptr_t self, int32_t *out, const int32_t *max, int32_t *count) {
     int32_t loc[VIS_MAX], lc = 0;
     if (visc_on && vis_c(self, loc, max, &lc)) {
+#ifndef WARBAND_RELEASE
+        if (visidx_chk) {
+            int32_t l2[VIS_MAX], c2 = 0;
+            vis_walk = 1;
+            vis_c(self, l2, max, &c2);
+            vis_walk = 0;
+            vis_calls++;
+            vis_differ += c2 != lc || memcmp(l2, loc, (size_t)c2 * 4);
+        }
+#endif
         for (int i = 0; i < lc; i++)
             out[i] = loc[i];
         *count = lc;
-        if (lc > 0)
+        if (lc > 0 && rdi(vis_smgr + 0x80) < 0)
             *(volatile int64_t *)(basic_game + 0x770) = 1;
         return;
     }
@@ -1214,6 +1563,27 @@ static int patch_site(uint32_t site, uint32_t plt, uintptr_t fn) {
     kuKernelFlushCaches((void *)at, 4);
     return 1;
 }
+int ptick_patch_call(uint32_t site, uint32_t target, uintptr_t fn) {
+    tb = so_mod.text_base;
+    return patch_site(site, target, fn);
+}
+
+/* the instruction at text+site must be "add r1, r2, #1", the next one "ldr r0, [r0]": the first becomes a jump to fn */
+static int step_site(uint32_t site, void (*fn)(void)) {
+    uintptr_t at = tb + site;
+    uint32_t *vn = (uint32_t *)so_mod.patch_head;
+    if (rd32(at) != 0xE2821001u || rd32(at + 4) != 0xE5900000u || !bl_reach(at, (uintptr_t)vn) ||
+        so_mod.patch_head + 8 > so_mod.patch_base + so_mod.patch_size)
+        return 0;
+    so_mod.patch_head += 8;
+    vn[0] = 0xE51FF004; /* ldr pc, [pc, #-4] */
+    vn[1] = (uint32_t)fn;
+    kuKernelFlushCaches(vn, 8);
+    uint32_t w = (bl_to(at, (uintptr_t)vn) & 0x00FFFFFFu) | 0xEA000000u; /* b */
+    kuKernelCpuUnrestrictedMemcpy((void *)at, &w, 4);
+    kuKernelFlushCaches((void *)at, 4);
+    return 1;
+}
 
 /* hitch.c hitch_patch, before Party::tick's hook decision; gtick_ok: Game::tick is hooked (ptk_gtick
  * runs every tick: the label budget's per-tick reset depends on it) */
@@ -1282,8 +1652,25 @@ void ptk_patch(int gtick_ok) {
         if (!cup_orig)
             lb_on = 0;
     }
+    tn_on = tn_on && lb_on;
+    int steps = 0;
+    if (tn_on && !port_flag("noptstep")) {
+        ptk_tick_back = tb + 0x32b59c;
+        ptk_opac_back = tb + 0x32e888;
+        steps = step_site(0x32b598, tn_step);
+        steps += step_site(0x32e884, op_step);
+    }
+#ifndef WARBAND_RELEASE
+    op_chk = port_flag("noptcheck");
+#endif
+    sceClibPrintf("[ptick] parties in turns %s, %d of 2 loops step\n", tn_on ? "on" : "off", steps);
     /* get_visible_parties in C */
     visc_on = !port_flag("novisc");
+    visidx_on = tn_on && !port_flag("novisidx");
+    rest_on = !port_flag("noentrest");
+#ifndef WARBAND_RELEASE
+    visidx_chk = port_flag("visidxcheck");
+#endif
     vis_install();
     sceClibPrintf("[ptick] C78: prefetch %s, set_factor %s, get_quad %s, libm memo %s (%d sites), l2f %s; C79 label "
                   "budget %s\n",
@@ -1292,4 +1679,7 @@ void ptk_patch(int gtick_ok) {
                   l2f_on ? "fast" : "libgcc", lb_on ? "8 labels per Game::tick, nearest/oldest first" : "off");
     sceClibPrintf("[c81] gqidx (get_quad sub-cell index, %dx%d) %s\n", GX_N, GX_N, gx_on ? "on" : "off");
     sceClibPrintf("[c81] visc (get_visible_parties in C) %s\n", visc_on ? "on" : "off");
+#ifndef WARBAND_RELEASE
+    pp_patch();
+#endif
 }

@@ -2171,6 +2171,24 @@ static int pow_ties(NC *c, int k, int64_t a, int f0, int f1, int s0, int mul, in
     return 1;
 }
 
+/* count_parties_of_faction_and_party_type: a walk over every party, 1950 in 1257 AD, up to three times for each of
+ * 43 factions in one hourly trigger. The faction rules nearly all of them out, one read each. */
+static int q_countfp(NC *c, int np, const int64_t *p) {
+    const uint8_t *g = c->g;
+    const int n = ld32(g + G_PCOUNT);
+    int64_t cnt = 0;
+    (void)np;
+    for (int i = 0; i < n; i++) {
+        if (i + 6 < n)
+            __builtin_prefetch(pat(g, i + 6) + P_FAC);
+        const uint8_t *q = pat(g, i);
+        if (ld32(q + P_FAC) == p[0] && ld32(q + P_ACTIVE) == 1 && pslot(q, 0) == p[1])
+            cnt++;
+    }
+    REG_SET(0, cnt);
+    return 1;
+}
+
 #include "nativescr_gen.h"
 #include "nativescr_mod.h"
 

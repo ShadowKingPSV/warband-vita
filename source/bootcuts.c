@@ -98,7 +98,7 @@ static int interesting(const char *n) {
            !strncasecmp(n, "nogov", 5) || !strcasecmp(n, "nosavefast") || !strcasecmp(n, "nomusicfast") ||
            !strcasecmp(n, "nosaveasync") || /* savefast.c background save */
            !strcasecmp(n, "nocjk") || !strcasecmp(n, "nouimainfix") || /* lang.c, vtext.c Chinese */
-           !strcasecmp(n, "nohitch") || !strcasecmp(n, "hitch_ms") || !strcasecmp(n, "noctlcheat") || !strcasecmp(n, "nopropbody") ||
+           !strcasecmp(n, "nohitch") || !strcasecmp(n, "hitch_ms") || !strcasecmp(n, "terrkey") || !strcasecmp(n, "novisidx") || !strcasecmp(n, "visidxcheck") || !strcasecmp(n, "noentrest") || !strcasecmp(n, "nomappath") || !strcasecmp(n, "mappathcheck") || !strcasecmp(n, "terrhead") || !strcasecmp(n, "noctlcheat") || !strcasecmp(n, "nopropbody") ||
            /* modui.c: a module keeps its own game_variables.txt (nomodgv) / presentations.txt (nomodprsnt) */
            !strcasecmp(n, "nomodpack") || !strcasecmp(n, "nomodlist") || /* reimpl/io.c: a mod's folders not listed */
             !strcasecmp(n, "nomodmip") || !strcasecmp(n, "nomodflora") || !strcasecmp(n, "nomodquads") || !strcasecmp(n, "nomodgrid") || /* patch.c: a mod's plant LODs dropped as before */

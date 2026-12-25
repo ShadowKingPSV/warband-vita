@@ -45,6 +45,13 @@ the port.
   `release_hotpath_check.sh` needs no game files either: with VITASDK and the patched vitaGL
   headers it compiles the GL and perfgame wrappers for both configurations and checks that
   RELEASE drops the measurement-only code while the test build keeps it.
+- `mapents_test.sh` compares the world map loops of `source/mapents.c` with the engine's code in the same ARM
+  interpreter, on made-up maps with thousands of objects, some of which stand still for a while (those are
+  skipped until something about them changes). It needs `libMBExpMobile.so` and VITASDK.
+- `mappath_test.sh` compares the way search of `source/mappath.c` with the engine's `get_path_bwn_faces` in the same
+  interpreter, on the `map.txt` of a module: the same ways, step by step. It needs `libMBExpMobile.so` and VITASDK.
+- `send_mod_test.py` runs `tools/mods/send_mod.py` against a small FTP server that behaves like VitaShell's: full card,
+  lost connections, an older version of the mod. It needs nothing else.
 - `fastscr_test.sh` compares `source/fastscr.c` with the engine's own code: it runs `run_aux` of your
   `libMBExpMobile.so` in a small ARM interpreter (`fastscr_host/armemu.c`) and needs that file, the `scripts.txt`
   of the modules to test and VITASDK.

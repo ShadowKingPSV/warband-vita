@@ -71,6 +71,11 @@
  * up his mind instead of one long halt. A call that already waits is not queued again. A loaded game or another
  * module empties the queue (those lords decide at the next round). Off: nolordturns.
  *
+ * The module's other triggers (triggers.txt, modules only): Game::tick's loop 0x32ae30 ticks each of them right after the
+ * simple ones, and in 1257 AD a dozen come due in the same frame once an hour of game time, 20-60 ms. When the simple
+ * triggers and the ones before it have used TG_US of the frame, a trigger is not ticked this time: it keeps its clocks,
+ * stays due, and the next frame goes on with it, in the list's order. None waits more than TG_WAIT frames in a row.
+ *
  * Lines: "[strig] spread from frame F: ..." when a backlog starts, "[strig] spread done ..." when it
  * is empty again (at most 20 lines per minute); hitch.c adds "defer N, backlog B, wait W fr".
  * Off: ux0:data/warband/nostrigspread (the hooks then behave as the engine does).
@@ -106,6 +111,7 @@
 #include "opwidth.h"
 #include "nativescr.h"
 #include "fastscr.h"
+#include "ptick.h"
 
 extern so_module so_mod;
 
@@ -827,6 +833,66 @@ void ss_tick_leave(int managed) {
     }
 }
 
+#define TG_SITE 0x32ae3c /* Game::tick: bl Trigger::tick */
+#define TG_FN   0xadec4
+#define TG_SZ   376
+#define TG_MAX  256
+#define TG_US   10000u
+#define TG_WAIT 20
+static uint8_t tg_w[TG_MAX]; /* frames it has waited */
+static uint32_t tg_t0;
+#ifndef WARBAND_RELEASE
+static uint32_t tg_sum[TG_MAX], tg_most[TG_MAX], tg_put_off;
+void tg_print(void) { /* the ones that took most since the last time */
+    char b[256];
+    unsigned len = 0;
+    b[0] = 0;
+    for (int k = 0; k < 6; k++) {
+        int m = 0;
+        for (int i = 1; i < TG_MAX; i++)
+            if (tg_sum[i] > tg_sum[m])
+                m = i;
+        if (tg_sum[m] < 1000)
+            break;
+        len += (unsigned)sceClibSnprintf(b + len, sizeof(b) - len, " #%d %u us (longest %u)", m, (unsigned)tg_sum[m], (unsigned)tg_most[m]);
+        tg_sum[m] = 0;
+    }
+    if (len)
+        sceClibPrintf("[trig]%s; put off %u times\n", b, (unsigned)tg_put_off);
+    memset(tg_sum, 0, sizeof(tg_sum));
+    memset(tg_most, 0, sizeof(tg_most));
+    tg_put_off = 0;
+}
+#endif
+static void tg_tick(uint8_t *t, int ev) {
+    void (*fn)(uint8_t *, int) = (void (*)(uint8_t *, int))(so_mod.text_base + TG_FN);
+    uint8_t *first = m_list ? *(uint8_t **)(m_list - 8) : NULL; /* game+0x140c0 */
+    uint32_t i = first ? (uint32_t)(t - first) / TG_SZ : TG_MAX, now = sceKernelGetProcessTimeLow();
+    if (i >= TG_MAX) {
+        fn(t, ev);
+        return;
+    }
+    if (!i)
+        tg_t0 = now - (f_no == FRAME() ? f_used_us : 0);
+    if (now - tg_t0 >= TG_US && tg_w[i] < TG_WAIT) {
+        tg_w[i]++;
+#ifndef WARBAND_RELEASE
+        tg_put_off++;
+#endif
+        return;
+    }
+    tg_w[i] = 0;
+    fn(t, ev);
+#ifndef WARBAND_RELEASE
+    now = sceKernelGetProcessTimeLow() - now;
+    hz_us[HZ_TRIG] += now;
+    hz_n[HZ_TRIG]++;
+    tg_sum[i] += now;
+    if (now > tg_most[i])
+        tg_most[i] = now;
+#endif
+}
+
 static uint64_t (*lst_orig)(void *list, void *stream);
 static uint64_t lst_hook(void *list, void *stream) {
     uint64_t r = lst_orig(list, stream);
@@ -881,6 +947,8 @@ void ss_init(int hooks_ok) {
     ss_ret_gtick = so_mod.text_base + 0x32ae0c;
     ss_ret_runaux = so_mod.text_base + 0x1aac50;
     ss_on = 1;
-    sceClibPrintf("[strig] simple trigger spreading on: %u ms per frame, then due triggers wait (nostrigspread)\n",
-                  SS_BUDGET_US / 1000);
+    int port_module_is_native(void); /* modsel.c */
+    int tg = !port_module_is_native() && ptick_patch_call(TG_SITE, TG_FN, (uintptr_t)&tg_tick);
+    sceClibPrintf("[strig] simple trigger spreading on: %u ms per frame, then due triggers wait (nostrigspread)%s\n",
+                  SS_BUDGET_US / 1000, tg ? ", the module's other triggers too" : "");
 }

@@ -22,6 +22,7 @@
 #include <string.h>
 
 #include <so_util/so_util.h>
+#include "mappath.h"
 
 extern so_module so_mod;
 int port_flag(const char *name);
@@ -46,14 +47,71 @@ static party_fn walk_orig;
 static void (*chunk_orig)(void *);
 static int t_face[1024];
 static vec4 t_point[1024];
-static unsigned n_path, n_cut, n_sum, n_max;
+static unsigned n_path, n_cut, n_sum, n_max, n_engine; /* n_engine: searches left to the engine */
+static int map_ok;
+#ifndef WARBAND_RELEASE
+static int map_check;
+static unsigned n_check;
+#endif
+static void (*map_orig)(void *);
+static void map_hook(void *game) { /* Game::init_map 0x30d7e0: the map's faces get their costs */
+    mappath_forget();
+    map_orig(game);
+    mappath_forget();
+}
+#ifndef WARBAND_RELEASE
+#include <psp2/kernel/processmgr.h>
+static unsigned t_us, t_pops, t_max, t_lines;
+void partypath_times(unsigned *us, unsigned *pops, unsigned *most, unsigned *engine, unsigned *checked) { /* since the last call */
+    *us = t_us, *pops = t_pops, *most = t_max, *engine = n_engine, *checked = n_check;
+    t_us = t_pops = t_max = 0;
+}
+#endif
 
+/* the map scene's tick (perfgame.c): the search's copy of the map takes 0.1 s to make. Made here it falls into the
+ * first frame of the map, after a load or a battle, and not into the first steps of a ride. */
+void partypath_warm(uintptr_t scene) {
+    if (map_ok && !mappath_made())
+        mappath_ready(*(uint32_t *)(scene + 0xb8)); /* the scene's manifold, as Party::compute_path takes it (0x1c27fc) */
+}
 static int path_hook(void *mf, int a, int b, int *face, vec4 *point, int *len, void *p5, void *p6, void *p7, void *p8,
                      void *p9) {
     uint8_t *party = (uint8_t *)face - P_FACES;
     *len = 0;
-    int r = path_orig(mf, a, b, t_face, t_point, len, p5, p6, p7, p8, p9);
+#ifndef WARBAND_RELEASE
+    uint32_t t0 = sceKernelGetProcessTimeLow();
+#endif
+    int r = -1;
+    if (map_ok && *(int *)p7 == 0 && *(int *)p8 == 0)
+        r = mappath_find((uint32_t)(uintptr_t)mf, a, b, *(uint8_t *)p9, t_face, (float *)t_point, len, (int *)p5);
+#ifndef WARBAND_RELEASE
+    if (r >= 0 && map_check) { /* test builds: the engine's search must find the same */
+        static int c_face[1024], c_len, c_steps, tell;
+        static vec4 c_point[1024];
+        n_check++;
+        int q = path_orig(mf, a, b, c_face, c_point, &c_len, &c_steps, p6, p7, p8, p9);
+        if ((q != r || c_len != *len || memcmp(c_face, t_face, (size_t)c_len * 4) || memcmp(c_point, t_point, (size_t)c_len * 16)) && tell++ < 20)
+            sceClibPrintf("[path] DIFFERENT: %d -> %d, engine %d length %d steps %d, here %d %d %d\n", a, b, q, c_len, c_steps, r, *len, *(int *)p5);
+    }
+#endif
+    if (r < 0) {
+        n_engine++;
+        r = path_orig(mf, a, b, t_face, t_point, len, p5, p6, p7, p8, p9);
+    }
     int n = *len;
+#ifndef WARBAND_RELEASE
+    t0 = sceKernelGetProcessTimeLow() - t0;
+    t_us += t0;
+    t_pops += (unsigned)*(int *)p5;
+    if (t0 > t_max)
+        t_max = t0;
+    if (t0 > 5000 && t_lines < 400) {
+        t_lines++;
+        const float *pos = (const float *)(party + 0x130);
+        sceClibPrintf("[path] party %d at %d,%d flags %08x: face %d -> %d, %d steps looked at, path %d, r %d, %u us%s\n", *(int *)(party + 8),
+                      (int)pos[0], (int)pos[1], *(unsigned *)(party + 0x230), a, b, *(int *)p5, n, r, t0, *(uint8_t *)p9 ? ", player" : "");
+    }
+#endif
     (void)point;
     n_path++;
     if (n > 0) {
@@ -132,9 +190,17 @@ void partypath_patch(void) {
         kuKernelFlushCaches((void *)(tb + w[i].off), 4);
     }
     walk_orig = (party_fn)make_trampoline(wf, (uintptr_t)&walk_hook, wx);
+    /* the search itself in C (mappath.c); it needs to know when a map is built */
+    static const uint32_t ix[2] = { 0xE92D4FF0, 0xE24DD024 };
+    if (!port_flag("nomappath"))
+        map_orig = (void (*)(void *))make_trampoline(tb + 0x30d7e0, (uintptr_t)&map_hook, ix);
+    map_ok = map_orig != NULL;
+#ifndef WARBAND_RELEASE
+    map_check = port_flag("mappathcheck");
+#endif
     chunk_orig = (void (*)(void *))make_trampoline(cf, (uintptr_t)&chunk_hook, cx);
     if (chunk_orig)
         warband_ph_on(port_flag("ph_canary"));
-    sceClibPrintf("[party] records keep %d path steps%s%s\n", PATH_K, walk_orig ? "" : ", NO WALK HOOK",
-                  chunk_orig ? "" : ", chunks not used");
+    sceClibPrintf("[party] records keep %d path steps%s%s%s\n", PATH_K, walk_orig ? "" : ", NO WALK HOOK",
+                  chunk_orig ? "" : ", chunks not used", map_ok ? ", ways searched in C" : "");
 }

@@ -47,6 +47,7 @@
 #include "strigspread.h"
 #include "longscript.h"
 #include "loadprof.h"
+#include "mapents.h"
 #include "nativescr.h"
 #include "fastscr.h"
 #include <psp2/kernel/processmgr.h>
@@ -2252,6 +2253,17 @@ int pg2_patch_bl(uint32_t site, uint32_t target, uintptr_t fn) {
     kuKernelFlushCaches((void *)at, 4);
     return 1;
 }
+#ifndef WARBAND_RELEASE
+/* the parts of Game::tick for the [gtick] line: Game::update_opacities, the map scene's rglScene::tick (timed in
+ * perfgame.c's stick_hook: it knows the map scene by its return address, so nothing may stand between them) */
+void ptk_parts(char *out, unsigned cap, unsigned ticks); /* ptick.c */
+uint32_t gt_us[2];
+static void gt_opac(uint32_t game, uint32_t dt) {
+    uint32_t t = sceKernelGetProcessTimeLow();
+    ((void (*)(uint32_t, uint32_t))(so_mod.text_base + 0x32dd40))(game, dt);
+    gt_us[0] += sceKernelGetProcessTimeLow() - t;
+}
+#endif
 static int psf_patch_site(uint32_t site, uint32_t plt, uintptr_t fn) {
     return pg2_patch_bl(site, plt, fn);
 }
@@ -2379,6 +2391,11 @@ void perfgame2_patch(void) {
                   psf_on ? "on" : "off");
     void pmap_patch(void);
     pmap_patch(); /* perfmap.c: mraymerge, trkfast */
+    mapents_patch();
+#ifndef WARBAND_RELEASE
+    if (!pg2_patch_bl(0x32b384, 0x32dd40, (uintptr_t)&gt_opac))
+        sceClibPrintf("[gtick] parts not timed\n");
+#endif
 
     uintptr_t vt = so_symbol(&so_mod, "_ZTV19rglStrategic_entity");
     strat_vptr = vt ? vt + 8 : 0;
@@ -2796,6 +2813,41 @@ void perfgame2_line(unsigned fr, unsigned mtick_excl_us) {
     }
     sceClibSnprintf(b + len, cap - len, "\n");
     sceClibPrintf("%s", b);
+    if (mapents_on) {
+        uint32_t m[10];
+        mapents_stats(m);
+        if (m[7] || m[8]) {
+            unsigned f = m[7] ? m[7] : 1;
+            sceClibPrintf("[mapents] per frame: %u entities (%u by the engine's tick, %u at rest), pre %u tick %u re-plot %u us; boxes changed %u, put in the "
+                          "grid again %u; frames %u, engine's %u\n", m[0] / f, m[1] / f, m[9] / f, m[4] / f, m[5] / f, m[6] / f, m[2] / f, m[3] / f, m[7], m[8]);
+        }
+    }
+#ifndef WARBAND_RELEASE
+    {
+        static uint32_t pl, gl, nl;
+        uint32_t n = hz_n[HZ_GTICK] - nl, p = hz_us[HZ_PARTY] - pl, g = hz_us[HZ_GTICK] - gl;
+        nl += n, pl += p, gl += g;
+        if (n)
+            sceClibPrintf("[gtick] per Game::tick: %u us = opacities %u, Party::tick %u, map scene %u, rest %u (%u ticks)\n", g / n,
+                          gt_us[0] / n, p / n, gt_us[1] / n, (g - p - gt_us[0] - gt_us[1]) / n, n);
+        gt_us[0] = gt_us[1] = 0;
+        if (n) {
+            ptk_parts(b, cap, n);
+            sceClibPrintf("%s", b);
+            tg_print();
+        }
+        void partypath_times(unsigned *us, unsigned *pops, unsigned *most, unsigned *engine, unsigned *checked); /* partypath.c */
+        void partypath_stats(unsigned *paths, unsigned *mean, unsigned *longest, unsigned *cut);
+        static unsigned pn;
+        unsigned pc, pm, px_, pcut, pus, pp, pmax, peng, pchk;
+        partypath_stats(&pc, &pm, &px_, &pcut);
+        partypath_times(&pus, &pp, &pmax, &peng, &pchk);
+        if (pc != pn)
+            sceClibPrintf("[path] %u searches, %u us, %u steps looked at, longest %u us; by the engine so far %u, compared %u\n", pc - pn, pus, pp,
+                          pmax, peng, pchk);
+        pn = pc;
+    }
+#endif
 
     uint32_t cn = take(&def_corners, &def_corners_last);
     static uint32_t mr_last;
