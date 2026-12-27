@@ -5,7 +5,9 @@
  * calls to everything outside (particle systems, skeletons, made-up body and entity classes) must be the same ones in
  * the same order with the same arguments, and the cell lists must be whole.
  * In every second world entities with nothing to do may rest (mapents_rest): then what is changed on an entity without
- * its "frame changed" mark gets the port's own mark, and calls that only move a body to where it is are not compared. */
+ * its "frame changed" mark gets the port's own mark, and calls that only move a body to where it is are not compared.
+ * In every third world the scene is a mission's (mission_ents_tick against the engine with replot_h of perfgame2.c): there
+ * the order inside the cells' lists must be the engine's too, and the last entity is deleted and made again at once. */
 #include <math.h>
 #include <setjmp.h>
 #include <stdio.h>
@@ -112,6 +114,8 @@ static uint32_t heap;  /* bump allocator in the world: kept with it */
 static uint32_t fake0; /* first of the made-up functions */
 enum { K_TYPE, K_FRAME, K_MIN, K_MAX, K_PRE, K_TICK, K_REPLOT, K_CHILD, K_BMIN, K_BMAX, K_START, K_N };
 static int restful; /* this world's entities may rest */
+static int mission;
+static uint32_t replot_model(uint32_t e);
 #define MARK(e) (HP((e) + 0x123)[0] = 1)
 static void lg(uint32_t a, uint32_t b, uint32_t c) {
     logh = (logh ^ a ^ (uint64_t)b << 20 ^ (uint64_t)c << 41) * 0x9e3779b97f4a7c15ull;
@@ -149,6 +153,11 @@ static void trap_at(uint32_t off, int n) {
 static int on_trap(cpu_t *c, int n, uint32_t *in) { /* 0: rglParticle_system::tick, 1: rglSkeleton::tick, 2: return_render_target_material,
                                                    * 3: rglScene_map::relocate_body */
     *in = orig[n];
+    if (n == 4) { /* rglStrategic_entity::re_plot_body */
+        c->r[0] = mission ? replot_model(c->r[0]) : 1;
+        c->r[15] = c->r[14];
+        return 1;
+    }
     lg(100 + (uint32_t)n, c->r[0], n == 0 ? R32(c->r[1]) : c->r[1]);
     if (n == 0) {
         lgframe(c->r[2], 0);
@@ -329,6 +338,43 @@ static void make_world(int n) {
     vec(scene + 0x334, rn(4), make_psys);
     W32(HEAP_AT, W + WSZ - 0x80000); /* malloc: the last 512 KB */
 }
+/* perfgame2.c replot_h: 0 when the entity's list already has just the cells of its box */
+static int cell1(float v, float org, float size, int dim) {
+    float s = (v - org) / size;
+    return s != s ? -1 : s <= 0.0f ? 0 : s < (float)(dim - 1) ? (int)s + 1 : dim - 1;
+}
+static uint32_t replot_model(uint32_t e) {
+    uint32_t node = R32(e + 0x14);
+    if (R32(e + 0x2b8) || !node) return 1;
+    int c[4], want, have = 0;
+    for (uint32_t k = 0; k < 4; k++) c[k] = cell1(RF(e + (k < 2 ? 0x9c : 0xac) + 4 * (k & 1)), RF(scene + 0x10 + 4 * (k & 1)), RF(scene + 0x20 + 4 * (k & 1)), k & 1 ? GY : GX);
+    if (c[0] < 0 || c[1] < 0 || c[2] < 0 || c[3] < 0 || c[0] > c[2] || c[1] > c[3]) return 1;
+    want = (c[2] - c[0] + 1) * (c[3] - c[1] + 1);
+    for (; node; node = R32(node)) {
+        int x = (int)R32(node + 8), y = (int)R32(node + 12);
+        if (x < c[0] || x > c[2] || y < c[1] || y > c[3] || R32(R32(node + 4) + 8) != e || ++have > want) return 1;
+    }
+    return have != want;
+}
+/* the last entity is deleted and a new one comes to its address: both copies the same way */
+static void made_again(void) {
+    uint32_t end = R32(scene + 0x94), e, l;
+    if (end - R32(scene + 0x90) < 40 || R32(scene + 0x9c) != R32(scene + 0xa0)) return;
+    e = R32(end - 4);
+    if (R32(e) != cls_strat) return;
+    for (l = R32(e + 0x14); l; l = R32(l)) { /* out of the grid; its nodes are not used again here */
+        uint32_t g = R32(l + 4), nx = R32(g), pv = R32(g + 4);
+        if (pv) W32(pv, nx);
+        else W32(R32(R32(scene + 0x28) + 4 * R32(l + 8)) + 36 * R32(l + 12) + 0x20, nx);
+        if (nx) W32(nx + 4, pv);
+    }
+    W32(e + 0x14, 0);
+    for (uint32_t k = 0; k < 4; k++) RF(e + 0x9c + 4 * k) = rf(-20, 60), RF(e + 0xac + 4 * k) = RF(e + 0x9c + 4 * k) + rf(0, 6);
+    memcpy(HP(e + 0x18), HP(R32(R32(scene + 0x90)) + 0x58), 64); /* the last frame is another one */
+    HP(e + 0x121)[0] = HP(e + 0x122)[0] = HP(e + 0x123)[0] = 0;
+    W32(scene + 0x94, end - 4);
+    W32(R32(scene + 0xa0), e), W32(scene + 0xa0, R32(scene + 0xa0) + 4);
+}
 static int in_scene(uint32_t e) {
     for (int v = 0; v < 2; v++)
         for (uint32_t i = R32(scene + (v ? 0x9c : 0x90)); i < R32(scene + (v ? 0xa0 : 0x94)); i += 4)
@@ -363,6 +409,11 @@ static void change(int t) {
         there_and_back(t);
         return;
     }
+    if (mission && t % 25 >= 12 && t % 3 == 0) { /* quiet ticks between them: some must be at rest */
+        made_again();
+        return;
+    }
+    if (mission && t % 25 >= 12) return;
     uint32_t b = R32(scene + 0x90), n = (R32(scene + 0x94) - b) / 4;
     for (uint32_t i = 0; i < n; i++) {
         uint32_t e = R32(b + 4 * i), k = rn(100), f = e + 0x58;
@@ -424,7 +475,7 @@ static void swap_out(uint8_t *w, uint32_t *g) {
     g[0] = R32(R32(IMG + 0x3d7dc4)), g[1] = R32(R32(IMG + 0x3d7748) + 0xb8);
 }
 #define CX 48
-typedef struct { uint8_t c[NMAX][CX * CX / 8]; } cover;
+typedef struct { uint8_t c[NMAX][CX * CX / 8]; uint64_t order; } cover;
 static cover ca, cb;
 static const char *lists(cover *o) { /* cells per entity, from its own list; checks the cells' lists too */
     static uint32_t seen[NMAX];
@@ -448,7 +499,7 @@ static const char *lists(cover *o) { /* cells per entity, from its own list; che
     for (int x = 0; x < GX; x++)
         for (int y = 0; y < GY; y++)
             for (uint32_t g = R32(R32(R32(scene + 0x28) + 4 * (uint32_t)x) + 36 * (uint32_t)y + 0x20); g; g = R32(g))
-                if (++total2 > 1000000) return "endless cell";
+                if (o->order = (o->order ^ R32(g + 8) ^ (uint64_t)x << 40 ^ (uint64_t)y << 50) * 0x9e3779b97f4a7c15ull, ++total2 > 1000000) return "endless cell";
     return total == total2 ? 0 : "nodes missing";
 }
 static int hide(uint8_t *w) { /* what may differ: where the list nodes are, and the boxes' fourth numbers (never set: stack contents) */
@@ -488,6 +539,7 @@ int main(int argc, char **argv) {
     trap_at(0x2096cc, 1);
     trap_at(0x1f6d60, 2);
     trap_at(0x122710, 3);
+    trap_at(0x203f78, 4);
     cls_strat = symv("_ZTV19rglStrategic_entity") + 8;
     cls_body[0] = symv("_ZTV9rglSphere") + 8;
     cls_body[1] = symv("_ZTV10rglCapsule") + 8;
@@ -505,7 +557,10 @@ int main(int argc, char **argv) {
             make_world(n ? n : 20 + (int)rn(w % 5 ? 120 : NMAX - 20));
             mapents_setup(symv("_ZTV19rglStrategic_entity"), SCRA + 0x100, 1 + (int)rn(8), 1 + (int)rn(5), 1 + (int)rn(4));
             ga[0] = ga[1] = gb[0] = gb[1] = 0;
+            mission = w % 3 == 0;
             restful = mapents_rest = w & 1;
+            if (mission) restful = 1;
+            mapents_forget();
             memcpy(wa, HP(W), WSZ), memcpy(wb, HP(W), WSZ);
         }
         uint64_t la, lb;
@@ -526,7 +581,7 @@ int main(int argc, char **argv) {
         swap_in(wb, gb);
         if (t % 100) change(t);
         logh = 1, logn = 0, insn = 0;
-        mapents_tick(scene, dt, orig_tick);
+        (mission ? mission_ents_tick : mapents_tick)(scene, dt, orig_tick);
         lb = logh, nb = logn, i_c += insn;
         const char *eb = lists(&cb);
         swap_out(wb, gb);
@@ -535,6 +590,7 @@ int main(int argc, char **argv) {
         if (ea) printf("tick %d: the engine's lists: %s\n", t, ea), bad++;
         if (eb) printf("tick %d: lists: %s\n", t, eb), bad++;
         if (la != lb) printf("tick %d: other calls (%u, engine %u)\n", t, nb, na), bad++;
+        if (mission && ca.order != cb.order) printf("tick %d: another order inside the cells\n", t), bad++;
         for (int i = 0; i < n_ent && bad < 5; i++)
             if (memcmp(ca.c[i], cb.c[i], sizeof(ca.c[i]))) printf("tick %d: entity %d is in other cells\n", t, i), bad++;
         static uint8_t *xa, *xb;

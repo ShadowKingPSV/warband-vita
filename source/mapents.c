@@ -9,7 +9,7 @@
  * Here the same loops call the same engine functions with the same arguments in the same order, but
  *  - the lines of the entities ahead are fetched while the current one is worked on (PLD: a hint, no fault, no change);
  *  - rglStrategic_entity::pre_tick 0x203aa4 and tick 0x20363c are written out in C for entities without skeleton,
- *    particle systems, loose bodies and render target (all others go to the engine's function);
+ *    particle systems and render target (all others go to the engine's function);
  *  - the re-plot is left out when the entity still covers the cells it was last put in. Only loop 3 of this function
  *    fills an entity's cell list (rglScene_map::insert_entity 0x201944 has no other caller), with the cells its box
  *    covers, so the box of the last time says what the list holds. perfgame2.c's replot_h does the same by walking
@@ -20,6 +20,15 @@
  * nothing to do. One whose frame did not change, without particles and not attached to another, rests after its tick:
  * one line of it is looked at instead of about twenty, until its frame changes, its party has a tick (E_MARK) or 8
  * ticks have passed. What a tick would have done to it is clear a counter nobody reads (E_SEEN).
+ *
+ * Missions (mission_ents_tick; off: nomisents): the same loops for the 1900-2800 props of a town or a castle, nearly
+ * all of them at rest from the second tick on. Differences:
+ *  - entities with a skeleton are taken out of the grid and put in again in every tick, in the order of the list, as
+ *    the engine and replot_h (perfgame2.c) do it: rglScene_map::get_entities_near_box reads the order inside a cell;
+ *  - entities come and go all the time, also to an address that was in use a moment ago: a new one starts without
+ *    what the table says about the old one;
+ *  - one at rest has a full tick in every 32nd instead of every 8th;
+ *  - the engine's functions that change an entity without its "frame changed" mark set E_MARK (hooks below).
  *
  * extras/scripts/mapents_test.sh runs it against the engine's function on random scenes.
  * Off: ux0:data/warband/nomapents (test builds; the release build always has it on).
@@ -90,6 +99,8 @@ typedef float __attribute__((may_alias)) f32a;
 #define F_MPSYS  0x1de9dc /* rglMesh::tick_particle_systems */
 #define F_MMPSYS 0x1e2208 /* rglMeta_mesh::tick_particle_systems */
 #define F_GROW   0xaf4b0  /* std::vector<rglEntity *>::_M_emplace_back_aux */
+#define F_ORTHO  0x88afc   /* rglMat3::ortogonalize */
+#define F_RELOC  0x122710  /* rglScene_map::relocate_body */
 #define F_BMIN   0xae3ec  /* rglBody_part::box_min: this + 0x24 */
 #define F_BMAX   0xae3f4  /* rglBody_part::box_max: this + 0x34 */
 #define V_STRAT  "_ZTV19rglStrategic_entity"
@@ -107,11 +118,14 @@ static me_ent tab[TAB_MAX] __attribute__((aligned(32)));
 static uint32_t tab_n, tab_scene; /* entries of the last pass, and its scene */
 static uint32_t who[TAB_MAX];     /* the entities of the last pass */
 static uint8_t idle[TAB_MAX];     /* it may rest */
+static uint8_t rowst[TAB_MAX];    /* entdraw.c: what its row is worth */
+me_draw ments = { .who = who, .idle = idle, .state = rowst };
 static uint16_t run[TAB_MAX], todo[TAB_MAX]; /* those with a tick, those whose box changed */
 static uint32_t strat, bmin_fn, bmax_fn, base, g1, g2;
 static uint32_t me_buf[20] __attribute__((aligned(16)));
 static uint32_t tmpf, dtp; /* guest addresses: a frame, the time step */
-int mapents_on, mapents_rest;
+int mapents_on, mapents_rest, mission_ents_on;
+static int rest, mis; /* of this call: entities may rest, a mission's scene */
 static int d1 = 5, d2 = 3, d3 = 2; /* how far ahead: entity, its body and lists, its meshes */
 static uint32_t st_n, st_full, st_todo, st_plot, st_us[3], st_fr, st_eng, st_rest, tick_no;
 
@@ -139,7 +153,7 @@ static int cells(uint32_t s, uint32_t e, uint16_t c[4]) {
 }
 
 /* rglStrategic_entity::tick 0x20363c; the caller has made sure there is no skeleton (+0x2b8), particle system
- * (+0x2a8), loose body (+0x10c) and render target (+0x290). 1: the next tick will find nothing to do either, if
+ * (+0x2a8) and render target (+0x290). 1: the next tick will find nothing to do either, if
  * nothing touches the entity before */
 static int ent_tick(uint32_t e) {
     uint32_t b = R32(e + E_BODY);
@@ -202,6 +216,16 @@ static int ent_tick(uint32_t e) {
     chg = R8(e + E_CHG) || R8(e + E_CHG + 1); /* asked again: the calls above may set it */
     if (chg) {
         uint32_t l = R32(e + E_LIGHT), c;
+        if (R32(e + E_PARTS) != R32(e + E_PARTS + 4)) { /* its loose bodies go with it (0x20392c..0x2039c0) */
+            for (uint32_t i = 0; i < 64; i += 4)
+                W32(tmpf + i, R32(e + E_FRAME + i));
+            CALL(base + F_ORTHO, tmpf, 0, 0, 0);
+            for (uint32_t i = 0; i < (R32(e + E_PARTS + 4) - R32(e + E_PARTS)) >> 2; i++) {
+                uint32_t o = R32(R32(e + E_PARTS) + 4 * i);
+                CALL(R32(R32(o) + 36), o, tmpf, 0, 0);
+                CALL(base + F_RELOC, R32(e + 4), R32(R32(e + E_PARTS) + 4 * i), 0, 0);
+            }
+        }
         if (l)
             for (uint32_t i = 0; i < 16; i += 4)
                 W32(l + 0x24 + i, R32(e + E_FRAME + 48 + i));
@@ -224,7 +248,7 @@ static int ent_tick(uint32_t e) {
         W32(e + E_SEEN, 0);
     if (R32(e + E_USED))
         W32(e + E_USED, 0);
-    if (mapents_rest && R8(e + E_MARK))
+    if (rest && R8(e + E_MARK))
         W8(e + E_MARK, 0);
     return still && !R32(e + E_PARENT);
 }
@@ -309,26 +333,42 @@ static void follow(uint32_t vec, uint32_t n) {
         if (k < tab_n) {
             tab[i] = tab[k];
             idle[i] = (uint8_t)(idle[k] && tab[i].e == e);
+            rowst[i] = k < ments.cap ? rowst[k] : ROW_NONE;
+            if (rowst[i])
+                ments.row[i] = ments.row[k], ments.key[i] = ments.key[k];
             j = k + 1;
         } else
-            tab[i].e = 0, idle[i] = 0;
+            tab[i].e = 0, idle[i] = 0, rowst[i] = ROW_NONE;
     }
     tab_n = i;
 }
 
-static inline int resting(uint32_t i) { return i < tab_n && idle[i] && ((i + tick_no) & 7); }
+static inline int resting(uint32_t i) { return i < tab_n && idle[i] && ((i + tick_no) & (mis ? 31 : 7)); }
 
-/* rglScene::tick(scene, dt) for the map scene; `orig` is the engine's function (its trampoline) */
-void mapents_tick(uint32_t s, uint32_t dt, uint64_t (*orig)(uint32_t, uint32_t)) {
+#if !defined(WARBAND_RELEASE) && !defined(MAPENTS_HOST)
+/* test builds: what the full tick of every 8th pass finds changed on an entity at rest came too late */
+uint32_t ments_late;
+static uint32_t late_sum(uint32_t e) {
+    uint32_t h = 0;
+    for (uint32_t i = E_BMIN; i < E_BMAX + 12; i += 4)
+        h = (h ^ R32(e + i)) * 16777619u;
+    for (uint32_t i = 0; i < 64; i += 4)
+        h = (h ^ R32(e + E_LAST + i)) * 16777619u;
+    return h;
+}
+#endif
+
+/* rglScene::tick(scene, dt); `orig` is the engine's function (its trampoline) */
+static void ents_tick(uint32_t s, uint32_t dt, uint64_t (*orig)(uint32_t, uint32_t)) {
     uint32_t end, it, i, k, m = 0, nt = 0, n, vec;
     if (!strat || R32(s + S_ENTS + 4) - R32(s + S_ENTS) + R32(s + S_PEND + 4) - R32(s + S_PEND) > 4 * (TAB_MAX - 64)) {
-        tab_n = 0;
+        tab_n = ments.n = 0;
         st_eng++;
         orig(s, dt);
         return;
     }
     if (tab_scene != s)
-        tab_scene = s, tab_n = 0;
+        tab_scene = s, tab_n = ments.n = 0;
     W32(dtp, dt);
     tick_no++;
 #ifndef WARBAND_RELEASE
@@ -344,12 +384,15 @@ void mapents_tick(uint32_t s, uint32_t dt, uint64_t (*orig)(uint32_t, uint32_t))
             W32(at, R32(it));
             W32(s + S_ENTS + 4, at + 4);
         }
+        at = (R32(s + S_ENTS + 4) - R32(s + S_ENTS)) / 4 - 1;
+        if (at < TAB_MAX)
+            tab[at].e = who[at] = 0, idle[at] = 0, rowst[at] = ROW_NONE; /* the last one before it may have been at the same address */
     }
     if (R32(s + S_PEND + 4) != R32(s + S_PEND))
         W32(s + S_PEND + 4, R32(s + S_PEND));
     vec = R32(s + S_ENTS), end = R32(s + S_ENTS + 4);
     follow(vec, (end - vec) >> 2);
-    if (!mapents_rest)
+    if (!rest)
         memset(idle, 0, sizeof(idle));
     for (it = vec, i = 0; it < end; it += 4, i++) { /* 0x2016e0 */
         if (it + 32 < end) {
@@ -372,6 +415,7 @@ void mapents_tick(uint32_t s, uint32_t dt, uint64_t (*orig)(uint32_t, uint32_t))
         CALL(R32(vt + 36), e, dtp, 0, 0);
         end = R32(s + S_ENTS + 4);
     }
+    vec = R32(s + S_ENTS), end = R32(s + S_ENTS + 4);
     uint32_t seen = i; /* those that came in during the loop below follow after run[] */
     st_rest += i - m;
 #ifndef WARBAND_RELEASE
@@ -389,10 +433,20 @@ void mapents_tick(uint32_t s, uint32_t dt, uint64_t (*orig)(uint32_t, uint32_t))
             pf_meshes(R32(vec + 4 * a));
         uint32_t e = R32(vec + 4 * i);
         int still = 0;
-        if (R32(e) == strat && !R32(e + E_SKEL) && R32(e + E_PSYS) == R32(e + E_PSYS + 4) &&
-            R32(e + E_PARTS) == R32(e + E_PARTS + 4) && !R32(e + E_RT))
+        if (i < TAB_MAX && R32(e + E_FLAGS) >> 8)
+            rowst[i] = ROW_NONE;
+        if (R32(e) == strat && !R32(e + E_SKEL) && R32(e + E_PSYS) == R32(e + E_PSYS + 4) && !R32(e + E_RT))
+        {
+#if !defined(WARBAND_RELEASE) && !defined(MAPENTS_HOST)
+            int was = i < tab_n && idle[i] && !(R32(e + E_FLAGS) >> 8);
+            uint32_t h = was ? late_sum(e) : 0;
+#endif
             still = ent_tick(e);
-        else {
+#if !defined(WARBAND_RELEASE) && !defined(MAPENTS_HOST)
+            if (was && h != late_sum(e) && ments_late++ < 20)
+                sceClibPrintf("[mapents] entity %u changed without a mark\n", (unsigned)R32(e + 8));
+#endif
+        } else {
             st_full++;
             CALL(R32(R32(e) + 32), e, dt, 0, 0);
             end = R32(s + S_ENTS + 4);
@@ -400,17 +454,21 @@ void mapents_tick(uint32_t s, uint32_t dt, uint64_t (*orig)(uint32_t, uint32_t))
         /* its own tick is the last thing to change its box: what loop 3 will find */
         if (i < TAB_MAX) {
             me_ent *q = &tab[i];
-            idle[i] = (uint8_t)(still && mapents_rest);
+            idle[i] = (uint8_t)(still && rest);
+            if (!idle[i])
+                rowst[i] = ROW_NONE;
             if (i < tab_n && q->e == e && R32(e + E_NODES) && q->box[0] == R32(e + E_BMIN) && q->box[1] == R32(e + E_BMIN + 4) &&
                 q->box[2] == R32(e + E_BMAX) && q->box[3] == R32(e + E_BMAX + 4))
                 continue;
             idle[i] = 0; /* not before it is in the grid as it should be */
+            rowst[i] = ROW_NONE;
             todo[nt++] = (uint16_t)i;
         }
     }
 #ifndef WARBAND_RELEASE
     t1 = NOW(), st_us[1] += t1 - t0, t0 = t1;
 #endif
+    vec = R32(s + S_ENTS), end = R32(s + S_ENTS + 4);
     n = (end - vec) >> 2;
     st_todo += nt;
     for (k = 0;; k++) { /* 0x201740 */
@@ -420,7 +478,7 @@ void mapents_tick(uint32_t s, uint32_t dt, uint64_t (*orig)(uint32_t, uint32_t))
         uint32_t e = R32(vec + 4 * i), vt = R32(e);
         me_ent *q = i < TAB_MAX ? &tab[i] : 0;
         uint16_t c[4];
-        int known = q && vt == strat && cells(s, e, c), same = 0;
+        int known = q && vt == strat && !(mis && R32(e + E_SKEL)) && cells(s, e, c), same = 0;
         if (known && i < tab_n && q->e == e && R32(e + E_NODES) && !memcmp(q->c, c, sizeof(c)))
             same = 1;
         if (!same && CALL(R32(vt + 52), e, 0, 0, 0) == 1) {
@@ -437,6 +495,8 @@ void mapents_tick(uint32_t s, uint32_t dt, uint64_t (*orig)(uint32_t, uint32_t))
     }
     tab_n = n < TAB_MAX ? n : TAB_MAX;
     memcpy(who, PA(vec), 4 * tab_n);
+    ments.n = rest ? tab_n : 0;
+    ments.scene = s;
     st_n += n;
     st_fr++;
 #ifndef WARBAND_RELEASE
@@ -447,6 +507,25 @@ void mapents_tick(uint32_t s, uint32_t dt, uint64_t (*orig)(uint32_t, uint32_t))
     W32(s + S_ENTS + 4, vec);
     orig(s, dt);
     W32(s + S_ENTS + 4, end);
+}
+
+void mapents_tick(uint32_t s, uint32_t dt, uint64_t (*orig)(uint32_t, uint32_t)) {
+    rest = mapents_rest;
+    mis = 0;
+    ents_tick(s, dt, orig);
+}
+void mission_ents_tick(uint32_t s, uint32_t dt, uint64_t (*orig)(uint32_t, uint32_t)) {
+    rest = mis = 1;
+    ents_tick(s, dt, orig);
+}
+void mapents_forget(void) {
+    tab_n = tab_scene = ments.n = 0;
+#if !defined(WARBAND_RELEASE) && !defined(MAPENTS_HOST)
+    if (ments_late)
+        sceClibPrintf("[mapents] %u found changed without a mark in the last scene\n", (unsigned)ments_late);
+    ments_late = 0;
+#endif
+    memset(rowst, ROW_NONE, sizeof(rowst));
 }
 
 /* entities, given to the engine's tick, boxes looked at, put in the grid again, us of the 3 loops, frames, engine frames,
@@ -474,6 +553,20 @@ void mapents_setup(uint32_t vtable, uint32_t buf, int a, int b, int c) {
 }
 
 #ifndef MAPENTS_HOST
+int port_flag(const char *name); /* bootcuts.c */
+uintptr_t make_trampoline(uintptr_t fn, uintptr_t hook, const uint32_t expect[2]); /* patch.c */
+/* Functions that change an entity and leave its "frame changed" mark alone: set_initial_frame, .._and_scale,
+ * add_/clear_/stop_particle_systems, add_mesh, add_meta_mesh, clear_meshes, add_static_body_part. They mark it first,
+ * then the engine's function runs with every register and the stack as it was. */
+#define W_N 9
+static uintptr_t wake_o[W_N];
+#define WAKE(n)                                                                                  \
+    __attribute__((naked, target("arm"))) static void wake##n(void) {                            \
+        __asm__ volatile("mov ip, #1\n strb ip, [r0, #0x123]\n"                                  \
+                         "movw ip, #:lower16:%c0\n movt ip, #:upper16:%c0\n ldr pc, [ip, %1]"    \
+                         :: "i"(wake_o), "i"(4 * n));                                            \
+    }
+WAKE(0) WAKE(1) WAKE(2) WAKE(3) WAKE(4) WAKE(5) WAKE(6) WAKE(7) WAKE(8)
 void mapents_patch(void) {
     int a = 0, b = 0, c = 0;
     if (dev_file(DATA_PATH "nomapents"))
@@ -488,6 +581,21 @@ void mapents_patch(void) {
 #endif
     mapents_setup((uint32_t)so_symbol(&so_mod, V_STRAT), 0, a, b, c);
     mapents_on = strat != 0;
+    if (strat && !port_flag("nomisents")) {
+        static const uint32_t at[W_N] = { 0x1d9824, 0x1d98ac, 0x204194, 0x20427c, 0x2042e4, 0xdd3c4, 0xe8ef8, 0x1d9774, 0x20437c };
+        static const uint32_t ex[W_N][2] = {
+            { 0xe2812020, 0xe2813010 }, { 0xe92d41f0, 0xe1a08000 }, { 0xe92d47f0, 0xe1a0a000 }, { 0xe92d4070, 0xe1a04000 },
+            { 0xe59032a8, 0xe59012ac }, { 0xe92d47f0, 0xe1a0a000 }, { 0xe92d47f0, 0xe1a0a000 }, { 0xe92d4070, 0xe1a04000 },
+            { 0xe92d47f0, 0xe1a0a000 } };
+        static const uintptr_t hook[W_N] = { (uintptr_t)&wake0, (uintptr_t)&wake1, (uintptr_t)&wake2, (uintptr_t)&wake3, (uintptr_t)&wake4,
+                                             (uintptr_t)&wake5, (uintptr_t)&wake6, (uintptr_t)&wake7, (uintptr_t)&wake8 };
+        int ok = 0;
+        for (int i = 0; i < W_N; i++)
+            ok += (wake_o[i] = make_trampoline(so_mod.text_base + at[i], hook[i], ex[i])) != 0;
+        mission_ents_on = ok == W_N;
+        if (!mission_ents_on)
+            sceClibPrintf("[mapents] missions: %d of %d hooks\n", ok, W_N);
+    }
     sceClibPrintf("[mapents] map entity loops in C: %s (%d %d %d)\n", mapents_on ? "on" : "no vtable", d1, d2, d3);
 }
 #endif

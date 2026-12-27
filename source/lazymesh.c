@@ -29,6 +29,7 @@
  *   morph keys, vertex groups"; off: noskinout).
  */
 #include <kubridge.h>
+#include "meshlod.h"
 #include "devflag.h" /* release build: switch files */
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
@@ -38,9 +39,11 @@
 #include <so_util/so_util.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include "loadprof.h"
 #include "portlock.h"
+#include "ptick.h"
 
 /* xxHash from vitaGL, all static here; optimized even in Debug builds. */
 #pragma GCC push_options
@@ -97,7 +100,7 @@ static const char *cache_path(int i);
 typedef struct {
     uint8_t *mesh;                /* NULL: free slot, (uint8_t *)1: deleted */
     uint16_t ent;                 /* index into ents */
-    uint8_t gamma;
+    uint8_t gamma : 1, faces : 1; /* faces: the mesh has its faces although its data is on the card (streaming, below) */
     uint8_t lod;                  /* far LOD mesh (.lod3/.lod4, patch.c): counted apart */
 } lazy_rec;
 
@@ -1104,6 +1107,7 @@ void lazymesh_evict_ex(uint8_t *mesh, uint32_t min, int lod) {
     r->mesh = mesh;
     r->ent = (uint16_t)e;
     r->gamma = 0;
+    r->faces = 0;
     r->lod = lod ? 1 : 0;
     if (lod) {
         stat_lod_n++;
@@ -1512,8 +1516,94 @@ static volatile uint32_t pfs_hit, pfs_hit_b;
 
 /* c87.c c87_fb_after: reloads that left a mesh empty (any thread) */
 volatile uint32_t lz_reload_fail_n;
+extern volatile int warband_no_wait_tid; /* warband.c: this thread's failed requests do not wait for relief */
+extern uint32_t vgl_framecount;              /* vitaGL gxm.c */
+static uint32_t lz_undrawn_n, lz_quick_n; /* copies left out of a frame; requests refused without a search */
 
+static uint32_t lz_faces_n; /* records with the faces flag */
 /* Brings the data of one mesh back. Returns 1 if the mesh was lazy. */
+/* Streamed scenes (stream_pass): the models are read, checked and unpacked on their own thread, each into its own newlib
+ * blocks (8 MB are free in a big town, but no 1 MB in one piece). The drawing thread asks for the nearest missing ones,
+ * goes on without them and takes them in a later frame. Off: nostread. */
+#define SR_KB       768
+#define SR_MAX      48
+static struct { uint32_t len; void *buf[4]; uint16_t ent; int8_t rc; } sr_job[SR_MAX];
+static unsigned sr_n;                       /* the drawing thread's while sr_st != SR_READING */
+enum { SR_IDLE, SR_READING, SR_READY };
+#define SR_NOMEM    2 /* sr_job.rc */
+static volatile int sr_st;
+static SceUID sr_sema = -1;
+static volatile int sr_ok, sr_tid;          /* sr_tid: the drawing thread while it takes models */
+static uint32_t sr_jobs, sr_kb, sr_us, sr_failed, sr_unused;
+extern volatile int warband_stream_tid;     /* warband.c: warband_alloc_soft serves this thread in spill mode too */
+
+static int sr_find(unsigned ent) {
+    for (unsigned i = 0; i < sr_n; i++)
+        if (sr_job[i].ent == ent)
+            return (int)i;
+    return -1;
+}
+
+/* 1: buf is filled; -1: the reader found no memory for it, waiting included; 0: not here */
+static int sr_take(unsigned ent, void *buf[4]) {
+    if (!sr_tid || sr_st != SR_READY || sr_tid != sceKernelGetThreadId())
+        return 0;
+    int i = sr_find(ent);
+    if (i < 0 || sr_job[i].rc != 1)
+        return i >= 0 && sr_job[i].rc == SR_NOMEM ? -1 : 0;
+    for (int k = 0; k < 4; k++)
+        buf[k] = sr_job[i].buf[k], sr_job[i].buf[k] = NULL;
+    sr_job[i].rc = 0;
+    return 1;
+}
+
+/* drawing thread, sr_st != SR_READING: what nobody took goes back */
+static void sr_clear(void) {
+    for (unsigned i = 0; i < sr_n; i++) {
+        if (sr_job[i].rc != 1)
+            continue;
+        sr_unused++;
+        for (int k = 0; k < 4; k++)
+            if (sr_job[i].buf[k])
+                free_warband(sr_job[i].buf[k]);
+        sr_job[i].rc = 0;
+    }
+    sr_n = 0;
+    sr_st = SR_IDLE;
+}
+
+static int sr_thread(SceSize args, void *argp) {
+    (void)args;
+    (void)argp;
+    wd_register("lz_stream");
+    warband_stream_tid = sceKernelGetThreadId();
+    for (;;) {
+        if (sceKernelWaitSema(sr_sema, 1, NULL) < 0) {
+            sceKernelDelayThread(100000);
+            continue;
+        }
+        uint32_t t0 = sceKernelGetProcessTimeLow();
+        for (unsigned i = 0; i < sr_n; i++) {
+            /* -1: the drawing thread reads this one itself */
+            sr_job[i].rc = (int8_t)entry_read(&ents[sr_job[i].ent], sr_job[i].buf, 1, 0, NULL);
+            if (!sr_job[i].rc) /* newlib in pieces: the spill, as the drawing thread would */
+                sr_job[i].rc = (int8_t)entry_read(&ents[sr_job[i].ent], sr_job[i].buf, 0, 0, NULL);
+            if (sr_job[i].rc == 1) {
+                sr_kb += sr_job[i].len >> 10;
+            } else {
+                sr_failed++;
+                if (!sr_job[i].rc)
+                    sr_job[i].rc = SR_NOMEM;
+            }
+        }
+        sr_us += sceKernelGetProcessTimeLow() - t0;
+        sr_jobs++;
+        __sync_synchronize();
+        sr_st = SR_READY;
+    }
+    return 0;
+}
+
 static int reload_one(uint8_t *mesh) {
     uint32_t hz_t0 = sceKernelGetProcessTimeLow();
     lazy_rec *r = find(mesh, 0);
@@ -1528,6 +1618,18 @@ static int reload_one(uint8_t *mesh) {
     int lpw = lp_win;
     lzr_t lt = { 0, 0, 0, 0 };
     int from_pf = pf_take(r->ent, buf);
+    if (!from_pf)
+        from_pf = sr_take(r->ent, buf);
+    /* The drawing thread in a streamed scene: every request that fails searches all the full pools, 25-70 ms, and the
+     * copies of one house asked several times a frame (1257 AD's Jerusalem: 7 fps). A size that found nothing is not
+     * asked for again for some frames. */
+    static uint32_t no_len, no_frame;
+    int quick = warband_no_wait_tid && warband_no_wait_tid == sceKernelGetThreadId();
+    if (from_pf < 0 || (quick && !from_pf && no_len && total >= no_len && vgl_framecount - no_frame < 12)) {
+        lz_reload_fail_n++;
+        lz_quick_n++;
+        return 0;
+    }
     if (from_pf) {
         pfs_hit++;
         pfs_hit_b += total;
@@ -1536,6 +1638,10 @@ static int reload_one(uint8_t *mesh) {
         if (rc == 0) {
             lz_reload_fail_n++;
             sceClibPrintf("[lazy] reload failed (%u bytes), mesh %p stays empty\n", total, mesh);
+            if (quick) {
+                no_len = total;
+                no_frame = vgl_framecount;
+            }
             return 0;
         }
         if (rc < 0) {
@@ -1567,13 +1673,22 @@ static int reload_one(uint8_t *mesh) {
     for (int k = 0; k < 3; k++) {
         int i = order[k];
         void **v = (void **)(mesh + vec_off[i]);
-        if (i == 2)
+        if (i == 2) {
             __sync_synchronize();
+            if (r->faces) { /* streaming: they are there already, someone may be reading them */
+                if (buf[2])
+                    free_warband(buf[2]);
+                break;
+            }
+        }
         v[0] = buf[i];
         v[1] = v[2] = buf[i] ? (uint8_t *)buf[i] + c->sz[i] : NULL;
     }
     xt_ext_live -= (uint32_t)c->ext4 << 2;
     int gamma = r->gamma;
+    if (r->faces)
+        lz_faces_n--;
+    r->faces = 0;
     if (r->lod) {
         stat_lod_rel_n++;
         stat_lod_rel_bytes += total;
@@ -1643,6 +1758,16 @@ void lazymesh_epoch_tick(void) {
 }
 
 #include "memgov.h"
+static void faces_drop(lazy_rec *r) {
+    void **v = (void **)(r->mesh + OFF_VEC2);
+    void *q = v[0];
+    v[0] = v[1] = v[2] = NULL;
+    __sync_synchronize();
+    if (q)
+        free_warband(q);
+    r->faces = 0;
+    lz_faces_n--;
+}
 /* mission bit 0 clear: G1; set: inside a mission (memgov relief), meshes seen in the last 2 epochs
  * stay. Bit 1 (LZ_REEVICT_KEEP_LOD): far LOD meshes (.lod3/.lod4) stay resident. */
 int lazymesh_reevict(lazy_reevict_t *o, int flags) {
@@ -1652,6 +1777,12 @@ int lazymesh_reevict(lazy_reevict_t *o, int flags) {
         return 0;
     uint32_t t0 = sceKernelGetProcessTimeLow();
     plk_lock(&lz_mutex, PLK_LZ);
+    for (unsigned i = 0; lz_faces_n && !(flags & LZ_REEVICT_SHADE) && i < TABLE_SIZE; i++) {
+        lazy_rec *r = &table[i];
+        if (!r->mesh || r->mesh == (uint8_t *)1 || !r->faces || (mission && lz_recent(r->mesh, 2)))
+            continue;
+        faces_drop(r);
+    }
     for (unsigned i = 0; i < REL_SIZE; i++) {
         rel_rec *x = &rel[i];
         uint8_t *mesh = x->mesh;
@@ -1709,7 +1840,8 @@ int lazymesh_reevict(lazy_reevict_t *o, int flags) {
             continue;
         r->mesh = mesh;
         r->ent = x->ent;
-        r->gamma = (uint8_t)regamma;
+        r->gamma = regamma != 0;
+        r->faces = 0;
         r->lod = x->lod;
         mesh_strip(mesh, &im);
         xt_ext_live += im.ext;
@@ -2193,12 +2325,13 @@ static inline void sh_clean(uint8_t *m) {
     *(uint32_t *)(m + 0x20c) = *(uint32_t *)(m + 0x208);
     *(uint32_t *)(m + 0x204) = *(uint32_t *)(m + 0x200);
 }
-/* Under lz_mutex, GL thread. 1: the mesh has the buffer of an equal copy now. */
-static int sh_join(uint8_t *m, sh_blob *b, uint32_t lay) {
+/* Under lz_mutex, GL thread. 1: the mesh has the buffer of an equal copy now; *drop: the one it had (made before the
+ * first of them, or left on vitaGL's stand-in when there was no memory). */
+static int sh_join(uint8_t *m, sh_blob *b, uint32_t lay, uint32_t *drop) {
     sh_grp k;
     if (b->grp && sh_g[b->grp - 1].lay != lay)
         sh_leave(m, b); /* another shader: another buffer */
-    if (b->grp || *(uint32_t *)(m + 0x214) || !sh_gkey(b, lay, &k))
+    if (b->grp || !sh_gkey(b, lay, &k))
         return 0;
     for (unsigned i = 0; i < sizeof(sh_g) / sizeof(sh_g[0]); i++) {
         sh_grp *g = &sh_g[i];
@@ -2207,6 +2340,7 @@ static int sh_join(uint8_t *m, sh_blob *b, uint32_t lay) {
             continue;
         g->refs++;
         b->grp = (uint8_t)(i + 1);
+        *drop = *(uint32_t *)(m + 0x214);
         *(uint32_t *)(m + 0x21c) = b->n;
         *(uint32_t *)(m + 0x214) = g->id;
         sh_clean(m);
@@ -2230,19 +2364,22 @@ static void sh_found(uint8_t *m, sh_blob *b, uint32_t lay) { /* its new buffer i
 }
 
 /* GL thread, in fill_buffers_hook: what fill_buffers does for a vertex buffer (0x1ed80c..0x1ed9a8). On
- * failure the mesh is left as it is: the engine makes an empty buffer and c87_fb_after marks it for
- * another try. */
-static void sh_upload(uint8_t *rend, uint8_t *m) {
+ * failure the mesh is left as it is, still dirty, and fb_core takes its record out of the queue. The engine must not
+ * see it: it deletes a static mesh's old buffer first (0x1ed878), and this one may be shared (sh_join). The others of
+ * the group then drew from whatever mesh got the same id next (big flat triangles all over 1257 AD's Jerusalem), and
+ * the second copy deleted it again: heap broken, crash in glDeleteBuffers.
+ * Returns 1 if the engine is to handle the mesh. */
+static int sh_upload(uint8_t *rend, uint8_t *m) {
     const uint8_t *mat = *(const uint8_t **)(m + OFF_MAT);
     const uint8_t *sh = mat ? mat_shader(mat) : NULL;
     if (!sh)
-        return;
+        return 0;
     uint32_t sf = *(const uint32_t *)(sh + 0xa0), fl = 0x02000053;
     if (sf & 0x20000000) { /* 0x1ed90c */
         if (sf >> 31) {    /* a layout with skin weights: not made here */
             sh_full(m);
             sh_detach(m);
-            return;
+            return !sh_empty(m);
         }
         if (sf & 0x40000000)
             fl = 0x02000153;
@@ -2250,15 +2387,18 @@ static void sh_upload(uint8_t *rend, uint8_t *m) {
     uint32_t lay = sh_layout(mat);
     plk_lock(&lz_mutex, PLK_LZ);
     sh_rec *r = sh_find(m);
-    if (!r) {
+    if (!r) { /* a copy of an empty mesh */
         plk_unlock(&lz_mutex, PLK_LZ);
-        return;
+        return 1;
     }
     sh_blob *b = r->b;
-    if (sh_join(m, b, lay)) {
+    uint32_t drop = 0;
+    if (sh_join(m, b, lay, &drop)) {
         sh_join_kb += (b->n * (fl & 0x100 ? 64 : 40)) >> 10;
         plk_unlock(&lz_mutex, PLK_LZ);
-        return;
+        if (drop)
+            glDeleteBuffers_mt(1, &drop);
+        return 0;
     }
     int shared = b->grp != 0; /* sent again: same id for all of the group */
     const uint8_t *base = sh_base(b); /* stays: re-eviction closes the GL gate first */
@@ -2275,7 +2415,7 @@ static void sh_upload(uint8_t *rend, uint8_t *m) {
                           base ? "no memory" : "base not available", (unsigned)(bytes >> 10));
         lz_reload_fail_n++;
         sh_release(b);
-        return;
+        return 0;
     }
     uint64_t s8[0x310 / 8]; /* stand-in mesh: the copy's material, the base's data */
     uint8_t *s = (uint8_t *)s8;
@@ -2311,6 +2451,7 @@ static void sh_upload(uint8_t *rend, uint8_t *m) {
     c87_bd_regs[0] = (uint32_t)(uintptr_t)m;
     c87_bd_regs[2] = (uint32_t)(so_mod.text_base + 0x1ed994);
     glBufferData_mt(0x8892, (int)bytes, buf, *(uint32_t *)(m + 0x208) == 1 ? 0x88E8 : 0x88E4);
+    c87_bd_regs[2] = 0;
     sh_clean(m);
     if (tmp)
         free_warband(tmp);
@@ -2321,6 +2462,7 @@ static void sh_upload(uint8_t *rend, uint8_t *m) {
     sh_release(b);
     sh_vb_n++;
     sh_vb_kb += bytes >> 10;
+    return 0;
 }
 
 /* End of a scene's setup. Each copy with colours per corner needs a vertex buffer of its own: 1257 AD's London has
@@ -2410,6 +2552,60 @@ void lazymesh_shade_budget(uint32_t budget_kb) {
     if (was > 1u << 20 || models)
         sceClibPrintf("[shadeout] copies with colours per corner ask %u KB of buffers, room for %u KB: %u copies of %u models lit like the "
                       "model (%u could not), %u KB stay\n", was >> 10, budget_kb, copies, models, left, total >> 10);
+}
+
+/* memgov.c idle_release, the GL thread kept out: the copies' buffers not drawn since keep_since go, the longest idle
+ * first, until about want bytes. The next draw makes them again (sh_upload). */
+uint32_t c87_buf_idle(uint32_t id, uint32_t keep_since); /* c87.c: bytes, 0 if drawn since */
+uint32_t lazymesh_shade_idle(uint32_t now, uint32_t frames, uint32_t want, unsigned *count) {
+    static const uint8_t times[3] = { 8, 3, 1 };
+    uint32_t got = 0;
+    *count = 0;
+    if (!sh_n)
+        return 0;
+    plk_lock(&lz_mutex, PLK_LZ);
+    for (int pass = 0; pass < 3 && got < want; pass++) {
+        uint32_t since = now - frames * times[pass];
+        uint8_t gone[sizeof(sh_g) / sizeof(sh_g[0]) + 1];
+        memset(gone, 0, sizeof(gone));
+        for (unsigned i = 0; i < SH_SIZE; i++) { /* a shared buffer with a full or busy copy stays */
+            sh_rec *r = &sh_tab[i];
+            if (r->mesh && r->mesh != (uint8_t *)1 && r->b->grp && (r->b->full || r->b->busy))
+                gone[r->b->grp] = 2;
+        }
+        for (unsigned i = 0; i < SH_SIZE; i++) {
+            sh_rec *r = &sh_tab[i];
+            uint8_t *m = r->mesh;
+            if (!m || m == (uint8_t *)1 || r->b->full || r->b->busy)
+                continue;
+            uint32_t *id = (uint32_t *)(m + 0x214);
+            unsigned g = r->b->grp;
+            if (!*id || (g && gone[g] == 2))
+                continue;
+            if (!g || !gone[g]) {
+                uint32_t b = got < want ? c87_buf_idle(*id, since) : 0;
+                if (!b) {
+                    if (g)
+                        gone[g] = 2;
+                    continue;
+                }
+                uint32_t del = *id;
+                glDeleteBuffers_mt(1, &del); /* queued: after the next swap */
+                got += b;
+                ++*count;
+            }
+            if (g) {
+                gone[g] = 1;
+                r->b->grp = 0;
+                sh_g[g - 1].refs = 0;
+            }
+            *id = 0;
+            *(uint32_t *)(m + 0x21c) = 0;
+            m[0x210] = 1;
+        }
+    }
+    plk_unlock(&lz_mutex, PLK_LZ);
+    return got;
 }
 
 /* A mesh goes: its record with it. Under lz_mutex. */
@@ -2563,6 +2759,9 @@ void lazymesh_forget(uint8_t *mesh) {
         stat_live -= ent_hot(c) >> 10;
         xt_ext_live -= (uint32_t)c->ext4 << 2;
         xt_cold_live -= ent_cold(c);
+        if (r->faces) /* the engine frees them with the mesh */
+            lz_faces_n--;
+        r->faces = 0;
         r->mesh = (uint8_t *)1;
         lazy_count--;
     }
@@ -3144,6 +3343,11 @@ static void pf_init(void) {
         SceUID th = pf_sema >= 0 ? sceKernelCreateThread("lz_prefetch", pf_thread, PF_PRIO, 0x4000, 0, 0, NULL) : -1;
         pf_ok = th >= 0 && sceKernelStartThread(th, 0, NULL) >= 0;
     }
+    if (!port_flag("nostread")) {
+        sr_sema = sceKernelCreateSema("lz_stream", 0, 0, 1, NULL);
+        SceUID th = sr_sema >= 0 ? sceKernelCreateThread("lz_stream", sr_thread, 159, 0x4000, 0, 0, NULL) : -1;
+        sr_ok = th >= 0 && sceKernelStartThread(th, 0, NULL) >= 0;
+    }
     sceClibPrintf("[lzpf] C48: one pread per mesh %s, prefetch worker %s, far LOD kept at G1 %s; C48c: gamma "
                   "meshes re-evicted %s\n",
                   lz_one_on ? "on" : "off (nolzone)", pf_ok ? "on" : pf_on ? "FAILED" : "off (nolzpf)",
@@ -3438,14 +3642,623 @@ void lazymesh_stage_stats(uint32_t *cap_kb, uint32_t *need_max_kb, uint32_t *tem
 volatile uint32_t lz_fb_us, lz_fb_scan_us, lz_fb_n, lz_fb_recs;
 uint32_t c87_fb_before(uint8_t *rend, const unsigned *count);               /* c87.c: C stand-in retries */
 void c87_fb_after(uint8_t *rend, const unsigned *count, uint32_t token);
+/* ---- streaming of very big scenes ---------------------------------------------------------------
+ * A drawn mesh used to keep its corners and vertices in RAM although only its GPU buffers and its faces
+ * (their number is the draw's) are read from then on. 1257 AD's Antioch: the first frame brought all
+ * 16 MB of the scene's models at once and nothing was left for the buffers, no building was drawn.
+ * In a mod's big scene (memgov.c) instead:
+ * - rglMesh::render needs only the faces of a mesh on the card: they alone are read (lz_faces_load).
+ * - fill_buffers gets the meshes whose buffers are to be made in small batches (stream_pass, one queue
+ *   with the batch's records and without the second pass, which the full call does); after each batch
+ *   the meshes go back to the card, only their faces stay (lazy_rec.faces).
+ * - The pre-scan of the full call then skips meshes with clean buffers.
+ * Anything else that asks for the data (lazymesh_need) reloads it as always. Meshes with skin weights or
+ * keys, changed ones and those used on the map keep the old way. Off: nostream. */
+#define ST_BATCH_KB 1536
+#define ST_MAX      4096
+#define ST_LOADS    6             /* a mesh streamed more often in one scene stays in RAM, */
+#define ST_OFTEN_KB 2048          /* as long as these are no more than this */
+static uint32_t st_often_kb;
+static volatile int lz_stream;
+extern volatile int warband_no_wait_tid; /* warband.c: this thread's failed requests do not wait for relief */
+static uint8_t st_loads[ENT_MAX];
+static uint32_t st_again_kb; /* read a second time or more in this scene */
+static uint32_t st_n, st_kb, st_kept_kb, st_batches, st_faces_n, st_faces_kb;
+#define ST_FRAME_KB 384          /* read in one frame, the nearest models first; the others are not drawn yet */
+typedef struct { uint32_t off; uint32_t len; uint8_t *rec, *root; uint8_t **at; float d; uint16_t ent; } st_item;
+static uint32_t st_frames, st_late_n, st_fail_n;
+/* A model that found no memory: every try searched all the full pools, 26 ms, four times a frame (6 fps before one house).
+ * Its next try comes ST_WAIT frames later. */
+#define ST_WAIT     20
+static uint16_t st_wait[ENT_MAX];
+
+static st_item st_it[ST_MAX];
+
+void lazymesh_stream(int on) {
+    static int allowed = -1;
+    if (allowed < 0)
+        allowed = !port_flag("nostream");
+    on = on && allowed;
+    if (on)
+        memset(st_loads, 0, sizeof(st_loads)), st_often_kb = 0, st_frames = 0, memset(st_wait, 0, sizeof(st_wait));
+    if (on || lz_stream)
+        sceClibPrintf("[stream] %s; so far %u meshes %u KB sent in %u batches, %u KB left in RAM, faces of %u meshes %u KB\n",
+                      on ? "on" : "off", (unsigned)st_n, (unsigned)st_kb, (unsigned)st_batches, (unsigned)st_kept_kb,
+                      (unsigned)st_faces_n, (unsigned)st_faces_kb);
+    lz_stream = on;
+}
+
+int lazymesh_streaming(void) { return lz_stream; }
+
+/* the mesh whose vectors a drawn mesh ends at */
+static inline uint8_t *st_root(uint8_t *m) {
+    if (sh_empty(m))
+        m = *(uint8_t **)(m + OFF_BASE);
+    for (int d = 0; m && d < 8; d++) {
+        if (m[OFF_OWN_F] && m[OFF_OWN_C])
+            return m;
+        m = *(uint8_t **)(m + OFF_BASE);
+    }
+    return NULL;
+}
+/* will fill_buffers make a buffer for it (its own two tests), or does it have no faces? */
+static int st_dirty(uint8_t *m) {
+    uint8_t *f = m[OFF_OWN_F] ? m : *(uint8_t **)(m + OFF_BASE), *c = m[OFF_OWN_C] ? m : *(uint8_t **)(m + OFF_BASE);
+    if (!f || !c || vb_dirty(c) || f[0x230] || *(uint32_t *)(f + 0x228) != *(uint32_t *)(f + 0x22c))
+        return 1;
+    f = own_chain(m, OFF_OWN_F);
+    return !f || *(void **)(f + OFF_VEC2) == *(void **)(f + OFF_VEC2 + 4);
+}
+
+/* render_hook (game thread): 1 if the empty mesh got its faces, 0: the full reload is needed */
+static int lz_faces_load(uint8_t *m) {
+    int ok = 0;
+    if (!m[OFF_OWN_C])
+        return 0;
+    plk_lock(&lz_mutex, PLK_LZ);
+    lazy_rec *r = find(m, 0);
+    const cache_ent *c = r ? &ents[r->ent] : NULL;
+    if (r && r->faces)
+        ok = 1;
+    else if (r && !BIT_GET(ent_bad, r->ent) && !c->ext4 && c->sz[0] && c->sz[2] && c->sz[2] % 6 == 0) {
+        uint16_t *b = malloc_warband(c->sz[2]);
+        if (b && cache_pread(b, c->sz[2], c->off + c->sz[0] + c->sz[1], 1) == (int)c->sz[2]) {
+            uint32_t n = c->sz[0] / 72, k = 0; /* no hash for a part: every index must be a corner */
+            while (k < c->sz[2] / 2 && b[k] < n)
+                k++;
+            ok = k == c->sz[2] / 2;
+        }
+        if (ok) {
+            void **v = (void **)(m + OFF_VEC2);
+            v[1] = v[2] = (uint8_t *)b + c->sz[2];
+            __sync_synchronize();
+            v[0] = b;
+            r->faces = 1;
+            lz_faces_n++;
+            st_faces_n++;
+            st_faces_kb += c->sz[2] >> 10;
+        } else if (b)
+            free_warband(b);
+    }
+    plk_unlock(&lz_mutex, PLK_LZ);
+    return ok;
+}
+
+/* GL thread, after its buffers were made: the data goes, the faces stay (lazymesh_reevict's tests) */
+static uint8_t *cp_base; /* corner_cp_hook: a copy is being taken from it */
+static int st_strip(uint8_t *mesh) {
+    rel_rec *x = rel_find(mesh, 0);
+    if (!x || mesh == cp_base || (x->map_used & RU_MAP) || !mesh[OFF_OWN_F] || !mesh[OFF_OWN_C] || BIT_GET(ent_bad, x->ent) ||
+        (st_loads[x->ent] >= ST_LOADS && st_often_kb + ((ents[x->ent].sz[0] + ents[x->ent].sz[1]) >> 10) <= ST_OFTEN_KB)) {
+        if (x && st_loads[x->ent] >= ST_LOADS)
+            st_often_kb += (ents[x->ent].sz[0] + ents[x->ent].sz[1]) >> 10;
+        return 0;
+    }
+    const cache_ent *c = &ents[x->ent];
+    mesh_img im;
+    img_get(mesh, &im, c);
+    if (im.sz[0] != c->sz[0] || im.sz[1] != c->sz[1] || im.sz[2] != c->sz[2] || im.ext || c->ext4 || !im.sz[2])
+        return 0;
+    XXH128_hash_t h;
+    img_hash(&im, &h);
+    int regamma = 0;
+    if (h.low64 != c->lo || h.high64 != c->hi) {
+        uint32_t gk = rel_gh[x - rel];
+        if (!gk || !gamma_re_on() || gh_key(&h) != gk)
+            return 0;
+        regamma = 1;
+    }
+    lazy_rec *r = find(mesh, 1);
+    if (!r || r->mesh == mesh)
+        return 0;
+    if (st_loads[x->ent])
+        st_again_kb += im.hot >> 10;
+    if (st_loads[x->ent] < 255)
+        st_loads[x->ent]++;
+    r->mesh = mesh;
+    r->ent = x->ent;
+    r->gamma = regamma;
+    r->faces = 1;
+    r->lod = x->lod;
+    lz_faces_n++;
+    for (int i = 0; i < 2; i++) {
+        void **v = (void **)(mesh + vec_off[i]), *q = v[0];
+        v[0] = v[1] = v[2] = NULL;
+        __sync_synchronize();
+        if (q)
+            free_warband(q);
+    }
+    lazy_count++;
+    stat_live += im.hot >> 10;
+    stat_reevicted += im.hot >> 10;
+    rel_drop(x);
+    return 1;
+}
+
+/* the records set to NULL leave the queues */
+static void st_drop(uint8_t *rend, unsigned count) {
+    for (unsigned q = 0; q < count; q++) {
+        uint8_t **b = *(uint8_t ***)(rend + q * 676 + OFF_QUEUE);
+        uint8_t ***pe = (uint8_t ***)(rend + q * 676 + OFF_QUEUE + sizeof(void *));
+        uint8_t **e = *pe, **o = b;
+        for (; b && b < e; b++)
+            if (*b)
+                *o++ = *b;
+        if (o && o != e)
+            *pe = o;
+    }
+}
+
+static int st_cmp_d(const void *a, const void *b) {
+    float x = ((const st_item *)a)->d, y = ((const st_item *)b)->d;
+    return x < y ? -1 : x > y;
+}
+/* 2 MB of models in one frame stopped the game for 0.4 s at every corner of a big town. Keeps the nearest ones up to
+ * ST_FRAME_KB; the records of the others leave the queues, the next frames ask again. */
+static unsigned st_budget(unsigned n) {
+    uint32_t sum = 0;
+    unsigned k = 0;
+    qsort(st_it, n, sizeof(st_it[0]), st_cmp_d);
+    for (; k < n; k++) {
+        unsigned j = 0;
+        while (j < k && st_it[j].root != st_it[k].root)
+            j++;
+        if (j < k)
+            continue; /* a copy of one that is read anyway */
+        if (k && sum + st_it[k].len > ST_FRAME_KB << 10)
+            break;
+        sum += st_it[k].len;
+    }
+    if (k == n)
+        return n;
+    for (unsigned i = k; i < n; i++)
+        *st_it[i].at = NULL;
+    st_late_n += n - k;
+    return k;
+}
+
+/* What the reader has brought (and models too big for it, one a frame) comes first in st_it; the others leave
+ * this frame's queues and stay behind it, nearest first, for sr_ask. */
+static unsigned st_ready(unsigned n) {
+    unsigned k = 0;
+    int have = sr_st == SR_READY, big = -1;
+    qsort(st_it, n, sizeof(st_it[0]), st_cmp_d);
+    for (unsigned i = 0; i < n; i++) {
+        int take = have && sr_find(st_it[i].ent) >= 0;
+        if (!take && st_it[i].len > SR_KB << 10 && (big < 0 || st_it[big].root == st_it[i].root))
+            take = 1;
+        if (!take) {
+            *st_it[i].at = NULL;
+            continue;
+        }
+        st_item t = st_it[i];
+        memmove(&st_it[k + 1], &st_it[k], (i - k) * sizeof(t));
+        st_it[k] = t;
+        if (t.len > SR_KB << 10)
+            big = (int)k;
+        k++;
+    }
+    st_late_n += n - k;
+    return k;
+}
+
+static int sr_cmp(const void *a, const void *b) {
+    uint32_t x = ents[*(const uint16_t *)a].off, y = ents[*(const uint16_t *)b].off;
+    return x < y ? -1 : x > y;
+}
+static void sr_ask(const st_item *it, unsigned n) {
+    uint32_t sum = 0;
+    uint16_t want[SR_MAX];
+    unsigned k = 0;
+    if (sr_st == SR_READING)
+        return;
+    sr_clear();
+    for (unsigned i = 0; i < n && k < SR_MAX; i++) {
+        unsigned j = 0;
+        while (j < k && want[j] != it[i].ent)
+            j++;
+        if (j < k || it[i].len > SR_KB << 10)
+            continue;
+        if (sum + it[i].len > SR_KB << 10)
+            break;
+        want[k++] = it[i].ent;
+        sum += it[i].len;
+    }
+    if (!k)
+        return;
+    qsort(want, k, sizeof(want[0]), sr_cmp); /* card order */
+    for (unsigned i = 0; i < k; i++) {
+        sr_job[i].ent = want[i];
+        sr_job[i].len = ent_hot(&ents[want[i]]);
+        sr_job[i].rc = 0;
+        memset(sr_job[i].buf, 0, sizeof(sr_job[i].buf));
+    }
+    sr_n = k;
+    __sync_synchronize();
+    sr_st = SR_READING;
+    if (sceKernelSignalSema(sr_sema, 1) < 0)
+        sr_st = SR_IDLE, sr_n = 0;
+}
+
+static int st_cmp(const void *a, const void *b) {
+    uint32_t x = ((const st_item *)a)->off, y = ((const st_item *)b)->off;
+    return x < y ? -1 : x > y;
+}
+
+static int fb_core(uint8_t *rend, const unsigned *count, uint8_t *flag);
+static void stream_pass(uint8_t *rend, const unsigned *count, uint8_t *flag) {
+    unsigned n = 0, off = 0;
+    plk_lock(&lz_mutex, PLK_LZ);
+    for (unsigned q = 0; q < *count; q++) {
+        uint8_t **b = *(uint8_t ***)(rend + q * 676 + OFF_QUEUE);
+        uint8_t **e = *(uint8_t ***)(rend + q * 676 + OFF_QUEUE + sizeof(void *));
+        for (; b && b < e && n < ST_MAX; b++) {
+            uint8_t *m = *b ? *(uint8_t **)(*b + OFF_RECMESH) : NULL;
+            if (!m || !st_dirty(m))
+                continue;
+            uint8_t *root = st_root(m);
+            lazy_rec *r = root ? find(root, 0) : NULL;
+            if (!r || BIT_GET(ent_bad, r->ent))
+                continue; /* in RAM already: the full call makes its buffers */
+            uint16_t w = st_wait[r->ent]; /* 0: none; the counter may wrap */
+            if (w && (uint16_t)(w - (uint16_t)st_frames - 1) < ST_WAIT) {
+                *b = NULL;
+                off++;
+                continue;
+            }
+            const float *at = (const float *)(*b + 0x80), *cam = (const float *)(rend + 0x638 + q * 676 + 0x170);
+            float dx = at[0] - cam[0], dy = at[1] - cam[1], dz = at[2] - cam[2];
+            st_it[n++] = (st_item){ ents[r->ent].off, ent_hot(&ents[r->ent]), *b, root, b, dx * dx + dy * dy + dz * dz, r->ent };
+        }
+    }
+    plk_unlock(&lz_mutex, PLK_LZ);
+    if (!n) {
+        if (off)
+            st_drop(rend, *count);
+        return;
+    }
+    unsigned n_all = n;
+    int bg = sr_ok && st_frames > 2;
+    if (bg)
+        n = st_ready(n);
+    else if (st_frames > 2)
+        n = st_budget(n);
+    qsort(st_it, n, sizeof(st_it[0]), st_cmp); /* card order; the copies of one model together */
+    static uint8_t *recs[256];
+    uint8_t ***qb = (uint8_t ***)(rend + OFF_QUEUE), ***qe = (uint8_t ***)(rend + OFF_QUEUE + sizeof(void *));
+    uint8_t **sb = *qb, **se = *qe, sf = rend[0x814];
+    const unsigned one = 1;
+    sr_tid = bg ? sceKernelGetThreadId() : 0;
+    for (unsigned i = 0; i < n;) {
+        unsigned k = 0, len = 0, i0 = i;
+        for (; i < n && k < 256; i++) {
+            uint32_t add = i > i0 && st_it[i].root == st_it[i - 1].root ? 0 : st_it[i].len;
+            if (k && len + add > ST_BATCH_KB << 10)
+                break;
+            len += add;
+            recs[k++] = st_it[i].rec;
+        }
+        *qb = recs;
+        *qe = recs + k;
+        rend[0x814] = sf | 1; /* 0x1eda04: no second pass for this queue */
+        warband_no_wait_tid = sceKernelGetThreadId(); /* what finds no memory comes later */
+        fb_core(rend, &one, flag);
+        warband_no_wait_tid = 0;
+        *qb = sb;
+        *qe = se;
+        rend[0x814] = sf;
+        pg3_m2m_barrier(); /* no queued merge may be reading these vectors */
+        plk_lock(&lz_mutex, PLK_LZ);
+        for (unsigned j = i0; j < i; j++) {
+            if (j > i0 && st_it[j].root == st_it[j - 1].root)
+                continue;
+            if (st_strip(st_it[j].root))
+                st_n++, st_kb += st_it[j].len >> 10;
+            else
+                st_kept_kb += st_it[j].len >> 10;
+        }
+        plk_unlock(&lz_mutex, PLK_LZ);
+        lz_gen_bump();
+        st_batches++;
+    }
+    sr_tid = 0;
+    if (bg)
+        sr_ask(st_it + n, n_all - n);
+    unsigned failed = 0;
+    plk_lock(&lz_mutex, PLK_LZ);
+    for (unsigned i = 0; i < n; i++) { /* still on the card and without its buffers: not in the full call either */
+        lazy_rec *r = find(st_it[i].root, 0);
+        uint8_t *m = *(uint8_t **)(st_it[i].rec + OFF_RECMESH);
+        if (!r || !m || !st_dirty(m))
+            continue;
+        uint16_t w = (uint16_t)(st_frames + ST_WAIT);
+        st_wait[r->ent] = w ? w : 1;
+        *st_it[i].at = NULL;
+        failed++;
+    }
+    plk_unlock(&lz_mutex, PLK_LZ);
+    st_fail_n += failed;
+    if (off || failed || n != n_all) /* .at points into the queues: closed up here, once */
+        st_drop(rend, *count);
+    static uint32_t logged;
+    if (st_kb > logged + 2048) {
+        logged = st_kb;
+        sceClibPrintf("[stream] %u records in this frame (%u put off, %u without memory so far); reader %u jobs %u KB %u ms, %u failed, %u unused; %u copies left out, %u requests not searched for; %u KB again; so far %u meshes %u KB in %u batches, %u KB left in RAM, faces %u KB\n",
+                      n, (unsigned)st_late_n, (unsigned)st_fail_n, (unsigned)sr_jobs, (unsigned)sr_kb,
+                      (unsigned)(sr_us / 1000), (unsigned)sr_failed, (unsigned)sr_unused, (unsigned)lz_undrawn_n, (unsigned)lz_quick_n, (unsigned)st_again_kb, (unsigned)st_n, (unsigned)st_kb, (unsigned)st_batches, (unsigned)st_kept_kb, (unsigned)st_faces_kb);
+    }
+}
+
+#ifndef WARBAND_RELEASE
+/* streamed scenes: buffers whose bytes change although nobody sent them again */
+static struct { const uint8_t *o; uint32_t id, ptr, h; } gc_tab[8192];
+static uint32_t gc_said, gc_n, gc_bad, gc_empty;
+static uint32_t cp_n, cp_kb, cp_fail;
+static uint32_t gc_hash(uint32_t id, uint32_t *ptr) {
+    const uint32_t *b = (const uint32_t *)(uintptr_t)id;
+    uint32_t h = 0, n = b[1] / 4;
+    *ptr = b[0];
+    if (!b[0] || !n)
+        return 0;
+    for (uint32_t k = 0; k < 6; k++)
+        h = h * 31 + ((const volatile uint32_t *)(uintptr_t)b[0])[(uint64_t)(n - 1) * k / 5];
+    return h | 1;
+}
+static void gc_scan(uint8_t *rend, const unsigned *count, int after) {
+    for (unsigned q = 0; q < *count; q++) {
+        uint8_t **b = *(uint8_t ***)(rend + q * 676 + OFF_QUEUE), **e = *(uint8_t ***)(rend + q * 676 + OFF_QUEUE + 4);
+        for (; b && b < e; b++) {
+            uint8_t *m = *b ? *(uint8_t **)(*b + OFF_RECMESH) : NULL;
+            for (int ib = 0; m && ib < 2; ib++) {
+                uint8_t *o = m[ib ? OFF_OWN_F : OFF_OWN_C] ? m : *(uint8_t **)(m + OFF_BASE);
+                uint32_t id = o ? *(uint32_t *)(o + (ib ? 0x238 : 0x214)) : 0, ptr;
+                if (!o)
+                    continue;
+                int dirty = ib ? o[0x230] || *(uint32_t *)(o + 0x228) != *(uint32_t *)(o + 0x22c) : vb_dirty(o);
+                uint32_t i = ((((uint32_t)(uintptr_t)o >> 4) * 2654435761u) >> 19) ^ (uint32_t)ib;
+                if (!after) {
+                    if (dirty && gc_tab[i].o == o + ib)
+                        gc_tab[i].o = NULL;
+                    continue;
+                }
+                const char *nm = *(const char *const *)(m + 8);
+                if (!id || (id & 3)) {
+                    if (gc_empty++ < 20)
+                        sceClibPrintf("[gchk] %s %s: no buffer (id %x)\n", nm ? nm : "?", ib ? "faces" : "corners", (unsigned)id);
+                    continue;
+                }
+                uint32_t h = gc_hash(id, &ptr);
+                gc_n++;
+                if (!h && gc_empty++ < 40) {
+                    const uint8_t *f = own_chain(m, OFF_OWN_F), *c = own_chain(m, OFF_OWN_C);
+                    lazy_rec *r = find(o, 0);
+                    sceClibPrintf("[gchk] %s %s: EMPTY buffer ptr %x size %u; mesh has %u faces, %u corners, own %d/%d, lazy %d, compact %d, dirty %d\n",
+                                  nm ? nm : "?", ib ? "faces" : "corners", (unsigned)ptr, (unsigned)((const uint32_t *)(uintptr_t)id)[1],
+                                  f ? (unsigned)evec_len((const evec *)(f + OFF_VEC2)) / 6 : 0,
+                                  c ? (unsigned)evec_len((const evec *)(c + vec_off[0])) / 72 : 0, m[OFF_OWN_F], m[OFF_OWN_C],
+                                  r != NULL, sh_empty(m), dirty);
+                }
+                if (gc_tab[i].o == o + ib && gc_tab[i].id == id && (gc_tab[i].h != h || gc_tab[i].ptr != ptr)) {
+                    gc_bad++;
+                    if (gc_said++ < 60)
+                        sceClibPrintf("[gchk] %s %s CHANGED: ptr %x -> %x, size %u, hash %x -> %x, own %d/%d, compact %d, fr %u\n",
+                                      nm ? nm : "?", ib ? "faces" : "corners", (unsigned)gc_tab[i].ptr, (unsigned)ptr,
+                                      (unsigned)((const uint32_t *)(uintptr_t)id)[1], (unsigned)gc_tab[i].h, (unsigned)h,
+                                      m[OFF_OWN_F], m[OFF_OWN_C], sh_empty(m), (unsigned)vgl_framecount);
+                }
+                gc_tab[i].o = o + ib;
+                gc_tab[i].id = id;
+                gc_tab[i].ptr = ptr;
+                gc_tab[i].h = h;
+            }
+        }
+    }
+    static uint32_t t;
+    if (after && ++t % 100 == 0)
+        sceClibPrintf("[gchk] %u checked, %u changed, %u empty; corner copies saved %u (%u KB), failed %u\n",
+                      (unsigned)gc_n, (unsigned)gc_bad, (unsigned)gc_empty, (unsigned)cp_n, (unsigned)cp_kb,
+                      (unsigned)cp_fail);
+}
+#endif
+/* GL thread: the corners, vertices and faces meshlod.c asks for, from memory or from the card */
+static void lod_feed(void) {
+    const uint8_t *f;
+    uint32_t rd = 0;
+    int more = 0;
+    while ((f = meshlod_want())) {
+        more = 1;
+        uint8_t *c = own_chain((uint8_t *)f, OFF_OWN_C);
+        plk_lock(&lz_mutex, PLK_LZ);
+        lazy_rec *r = c ? find(c, 0) : NULL;
+        if (!c || *(uint8_t **)(c + 0x160) != *(uint8_t **)(c + 0x164) || *(uint32_t *)(c + 0x208) == 1 ||
+            (r && (c != f || ents[r->ent].ext4 || BIT_GET(ent_bad, r->ent)))) {
+            meshlod_never(f); /* skinned, or changed every frame */
+        } else if (r) {
+            const cache_ent *e = &ents[r->ent];
+            uint32_t n = ent_hot(e);
+            uint8_t *b = rd < 128 << 10 ? meshlod_room(f, e->sz[0], e->sz[1], e->sz[2], 1) : NULL;
+            if (b && cache_pread(b, n, e->off, 1) == (int)n) {
+                rd += n;
+                meshlod_note(f, b, e->sz[0], b + e->sz[0], e->sz[1], b + e->sz[0] + e->sz[1], e->sz[2]);
+            }
+        } else {
+            uint8_t **v0 = (uint8_t **)(c + OFF_VEC0), **v1 = (uint8_t **)(c + OFF_VEC1), **v2 = (uint8_t **)(f + OFF_VEC2);
+            uint32_t n0 = (uint32_t)(v0[1] - v0[0]), n1 = (uint32_t)(v1[1] - v1[0]), n2 = (uint32_t)(v2[1] - v2[0]);
+            const uint8_t *mat = *(const uint8_t *const *)(f + 0x134);
+            /* No model behind it (a prop's lit copy has one) and not leaves: the ground, layer on layer, piece beside piece. */
+            if (!mat || (!*(const uint32_t *)(f + 0xa0) && !(*(const uint32_t *)(mat + 0xa4) & 0x3000))) {
+#ifndef WARBAND_RELEASE
+                static unsigned said;
+                const char *nm = *(const char *const *)(f + 8);
+                if (said++ < 40)
+                    sceClibPrintf("[mlod] whole: %s, %u corners, %u faces, flags %x\n", nm ? nm : "?", (unsigned)(n0 / 72), (unsigned)(n2 / 6),
+                                  mat ? (unsigned)*(const uint32_t *)(mat + 0xa4) : 0);
+#endif
+                meshlod_never(f);
+            } else if (meshlod_room(f, n0, n1, n2, 0))
+                meshlod_note(f, v0[0], n0, v1[0], n1, v2[0], n2);
+        }
+        plk_unlock(&lz_mutex, PLK_LZ);
+    }
+    meshlod_go(more);
+}
+/* A big mod scene: Terrain_generator::build_flora_meshes_for_set merges its trees and bushes into some 40 meshes, 7 MB of
+ * corners in the CDRAM tier. They are sent once and die with the scene, so the corners and vertices go when the buffer is
+ * there (the faces stay: rglMesh::render drops a mesh without them). The site is the corner vector's push_back, which
+ * only merged meshes use. Off: nostmerged. */
+#define MERGE_SITE 0xac69c
+uint32_t warband_cdram_site(const void *p); /* warband.c */
+extern void *vgl_oom_dummy;                 /* vitaGL */
+static uint32_t sm_n, sm_kb;
+static void st_merged(uint8_t *rend, const unsigned *count) {
+    static int on = -1;
+    if (on < 0)
+        on = !port_flag("nostmerged");
+    if (!on)
+        return;
+    for (unsigned q = 0; q < *count; q++) {
+        uint8_t **b = *(uint8_t ***)(rend + q * 676 + OFF_QUEUE);
+        uint8_t **e = *(uint8_t ***)(rend + q * 676 + OFF_QUEUE + sizeof(void *));
+        for (; b && b < e; b++) {
+            uint8_t *m = *b ? *(uint8_t **)(*b + OFF_RECMESH) : NULL;
+            if (!m || !m[OFF_OWN_F] || !m[OFF_OWN_C])
+                continue;
+            uint8_t **c = (uint8_t **)(m + OFF_VEC0), **v = (uint8_t **)(m + OFF_VEC1);
+            if (c[1] - c[0] < 32768 || warband_cdram_site(c[0]) != MERGE_SITE)
+                continue;
+            const uint32_t *vb = *(const uint32_t *const *)(m + 0x214); /* vitaGL's record: data, size */
+            if (*(uint8_t **)(m + 0x160) != *(uint8_t **)(m + 0x164) || vb_dirty(m) || !vb || !vb[0] ||
+                (void *)(uintptr_t)vb[0] == vgl_oom_dummy || *(const uint32_t *)(m + 0x21c) != (uint32_t)(c[1] - c[0]) / 72)
+                continue;
+            if (!meshlod_known(m) && st_frames < 400)
+                continue; /* its distant forms are made from them */
+            plk_lock(&lz_mutex, PLK_LZ);
+            if (!find(m, 0) && !rel_find(m, 0) && !(sh_n && sh_find(m)) && m != cp_base) {
+                uint8_t *q0 = c[0], *q1 = v[0];
+                uint32_t kb = (uint32_t)((c[2] - c[0]) + (v[2] - v[0])) >> 10;
+                c[0] = c[1] = c[2] = v[0] = v[1] = v[2] = NULL;
+                __sync_synchronize();
+                free_warband(q0);
+                if (q1)
+                    free_warband(q1);
+                sm_n++;
+                sm_kb += kb;
+                const char *nm = *(const char *const *)(m + 8);
+                sceClibPrintf("[stream] merged mesh %s: its %u KB leave the memory (%u so far, %u KB)\n", nm ? nm : "?",
+                              (unsigned)kb, (unsigned)sm_n, (unsigned)sm_kb);
+            }
+            plk_unlock(&lz_mutex, PLK_LZ);
+        }
+    }
+}
+
+#ifndef WARBAND_RELEASE
+static int gchk_on = -1; /* gchk: the test build's search for changed buffers, 8 ms a frame in Jerusalem */
+volatile uint32_t lz_hook_us;
+#endif
+int port_module_is_native(void); /* modsel.c */
 static int fill_buffers_hook(uint8_t *rend, const unsigned *count, uint8_t *flag) {
+    int st = __builtin_expect(lz_stream, 0) && count && *count;
+    meshlod_begin();
+#ifndef WARBAND_RELEASE
+    uint32_t hk0 = sceKernelGetProcessTimeLow();
+    if (gchk_on < 0)
+        gchk_on = port_flag("gchk");
+    if (st && gchk_on)
+        gc_scan(rend, count, 0);
+#endif
+    if (st) {
+        st_frames++;
+    } else if (!lz_stream && sr_st == SR_READY) {
+        sr_clear();
+    }
+    if (st && lazy_count)
+        stream_pass(rend, count, flag);
+    if (st)
+        warband_no_wait_tid = sceKernelGetThreadId();
+    int r = fb_core(rend, count, flag);
+    warband_no_wait_tid = 0;
+#ifndef WARBAND_RELEASE
+    if (st && gchk_on)
+        gc_scan(rend, count, 1);
+#endif
+    if (st) {
+        meshlod_choose(rend, *count);
+        lod_feed();
+    } else if (count && *count && !port_module_is_native())
+        meshlod_early();
+    if (st && st_frames > 60 && (st_frames & 7) == 0) {
+        pg3_m2m_barrier(); /* no queued merge may be reading these vectors */
+        st_merged(rend, count);
+    }
+#ifndef WARBAND_RELEASE
+    lz_hook_us += sceKernelGetProcessTimeLow() - hk0;
+#endif
+    return r;
+}
+#ifndef WARBAND_RELEASE
+/* streamed scenes: does a mesh draw from a vertex buffer that was made in another layout than its own? */
+static struct { const uint8_t *o; uint32_t lay; char mat[24]; } vl_tab[4096];
+static uint32_t vl_lay(const uint8_t *m, const char **nm) {
+    const uint8_t *mat = *(const uint8_t *const *)(m + 0x134), *sh = mat ? *(const uint8_t *const *)(mat + 0x14c) : NULL;
+    *nm = "?";
+    for (int o = 0; mat && o <= 12; o += 4)
+        if (*(const uint8_t *const *)(mat + o + 4) == mat + o + 16) {
+            *nm = (const char *)(mat + o + 16);
+            break;
+        }
+    uint32_t f = sh ? *(const uint32_t *)(sh + 0xa0) : 0;
+    return f & 0x20000000 ? 1 + (f >> 30) : 0;
+}
+static void vl_check(const uint8_t *m) {
+    static uint32_t said;
+    const uint8_t *o = m[OFF_OWN_C] ? m : *(uint8_t *const *)(m + OFF_BASE);
+    const char *nm;
+    if (!o || said >= 60)
+        return;
+    uint32_t lay = vl_lay(m, &nm), i = (((uint32_t)(uintptr_t)o >> 4) * 2654435761u) >> 20;
+    for (int k = 0; k < 64 && vl_tab[i].o && vl_tab[i].o != o; k++)
+        i = (i + 1) & 4095;
+    if (vl_tab[i].o != o || vb_dirty(o)) {
+        vl_tab[i].o = o;
+        vl_tab[i].lay = lay;
+        sceClibStrncpy(vl_tab[i].mat, nm, sizeof(vl_tab[i].mat) - 1);
+    } else if (vl_tab[i].lay != lay) {
+        said++;
+        const char *a = *(const char *const *)(m + 8), *b = *(const char *const *)(o + 8);
+        sceClibPrintf("[vlay] mesh %s (material %s, layout %u) draws from %s made for %s, layout %u\n", a ? a : "?", nm,
+                      (unsigned)lay, b ? b : "?", vl_tab[i].mat, (unsigned)vl_tab[i].lay);
+    }
+}
+#endif
+static int fb_core(uint8_t *rend, const unsigned *count, uint8_t *flag) {
     uint32_t t0 = sceKernelGetProcessTimeLow();
     if (!lz_settled)
         lz_settled = 1;            /* startup loading is done: commit the index now */
     /* buffers vitaGL bound to its zeroed stand-in get their dirty byte back (before the pre-scan,
      * so a lazy mesh is reloaded and the staging bound below sees the re-upload) */
     uint32_t c87_tok = c87_fb_before(rend, count);
-    unsigned sh_pend = 0;
+    unsigned sh_pend = 0, sh_gone = 0;
     if ((lazy_count || sh_n) && count) {
         unsigned n = 0;
         for (unsigned q = 0; q < *count; q++) {
@@ -3460,6 +4273,14 @@ static int fill_buffers_hook(uint8_t *rend, const unsigned *count, uint8_t *flag
                     uint8_t *m = *(uint8_t **)(*b + OFF_RECMESH);
                     if (!m)
                         continue;
+#ifndef WARBAND_RELEASE
+                    if (__builtin_expect(lz_stream, 0) && gchk_on > 0)
+                        vl_check(m);
+#endif
+                    if (__builtin_expect(lz_stream, 0) && !st_dirty(m)) { /* only its faces are read */
+                        lz_stamp(m);
+                        continue;
+                    }
                     if (sh_empty(m)) { /* compact copy: only its base is needed, for the faces and the buffer */
                         if (lzmemo_on)
                             lz_stamp_copy(m);
@@ -3486,10 +4307,15 @@ static int fill_buffers_hook(uint8_t *rend, const unsigned *count, uint8_t *flag
         uint8_t **e = *(uint8_t ***)(rend + q * 676 + OFF_QUEUE + sizeof(void *));
         for (; b && b < e; b++) {
             uint8_t *m = *b ? *(uint8_t **)(*b + OFF_RECMESH) : NULL;
-            if (m && sh_empty(m) && vb_dirty(m))
-                sh_upload(rend, m);
+            if (m && sh_empty(m) && vb_dirty(m) && !sh_upload(rend, m) && sh_empty(m) && vb_dirty(m)) {
+                *b = NULL; /* not drawn in this frame */
+                sh_gone++;
+                lz_undrawn_n++;
+            }
         }
     }
+    if (sh_gone)
+        st_drop(rend, *count);
     uint32_t t1 = sceKernelGetProcessTimeLow();
     int r = fill_buffers_orig(rend, count, flag);
     c87_fb_after(rend, count, c87_tok); /* new stand-in binds noted, retries checked */
@@ -3509,6 +4335,7 @@ int lazymesh_dtor_hooked(void) { return dtor_orig != NULL; } /* c87.c: ~rglMesh 
 void c87_mesh_gone(uint8_t *mesh); /* c87.c: a destroyed mesh leaves the retry table */
 static void *dtor_hook(uint8_t *mesh) {
     c87_mesh_gone(mesh); /* cheap when the table is empty */
+    meshlod_forget(mesh);
     if (__builtin_expect(lp_win, 0)) { /* [loadprof]: port and engine part, 1 of 4 timed */
         static uint32_t lp_k;
         if ((++lp_k & 3) == 0) {
@@ -3662,6 +4489,37 @@ static int render_material_unbound(uint8_t *mesh) {
     return mat && *(void **)(mat + 0x14c) == NULL;
 }
 
+/* std::vector<rglCorner>::operator= (0xaa358): the first of the five copies with which a mesh takes its base's data
+ * as its own, in 35 places of the engine (clothes coloured per person, distant bodies deformed on the CPU, a material
+ * with another vertex layout, ...). When the base's corners are on the card the copy would stay empty for good: body
+ * parts missing, and its triangles drawn from whatever buffer was bound before. The base comes back first, and
+ * st_strip leaves it alone until the next one is copied. */
+static void *(*corner_cp_orig)(void *d, uint8_t *s);
+#ifndef WARBAND_RELEASE
+static uint32_t cp_n, cp_kb, cp_fail;
+#endif
+static void *corner_cp_hook(void *d, uint8_t *s) {
+    if (lazy_count && d != s) {
+        uint8_t *b = s - vec_off[0];
+        plk_lock(&lz_mutex, PLK_LZ);
+        cp_base = b;
+        if (*(void **)s == *(void **)(s + 4) && find(b, 0)) {
+            reload_one(b);
+#ifndef WARBAND_RELEASE
+            uint32_t n = *(uint32_t *)(s + 4) - *(uint32_t *)s;
+            const char *nm = *(const char *const *)(b + 8);
+            cp_fail += n == 0;
+            cp_kb += n >> 10;
+            if (cp_n++ < 24)
+                sceClibPrintf("[cpc] %s: corners were on the card, %u KB back, for lib+0x%x\n", nm ? nm : "?", (unsigned)(n >> 10),
+                              (unsigned)((uintptr_t)__builtin_return_address(0) - so_mod.text_base));
+#endif
+        }
+        plk_unlock(&lz_mutex, PLK_LZ);
+    }
+    return corner_cp_orig(d, s);
+}
+
 static void render_hook(uint8_t *mesh, void *ctx, void *frame) {
     if (render_material_unbound(mesh)) {
         if ((render_unbound_n++ & 1023) == 0)
@@ -3676,9 +4534,12 @@ static void render_hook(uint8_t *mesh, void *ctx, void *frame) {
         uint8_t *o = mesh;
         for (int d = 0; o && !o[OFF_OWN_F] && d < 8; d++)
             o = *(uint8_t **)(o + OFF_BASE);
-        if (o && *(uint32_t *)(o + 0x184) == *(uint32_t *)(o + 0x188))
+        if (o && *(uint32_t *)(o + 0x184) == *(uint32_t *)(o + 0x188) && !(lz_stream && lz_faces_load(o)))
             lazymesh_need(sh_empty(mesh) ? o : mesh); /* a compact copy stays compact */
     }
+    if (__builtin_expect(ptk_labels_out, 0) && mesh[OFF_OWN_C] && mesh[OFF_OWN_F] && *(uint32_t *)(mesh + 0x184) == *(uint32_t *)(mesh + 0x188) &&
+        *(uint32_t *)(mesh + 0x154) == *(uint32_t *)(mesh + 0x158))
+        return; /* a name on the map that is not made again yet */
     /* perfgame3.c morph cap: camera and position for check_deform_to_time (called inside) */
     pg3_rm_mesh = mesh;
     pg3_rm_ctx = ctx;
@@ -3694,6 +4555,25 @@ static void render_hook(uint8_t *mesh, void *ctx, void *frame) {
         if (!t) { sceClibPrintf("[lazy] hook failed: %s\n", sym); ok = 0; }      \
         *(uintptr_t *)&var = t;                                                   \
     } while (0)
+
+/* rglParticle_system::render: add_particle_to_mesh (0x1e5ed4) grows the particle mesh's vectors without a
+ * check, with no memory left it wrote through NULL (1257 AD's Jerusalem). A particle whose growth would not
+ * fit is left out of the frame. */
+static void particle_c(void *ps, const void *part, void *frame, uint8_t *mesh, const void *cam) {
+    static const uint16_t off[3] = { 0x154, 0x16c, 0x184 }, slack[3] = { 72 * 64, 24 * 64, 6 * 64 };
+    void *t[3] = { NULL, NULL, NULL };
+    int ok = 1;
+    for (int i = 0; i < 3 && ok; i++) {
+        uint8_t *const *v = (uint8_t *const *)(mesh + off[i]);
+        if ((size_t)(v[2] - v[1]) < slack[i]) /* full soon: is there a block for the doubled vector? */
+            ok = (t[i] = malloc_warband((size_t)(v[1] - v[0]) * 2 + slack[i])) != NULL;
+    }
+    for (int i = 0; i < 3; i++)
+        if (t[i])
+            free_warband(t[i]);
+    if (ok)
+        ((void (*)(void *, const void *, void *, uint8_t *, const void *))(so_mod.text_base + 0x1e5ed4))(ps, part, frame, mesh, cam);
+}
 
 /* Called from so_patch. Returns 0 if any hook failed (eviction then stays off). */
 int lazymesh_patch(void) {
@@ -3722,6 +4602,7 @@ int lazymesh_patch(void) {
          0xE92D4FF0, 0xED2D8B0C);
     HOOK("_ZN7rglMesh17add_point_up_meshEPKS_RK15rglMatrix_framej", add_point_up_hook, add_point_up_orig,
          0xE92D4FF0, 0xED2D8B10);
+    HOOK("_ZNSt6vectorI9rglCornerSaIS0_EEaSERKS2_", corner_cp_hook, corner_cp_orig, 0xE92D4FF0, 0xE24DD004);
     HOOK("_ZN7rglMesh21create_reference_copyEv", create_ref_copy_hook, create_ref_copy_orig,
          0xE92D4830, 0xE1A04000);
     HOOK("_ZN7rglMesh6renderEP17rglRender_contextRK15rglMatrix_frame", render_hook, render_orig,
@@ -3762,6 +4643,8 @@ int lazymesh_patch(void) {
 #endif
         ok = all;
     }
+    if (!ptick_patch_call(0x1e5ea4, 0x1e5ed4, (uintptr_t)&particle_c))
+        sceClibPrintf("[lazy] particle call not as expected\n");
     sceClibPrintf("[skinout] %s%s\n", xt_on ? "on" : "off", lz_xt_chk ? ", check mode" : "");
     return ok;
 }

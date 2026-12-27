@@ -7,6 +7,8 @@ Writes into <outdir>:
   gamepad_buttons.dds    glyph atlas with the cell layout of
                          main/Textures/gamepad_buttons.dds (meshes in
                          CommonRes/gamepad_buttons.brf)
+  gamepad_buttons_ox.dds the same with Cross and Circle exchanged (read from
+                         app0:install/vglyph/ when Circle confirms)
   gamepad_layout.dds     PS Vita controls picture, English labels
   gamepad_layout_tr.dds  the same picture with Turkish labels
   mouse_icon.dds         training hint icons (main/Textures/mouse_icon.dds,
@@ -389,7 +391,7 @@ def cell_seed(name):
     return 100 + 11 * list(CELLS).index(name)
 
 
-def draw_cell(name):
+def draw_cell(name, swap=False):
     """The atlas cell `name` with its shapes drawn, not yet rendered."""
     c = Cell(name)
     if name in ("nv", "sound"):
@@ -401,9 +403,9 @@ def draw_cell(name):
         c.text("hi", letter, px, y=1)
     else:
         c.disc()
-        if name == "a":
+        if name == ("b" if swap else "a"):
             sym_cross(c)
-        elif name == "b":
+        elif name in ("a", "b"):
             sym_circle(c)
         elif name == "x":
             sym_square(c)
@@ -422,10 +424,11 @@ def draw_cell(name):
     return c
 
 
-def build_atlas():
+def build_atlas(swap=False):
+    """swap: the b cell shows Cross and the a cell Circle (Circle confirms, Cross goes back)."""
     atlas = Image.new("RGBA", (SIZE, SIZE), (64, 60, 54, 0))
     for name in CELLS:
-        c = draw_cell(name)
+        c = draw_cell(name, swap)
         atlas.alpha_composite(c.render(cell_seed(name)), (c.x0, c.y0))
     return atlas
 
@@ -805,6 +808,7 @@ def main():
     out = sys.argv[1]
     os.makedirs(out, exist_ok=True)
     jobs = [("gamepad_buttons.dds", build_atlas, SIZE),
+            ("gamepad_buttons_ox.dds", lambda: build_atlas(True), SIZE),
             ("gamepad_layout.dds", lambda: build_layout("en"), SIZE),
             ("gamepad_layout_tr.dds", lambda: build_layout("tr"), SIZE),
             ("mouse_icon.dds", build_mouse_icon, MOUSE_SIZE)]

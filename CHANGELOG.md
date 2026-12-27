@@ -1,5 +1,23 @@
 # Changelog
 
+## v2.0.1
+
+Install the new `warband.vpk` over your current version with VitaShell. Your game data and saves stay.
+The first start after the update takes about 3 minutes longer: the shaders are prepared again, once.
+
+- Fixed: a crash on your own party screen, for example when upgrading soldiers, after an exchange screen (prisoners after a battle, a garrison) had been open before. Thanks to AKA2FAKE for the crash file.
+- Very large towns of mods: Jerusalem and Antioch in Anno Domini 1257 open now, with all their buildings, and run at about 15 to 25 fps. Until now they ran out of memory.
+  - In towns of this size far buildings are drawn with fewer triangles ([meshoptimizer](https://github.com/zeux/meshoptimizer) by Arseny Kapoulkine makes the smaller models), and what stands behind buildings is not drawn. Off with empty `nomeshlod` and `noocclude` files.
+  - Models are read from the card in the background as you come near, without halting the game.
+  - The textures such a town does not use (armour, the map, other towns) make room for its buildings and come back when you need them. Off with an empty `notexswap` file.
+  - Objects at rest and people out of sight cost much less time per frame. This helps every crowded town.
+- Drawing is a little faster everywhere: colours are computed in half precision, as the game asks for, and each object needs fewer calls.
+- World map: hold **L + R** and time runs 4 times faster (2 to 8 times or off in the settings screen). The idea comes from [warband_nx](https://github.com/Kaays/warband_nx) by [Kaays](https://github.com/Kaays).
+- Settings screen: a **Confirm button** row, Cross or Circle. It swaps the two buttons in menus only, battle and the world map stay the same (asked for by AKA2FAKE).
+- Settings screen: high quality textures and the front touch screen are chosen here now, and the language only here. Your old choices stay. The game's Options screen has its own damage, shot difficulty and experience report rows back. Cheats stay in Options.
+- Chinese: the tutorials, the training ground, the first quest message and the new battle orders name the Vita buttons instead of the PC keys (reported by AKA2FAKE).
+- Translations: a language csv file on the card wins over the game's own, see "Your own translation" in the README.
+
 ## v2.0
 
 Install the new `warband.vpk` over your current version with VitaShell. Your game data and saves stay.

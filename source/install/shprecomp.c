@@ -16,7 +16,7 @@
 #include "utils/glutil.h"
 
 #define STEP SHPRECOMP_STEP
-#define STAMP_FMT "WBSHC 1" /* bump when the list or glsl_fix_uninit_loop_counters changes (the tag does not see them) */
+#define STAMP_FMT "WBSHC 2" /* bump when the list, glsl_fix_uninit_loop_counters or glslhalf.c changes (the tag does not see them) */
 /* set once the pack is read and the compiler is loaded (or the step gave up): the music may start */
 volatile int shprecomp_ready = 1;
 #define LOG(...) sceClibPrintf("[inst] " __VA_ARGS__)
@@ -148,10 +148,10 @@ int inst_shprecomp(const inst_ctx *ctx, inst_progress_fn cb, inst_shprecomp_info
             LOG("%s: %s not in the pack\n", STEP, v ? fn : vn);
             continue;
         }
-        /* the text the game hands to vitaGL: glShaderSource_soloader's fix of the pack text */
+        /* the text the game hands to vitaGL: glShaderSource_soloader's changes to the pack text */
         size_t vl = v->len, fl = f->len;
-        char *vx = glsl_fix_uninit_loop_counters(v->text, &vl);
-        char *fx = glsl_fix_uninit_loop_counters(f->text, &fl);
+        char *vx = glsl_prepare(v->text, &vl);
+        char *fx = glsl_prepare(f->text, &fl);
         if (!vx)
             vl = v->len;
         if (!fx)

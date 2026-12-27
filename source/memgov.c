@@ -64,6 +64,8 @@
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/kernel/processmgr.h>
 #include <so_util/so_util.h>
+#include "texswap.h"
+#include "meshlod.h"
 #include "mappath.h"
 #include "bootcuts.h"
 #include "obbio.h"
@@ -73,6 +75,7 @@ int port_module_is_native(void);
 #include "memgov.h"
 #include "hitch.h"
 #include "loadprof.h"
+#include "mapents.h"
 #include "scnsurf.h"
 #include <vitaGL.h>     /* vglMemFree */
 
@@ -117,6 +120,8 @@ static const char *classify_name(const char *s);
 
 /* per setup (game thread) */
 static void *g_mission;
+const uint8_t *memgov_mission(void) { return g_mission; }
+extern volatile int warband_mpb_hot; /* warband.c */
 static int g_done_g1, g_terrain_seen, g_verts, g_big;
 static size_t g_head_begin, g_head_g1, g_need_pred;
 static int g_big_cls; /* siege, town siege or town centre */
@@ -489,7 +494,12 @@ static int rec_patch(void) {
 void memgov_left_mission(const char *why) {
     warband_ph_log(why);
     int was_in = memgov_in_mission;
+    if (was_in) {
+        meshlod_left_mission();
+        texswap_left();
+    }
     memgov_in_mission = 0;
+    lazymesh_stream(0);
     rec_drop();
     if (was_in)
         c87_left_frame = vgl_framecount; /* G2 keeps the buffers drawn from here on */
@@ -543,8 +553,11 @@ static void poly_bits4(int want) {
 
 void memgov_setup_begin(void *mission) {
     memgov_in_mission = 1; /* reloads from here on belong to missions */
+    lazymesh_stream(0);
     g_mission = mission;
+    mapents_forget();
     g_done_g1 = g_terrain_seen = g_verts = g_big = g_big_cls = 0;
+    warband_mpb_hot = 0;
     g_need_pred = 0;
     g_music_kb = g_lazy_kb = g_edges_kb_saved = 0;
     g_scene[0] = 0;
@@ -699,6 +712,15 @@ void memgov_g1(void *mission) {
         } else
             sceClibSnprintf(lz, sizeof(lz), "skipped (GL thread %s after %u ms), resident reloaded %u KB",
                             gov_gl_hooked ? "busy" : "gate not hooked", waited, res0);
+    }
+    { /* the names on the map */
+        unsigned waited = 0, n = 0, kb = 0;
+        if ((pg3_m2m_barrier(), gl_gate_close(400, &waited))) {
+            kb = ptick_labels_release(&n);
+            gl_gate_open();
+        }
+        if (n || waited >= 400)
+            sceClibPrintf("[gov] names on the map: %u given back, %u KB (GL wait %u ms)\n", n, kb, waited);
     }
     /* idle mesh buffers (old scene cleared); before the prefetch job starts loading meshes */
     c87_free_gated("G1", vgl_framecount - 64, 0, 1);
@@ -995,6 +1017,7 @@ static void set_key_body(uint32_t *key, const void *str) {
     g_need_pred = (size_t)need_kb << 10;
     long end_kb = (long)KB(head) - (long)need_kb;
     g_big = g_verts > 15000 || end_kb < 12 * 1024;
+    warband_mpb_hot = g_big && !port_module_is_native();
     /* prefetch budget from the prediction: what stays above 24 MB at the predicted end, at most
      * 4 MB (sieges, towns) / 6 MB, and at most half of newlib free over 32 MB. Sieges, town sieges
      * and town centres keep 48 MB (the town centre class has no clean device figure; one run had 0.2 MB left) */
@@ -1048,6 +1071,8 @@ static void set_key_body(uint32_t *key, const void *str) {
         rec_want = rec_any ? (int)(objs / 256) + 1 : g_big_cls ? REC_SIEGE : REC_FIELD;
         if (!rec_any && end_kb >= ROOMY_KB)
             rec_reserve(rec_want, 0);
+        else if (rec_any && g_big && !port_module_is_native())
+            rec_reserve(REC_FIELD, 0); /* cached ones only: after the setup of 1257 AD's Jerusalem there were none left */
     }
 }
 
@@ -1060,7 +1085,7 @@ static void set_key_body(uint32_t *key, const void *str) {
 static void memgov_room(size_t want, const char *what) {
     gov_head_t h;
     head_now(&h);
-    if (gov_head_bytes(&h) < want + ((size_t)ROOM_KB << 10))
+    if (g_big || gov_head_bytes(&h) < want + ((size_t)ROOM_KB << 10)) /* a big scene: always, its trees and what is shaded take 30 MB more */
         memgov_squeeze((unsigned)want, what);
 }
 static void (*recompute_orig)(uint8_t *mf);
@@ -1465,19 +1490,25 @@ void memgov_setup_done(void *mission) {
     warband_mpb_check("setup done");
     gov_head_t h;
     head_now(&h);
-    if (h.nfree < SHADE_NFREE) { /* the shaded scene copies' bases go: drawn ones come back from the card */
+    warband_mpb_hot = 0;
+    int stream = g_big && !port_module_is_native(); /* lazymesh_stream: everything setup loaded goes, drawn meshes come back in batches */
+    if (stream)
+        texswap_scene(mission ? *(const uint8_t *const *)mission : NULL); /* Mission + 0: its scene */
+    else if (texswap_out)
+        texswap_left();
+    if (stream || h.nfree < SHADE_NFREE) { /* the shaded scene copies' bases go: drawn ones come back from the card */
         lazy_reevict_t o;
         unsigned waited = 0, before = KB(h.nfree);
         memset(&o, 0, sizeof(o));
         pg3_m2m_barrier();
         int closed = gl_gate_close(GATE_SETUP_MS, &waited);
         if (closed) {
-            lazymesh_reevict(&o, LZ_REEVICT_SHADE);
+            lazymesh_reevict(&o, stream ? LZ_REEVICT_ALL : LZ_REEVICT_SHADE);
             gl_gate_open();
         }
         head_now(&h);
-        sceClibPrintf("[shadeout] setup done, nfree %u KB: bases %s %u (%u KB, %u changed), nfree %u KB\n", before,
-                      closed ? "evicted" : "kept (GL thread busy)", o.n, o.kb, o.changed, KB(h.nfree));
+        sceClibPrintf("[shadeout] setup done, nfree %u KB: %s %s %u (%u KB, %u changed), nfree %u KB\n", before,
+                      stream ? "models" : "bases", closed ? "evicted" : "kept (GL thread busy)", o.n, o.kb, o.changed, KB(h.nfree));
     }
     size_t room = c87_vgl_free_soon(NULL, NULL);
     lazymesh_shade_budget(room > SHADE_ROOM ? KB(room - SHADE_ROOM) : 0);
@@ -1487,7 +1518,7 @@ void memgov_setup_done(void *mission) {
     warband_lend_nfree(h.nfree);
     if (gov_rec_on)
         rec_reserve(rec_want, rec_any);
-    farcull_scene(scnsurf_props());
+    farcull_scene(stream ? 1u << 16 : scnsurf_props()); /* a very big scene: things of a few pixels are left out from the start */
     size_t head = gov_head_bytes(&h);
     if (!g_scene[0])
         scene_id(mission, g_scene, sizeof(g_scene));
@@ -1502,6 +1533,7 @@ void memgov_setup_done(void *mission) {
                   h.spill_mode ? "spill" : "newlib", KB(h.vgl_phy),
                   ok ? "OK" : h.nfree < (8u << 20) ? "LOW (newlib free < 8 MB)" : "LOW (spill full)",
                   g_big ? ", big scene" : "", (unsigned)((sceKernelGetProcessTimeWide() - g_t0) / 1000));
+    lazymesh_stream(stream);
     if (mf_resv) {
         sceClibPrintf("[gov] manifold %s: %u of %u faces, %u of %u vertices used\n", g_scene,
                       (unsigned)(*(uint8_t **)(mf_resv + 0x10) - *(uint8_t **)(mf_resv + 0xc)) / 136,
@@ -1602,6 +1634,45 @@ static void relief(int level, int oom, const gov_head_t *h0) {
     g_relief_t = now;
 }
 
+/* A big town's buffers stay when the player walks on: at the lend's keep the new ones (name plates, the text of the
+ * talk box, people) got the stand-in and were not seen. Under IDLE_LOW the longest idle ones go. */
+#define IDLE_LOW    (5u << 20)
+#define IDLE_WANT   (3u << 20)
+#define IDLE_FRAMES 150
+static void idle_release(void) {
+    size_t warband_lend_left(size_t *live);
+    int c87_glfree_mission(uint32_t keep_since, uint32_t want, char *out, unsigned cap);
+    uint32_t lazymesh_shade_idle(uint32_t now, uint32_t frames, uint32_t want, unsigned *count);
+    void c87_retry_soon(void);
+    unsigned c87_waiting(void);
+    static SceInt64 last;
+    static unsigned runs, all_kb, soon;
+    size_t live, left = warband_lend_left(&live);
+    SceInt64 now = sceKernelGetProcessTimeWide();
+    if (soon) { /* the storage is back two swaps after the release */
+        soon = 0;
+        c87_retry_soon();
+    }
+    unsigned missing = c87_waiting();
+    if (left >= IDLE_LOW || live < (4u << 20) || now - last < (missing ? 1ll : 3ll) * 1000 * 1000)
+        return;
+    last = now;
+    char b[640];
+    unsigned waited, n;
+    pg3_m2m_barrier();
+    if (!gl_gate_close(100, &waited))
+        return;
+    uint32_t frames = missing ? IDLE_FRAMES / 3 : IDLE_FRAMES;
+    uint32_t sh = lazymesh_shade_idle(vgl_framecount, frames, IDLE_WANT, &n);
+    int kb = c87_glfree_mission(vgl_framecount - frames, IDLE_WANT, b, sizeof(b));
+    gl_gate_open();
+    soon = missing != 0;
+    all_kb += (unsigned)kb + KB(sh);
+    if (++runs <= 8 || runs % 32 == 0)
+        sceClibPrintf("[gov] idle buffers, %u KB left, %u missing: copies %u KB in %u, models %d KB released (%u runs, %u KB), gate %u ms | %s\n",
+                      KB(left), missing, KB(sh), n, kb, runs, all_kb, waited, b);
+}
+
 void memgov_frame(void) {
     if (!gov_on)
         return;
@@ -1613,6 +1684,8 @@ void memgov_frame(void) {
         lazymesh_epoch_tick();
     if (fr % 600 == 0)
         warband_mpb_check("periodic");
+    if ((fr & 15) == 0 && memgov_in_mission && !port_in_setup && c87_glfree_on)
+        idle_release();
     int oom = gov_oom_flag;
     if ((!oom && (fr & 31)) || port_in_setup)
         return;

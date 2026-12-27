@@ -22,6 +22,8 @@ extern so_module so_mod;
 uintptr_t make_trampoline(uintptr_t fn, uintptr_t hook, const uint32_t expect[2]);
 void *new_warband(size_t n);
 void free_warband(void *p);
+const uint8_t *memgov_mission(void); /* memgov.c */
+int port_flag(const char *name);     /* bootcuts.c */
 
 #define GRID_X(t) (*(int *)((t) + 2552))
 #define GRID_Y(t) (*(int *)((t) + 2556))
@@ -132,6 +134,27 @@ static void build_hook(uint8_t *t, void *scene, uint8_t *paint, int made) {
     pass = 0;
     free_warband(heights);
     heights = NULL;
+    /* The painted layers (690 KB each, 10 of them in 1257 AD's Jerusalem) stay until the next scene, but only the
+     * editor reads them after this: given back here as Mission::clear_all does (off: nopaintfree). */
+    static int keep = -1;
+    if (keep < 0)
+        keep = port_flag("nopaintfree");
+    const uint8_t *mis = memgov_mission();
+    if (!keep && !made && paint && mis && paint == mis + 0xb9b4) {
+        int n = 0;
+        for (int k = 0; k < 13; k++) {
+            uint8_t *l = paint + 12 + 152 * k;
+            if (*(void **)(l + 148)) {
+                free_warband(*(void **)(l + 148));
+                n++;
+            }
+            *(void **)(l + 148) = NULL;
+            *(int *)(l + 144) = -1;
+        }
+        *(int *)paint = 0;
+        if (n)
+            sceClibPrintf("[terrgrid] %d painted layers given back\n", n);
+    }
 }
 
 /* 1: the hooks are in, memgov.c may change the polygon size */

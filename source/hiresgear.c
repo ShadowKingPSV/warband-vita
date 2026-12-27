@@ -2,8 +2,8 @@
  * hiresgear.c -- sharper textures for what the camera sees up close
  *
  * Default ON: gear 512, trees 1024, heraldic tableaus /2 ('tab').
- * Off when Options > "High Quality Textures" is unchecked, i.e. rgl_config.txt has
- * use_pixel_shaders = 0 (options_patch.c). That field has no reader in the engine;
+ * Off when "High quality textures" is off on the settings screen, i.e. rgl_config.txt has
+ * use_pixel_shaders = 0 (launcher.c). That field has no reader in the engine;
  * hiresgear_patch runs before the engine parses rgl_config, so the text file is read
  * here. A missing file or key counts as ON (engine default 1). Takes effect at boot.
  * Test override: ux0:data/warband/hiresgear, if present, wins and its words below
@@ -75,7 +75,7 @@ void texpack_mipcut_disarm(void);
 
 #define HG_FILE "ux0:data/warband/hiresgear"
 #define CFG_FILE "ux0:data/warband/rgl_config.txt"
-#define CFG_KEY "use_pixel_shaders" /* Options "High Quality Textures", options_patch.c */
+#define CFG_KEY "use_pixel_shaders" /* settings screen "High quality textures", launcher.c */
 #define TEX_MAX_DEFAULT 256 /* warband.c TEX_MAX */
 
 enum { G_GEAR = 1, G_TREES, G_ARMOR, G_TABBASE, G_BANNER, G_FLORA256, G_FLORA512, G_SKY, G_N };

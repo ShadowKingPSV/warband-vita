@@ -2,7 +2,7 @@
 
 ![Platform](https://img.shields.io/badge/platform-PS%20Vita-003791)
 ![Game version](https://img.shields.io/badge/Android-1.071-green)
-![Release](https://img.shields.io/badge/release-v2.0-brightgreen)
+![Release](https://img.shields.io/badge/release-v2.0.1-brightgreen)
 
 *Calradia is calling...*
 
@@ -160,12 +160,15 @@ Good to know:
 - `log.txt` and `log_prev.txt`: the logs of the last two runs.
 - Empty switch files, written by the settings screen (you can also create them yourself): `log_off`
   (no log), `noshadowauto` (no automatic character shadows), `reartouch` (rear touch weapon switch,
-  see below), `install_repair` (repair at every start) and `nolauncher` (no settings screen).
-- Three more empty files, only by hand: `nofarcull` (also draw the tiny arrows and far weapons that are
+  see below), `oxswap` (Circle confirms in menus), `install_repair` (repair at every start) and
+  `nolauncher` (no settings screen).
+- Six more empty files, only by hand: `nofarcull` (also draw the tiny arrows and far weapons that are
   left out in very crowded sieges), `nolordturns` (in mods, all lords decide in one frame again: the
-  world map halts for a moment every few hours of game time) and `nofastscr` (run module scripts in the
-  engine's own interpreter, slower). Useful to find the cause of a problem.
-- `module.txt` and `language.txt`: the module and the language chosen in the settings screen.
+  world map halts for a moment every few hours of game time), `nofastscr` (run module scripts in the
+  engine's own interpreter, slower), `nomeshlod` (far buildings keep all their triangles), `noocclude`
+  (also draw what is hidden behind buildings) and `notexswap` (keep every texture in memory in the largest
+  towns). Useful to find the cause of a problem.
+- `module.txt`, `language.txt` and `mapspeed.txt`: the module, the language and the world map speed-up (0 = off, 2 to 8) chosen in the settings screen.
 - `patch/Modules/`: the game's modules. Prepared mods go here.
 
 ### Updating and removing
@@ -195,8 +198,10 @@ All physical buttons, no on-screen buttons.
 | D-pad in battle | Left: select troop groups. Right: troop orders (Charge, Hold this position, Follow me, Retreat, Advance, Fall back, formations, fire and weapon orders). Up: missions. Down: weapon mode |
 | SELECT + Circle on the world map | Bring the camera back to your party (it follows the party again) |
 | Circle twice quickly on the world map | Keep waiting without holding Circle: time keeps flowing until you press any button |
+| L + R held on the world map | Time runs faster while both are held (4 times, 2 to 8 in the settings screen). Travel or wait as usual and hold them |
 | Cross on a save (Load Game) | Load it. Square selects a save without loading it, for Delete |
 | Triangle on a party screen (after a battle, garrison, hiring) | Moves the whole stack of the selected troop. Cross moves one |
+| Square on an item (inventory, trade, loot) | Take/Give: moves the item to the other side at once |
 | Triangle on the loot side of a loot screen | Takes all the loot into your inventory until it is full. On your own items Triangle equips as before |
 | Hold L + R at launch | Repair the installation |
 
@@ -205,7 +210,7 @@ The game's Options > Controls screen shows the layout with Vita buttons.
 **Quitting:** the main menu has no Quit. Save first, then press the PS button and close the game
 on its LiveArea screen.
 
-**Front touch screen** (Options, on by default): menus, dialogues, inventory and the world map,
+**Front touch screen** (settings screen, on by default): menus, dialogues, inventory and the world map,
 plus tapping Talk / Use / Open prompts and tapping to continue in dialogues. In battles and in
 scenes where you walk around, touch does not move your character or turn the camera: use the
 sticks for that.
@@ -218,8 +223,14 @@ A settings screen comes up before the game starts. Up/Down chooses a row, Left/R
 changes it, Start starts the game. It holds what used to need a file in `ux0:data/warband/`:
 
 - **Module:** Native, or a PC mod you prepared (see below).
-- **Language:** English, Türkçe, Chinese (Simplified) or Chinese (Traditional). The game's own
-  Options screen still switches between English and Türkçe; Chinese is chosen only here.
+- **Language:** English, Türkçe, Chinese (Simplified) or Chinese (Traditional).
+- **Confirm button:** Cross, or Circle as on Japanese and other Asian consoles. The two buttons change
+  places in menus only: in battle and on the world map they stay as in the table above.
+- **High quality textures** (off by default): sharper equipment, trees, shields, grass and sky. Uses about
+  7 MB more graphics memory, so towns can slow down late in a long session.
+- **Front touch screen:** on by default.
+- **World map speed-up:** how much faster time runs while L + R are held on the world map: off, or 2, 3, 4
+  (default), 6 or 8 times.
 - Automatic character shadows, rear touch weapon switch, log file, repair at every start.
 - **This screen at start:** turn it off and the game starts at once. Hold L or R while the game
   starts to see the screen again.
@@ -236,32 +247,19 @@ touch is one switch: a finger resting on the panel does not repeat. The lower ha
 left and right edges of the panel are ignored, so holding the Vita normally does not switch
 anything. Outside battle (menus, the world map) the rear panel does nothing.
 
-### Options added by the port
+### Cheats option
 
-Four rows of the game's Options screen are reused by the port:
+The game's Options screen has a **Cheats** row (off by default). It turns on the SELECT cheat buttons
+below. The row takes the place of "Report Casualties", which stays on: to turn those messages off, close
+the game and set `verbose_casualties = 0` in `ux0:data/warband/rgl_config.txt` (VitaShell has a text editor).
 
-| Option | Default | What it does |
-|---|---|---|
-| **High Quality Textures** | Off | Sharper equipment, trees, shields, grass and sky. Uses about 7 MB more graphics memory, so towns can slow down late in a long session. Takes effect at the next start. |
-| **Front Touch Screen** | On | Turns the front touch screen on or off. |
-| **Cheats** | Off | Turns on the SELECT cheat buttons below. |
-| **Türkçe (Turkish)** | Off | Switches the game to Turkish. |
+### Your own translation
 
-The rows they replace (damage, shot difficulty, experience and casualty reports) are on by
-default. To turn one of these reports off, or back on:
-
-1. Close the game.
-2. In VitaShell, open `ux0:data/warband/rgl_config.txt` (VitaShell has a text editor).
-3. Find the line and change the number: `1` = on, `0` = off.
-
-   | Report | Line |
-   |---|---|
-   | Damage | `verbose_damage = 1` |
-   | Shot difficulty | `verbose_shot_difficulty = 1` |
-   | Experience | `verbose_experience = 1` |
-   | Casualties | `verbose_casualties = 1` |
-
-4. Save the file and start the game.
+The texts of the game are csv files. A file on the card wins over the one in the game's OBB: put it at the
+same path, for example `ux0:data/warband/patch/Modules/Native/languages/cns/dialogs.csv` or
+`ux0:data/warband/patch/languages/cns/ui.csv` (`cns` Simplified Chinese, `cnt` Traditional Chinese, `tr`
+Turkish), in UTF-8. Letters the game's font does not have are not shown. The lines that name Vita buttons
+still come from the port.
 
 ### PC mods (experimental)
 
@@ -276,8 +274,8 @@ not touched.
 - Tried on the Vita: Diplomacy 4.3, Floris 2.55, Rigale, Gekokujo, Nordların Yükselişi and Anno Domini 1257.
   None was played to the end. Other mods have not been tried. Links to the mods:
   [Tried mods](tools/mods/README.md#tried-mods).
-- Big mods take longer to load and can still run out of memory in large scenes. Save often. Two towns do not
-  fit at all: do not walk into Jerusalem or Antioch in Anno Domini 1257, use the options of their menus.
+- Big mods take longer to load and can still run out of memory in large scenes. Save often. Jerusalem and
+  Antioch in Anno Domini 1257, the two largest towns tried, open since v2.0.1 and run at about 15 to 25 fps.
 - No mod files are included here. Download the mod from its author's page, and do not share the
   prepared folder: it also contains pieces of your game data.
 
@@ -402,7 +400,7 @@ Report problems on the [Issues](https://github.com/ShadowKingPSV/warband-vita/is
 issue form asks for the same things. Please include:
 
 - The port version, your Vita model and firmware. The version is in the `[build]` line of
-  `log.txt` (`version 02.00` means v2.0).
+  `log.txt` (`version 02.01` means v2.0.1).
 - Your plugins: the list in `ur0:tai/config.txt` (or `ux0:tai/config.txt` if your Vita uses that
   one).
 - Battle size and any changes you made to `rgl_config.txt`.
@@ -442,6 +440,8 @@ SDK, the libraries, vitaGL with the port's patch, the installer metadata and the
 - Research references (studied, no code taken):
   [WarbandRecomp](https://github.com/fallout666222/WarbandRecomp) and
   [arm64-bridge-mnbw](https://github.com/phys-winner/arm64-bridge-mnbw).
+- **[Arseny Kapoulkine](https://github.com/zeux)**: [meshoptimizer](https://github.com/zeux/meshoptimizer), which makes the
+  smaller models of far buildings.
 - **FFmpeg**: the installer's audio converter follows FFmpeg's resampler and IMA ADPCM arithmetic
   (LGPL 2.1 or later).
 
@@ -451,6 +451,7 @@ SDK, the libraries, vitaGL with the port's patch, the installer metadata and the
 - **[u/imtru9989](https://www.reddit.com/user/imtru9989/)**: battle frame rate measurements with and without shadows, which led to the automatic shadow fix.
 - **[remixer-dec](https://github.com/remixer-dec)**: engine bug fixes ported from [MNBTool](https://github.com/remixer-dec/MNBTool) (render target leak, random video memory refresh, bone index checks) and help with the long session crash (#5).
 - **[Ater-Solis](https://github.com/Ater-Solis)**: long session crash report with logs (#5).
+- **[AKA2FAKE](https://www.reddit.com/user/AKA2FAKE/)**: Chinese text errors, the party screen crash file, and the idea for the confirm button option.
 - **[Kaays](https://github.com/Kaays)**: [warband_nx](https://github.com/Kaays/warband_nx), the Nintendo Switch port. The settings screen follows its layout and drawing code.
 - **EB Garamond** (Georg Duffner): the font of the settings screen.
 - **DejaVu fonts**: the installer font.
@@ -581,9 +582,9 @@ Aşağıdaki ekran görüntülerinin tamamı PS Vita 1000 modelinde alındı.
 - `Savegames/Native/`: Oyun kayıtlarınız.
 - `rgl_config.txt`: Oyun ayarları.
 - `log.txt` ve `log_prev.txt`: Oyunun son iki çalıştırılmasına ait log dosyaları.
-- Açılış ekranının yazdığı, isterseniz elle de oluşturabileceğiniz boş dosyalar: `log_off` (log tutmayı devre dışı bırakır), `noshadowauto` (karakter gölgelerinin otomatik açılmasını engeller), `reartouch` (arka dokunmatikle silah değiştirme, aşağıya bakın), `install_repair` (her açılışta kurulumu onarır) ve `nolauncher` (açılış ekranını kapatır).
-- Yalnızca elle oluşturulan üç boş dosya daha: `nofarcull` (çok kalabalık kuşatmalarda atlanan küçük okları ve uzaktaki silahları da çizer), `nolordturns` (modlarda bütün lordlar yine tek karede karar verir, harita birkaç oyun saatinde bir kısa süre donar) ve `nofastscr` (modül betiklerini oyunun kendi yorumlayıcısında çalıştırır, daha yavaştır). Bir sorunun nedenini bulmak için işe yararlar.
-- `module.txt` ve `language.txt`: Açılış ekranında seçilen modül ve dil.
+- Açılış ekranının yazdığı, isterseniz elle de oluşturabileceğiniz boş dosyalar: `log_off` (log tutmayı devre dışı bırakır), `noshadowauto` (karakter gölgelerinin otomatik açılmasını engeller), `reartouch` (arka dokunmatikle silah değiştirme, aşağıya bakın), `oxswap` (menülerde Daire onaylar), `install_repair` (her açılışta kurulumu onarır) ve `nolauncher` (açılış ekranını kapatır).
+- Yalnızca elle oluşturulan altı boş dosya daha: `nofarcull` (çok kalabalık kuşatmalarda atlanan küçük okları ve uzaktaki silahları da çizer), `nolordturns` (modlarda bütün lordlar yine tek karede karar verir, harita birkaç oyun saatinde bir kısa süre donar), `nofastscr` (modül betiklerini oyunun kendi yorumlayıcısında çalıştırır, daha yavaştır), `nomeshlod` (uzaktaki binalar bütün üçgenleriyle çizilir), `noocclude` (binaların arkasında kalanları da çizer) ve `notexswap` (en büyük kentlerde de bütün dokuları bellekte tutar). Bir sorunun nedenini bulmak için işe yararlar.
+- `module.txt`, `language.txt` ve `mapspeed.txt`: Açılış ekranında seçilen modül, dil ve dünya haritası hızlandırması (0 = kapalı, 2 ile 8 arası).
 - `patch/Modules/`: Oyunun modülleri. Hazırladığınız modlar buraya konur.
 
 ### Güncelleme ve kaldırma
@@ -610,8 +611,10 @@ Oyunu tamamen PS Vita'nın fiziksel tuşlarıyla oynayabilirsiniz. Ekranda sanal
 | Savaşta D-pad | Sol: birlik gruplarını seç. Sağ: birlik komutları (Charge, Hold this position, Follow me, Retreat, Advance, Fall back, dizilişler, ateş ve silah emirleri). Yukarı: görevler. Aşağı: silah modu. |
 | Dünya haritasında SELECT + Daire | Kamerayı tekrar birliğinize odaklar ve birliğinizi takip etmeye başlar. |
 | Dünya haritasında Daire'ye hızlıca iki kez basmak | Daire'yi basılı tutmadan beklemeye devam eder. Herhangi bir tuşa basana kadar zaman akar. |
+| Dünya haritasında L + R (basılı tutun) | İkisi basılıyken zaman daha hızlı akar (4 kat, açılış ekranından 2 ile 8 kat arası seçilir). Her zamanki gibi yola çıkın ya da bekleyin, sonra ikisini basılı tutun. |
 | Kayıt yükleme ekranında Çarpı | Seçili kaydı yükler. Kaydı silmek için yüklemeden seçmek istediğinizde Kare tuşunu kullanın. |
 | Birlik ekranında Üçgen (savaş sonrası, garnizon, asker kiralama) | Seçili askerin tamamını tek seferde taşır. Çarpı tek tek taşır. |
+| Bir eşyanın üzerinde Kare (envanter, ticaret, ganimet) | Al/Ver: eşyayı tek tuşla karşı tarafa geçirir. |
 | Ganimet ekranında, imleç ganimet tarafındayken Üçgen | Envanter dolana kadar bütün ganimeti alır. Kendi eşyalarının üzerindeyken Üçgen eskisi gibi kuşanır. |
 | Oyun açılırken L + R (basılı tutun) | Kurulumu onarır. |
 
@@ -619,7 +622,7 @@ Oyunun Seçenekler > Kontroller (Controls) ekranında PS Vita için hazırlanan 
 
 **Oyundan çıkmak için:** Ana menüde Çıkış (Quit) seçeneği bulunmuyor. Oyununuzu kaydettikten sonra PS tuşuna basın ve oyunu LiveArea üzerinden kapatın.
 
-**Ön dokunmatik ekran:** Seçenekler menüsünden açılıp kapatılabilir ve varsayılan olarak açıktır. Menülerde, diyaloglarda, envanterde ve dünya haritasında dokunmatiği kullanabilir, Konuş / Kullan / Aç seçeneklerine dokunarak etkileşime girebilir ve diyaloglarda ekrana dokunarak ilerleyebilirsiniz. Savaşta ve karakterinizle dolaştığınız sahnelerde dokunmatik karakteri yürütmez, kamerayı da çevirmez. Bunun için analog çubukları kullanın.
+**Ön dokunmatik ekran:** Açılış ekranından açılıp kapatılabilir ve varsayılan olarak açıktır. Menülerde, diyaloglarda, envanterde ve dünya haritasında dokunmatiği kullanabilir, Konuş / Kullan / Aç seçeneklerine dokunarak etkileşime girebilir ve diyaloglarda ekrana dokunarak ilerleyebilirsiniz. Savaşta ve karakterinizle dolaştığınız sahnelerde dokunmatik karakteri yürütmez, kamerayı da çevirmez. Bunun için analog çubukları kullanın.
 
 ### Açılış ekranı
 
@@ -628,7 +631,11 @@ Oyunun Seçenekler > Kontroller (Controls) ekranında PS Vita için hazırlanan 
 Oyun başlamadan önce bir ayar ekranı gelir. Yukarı/Aşağı ile satır seçilir, Sol/Sağ ya da Çarpı ile değer değişir, Start oyunu başlatır. Eskiden `ux0:data/warband/` içinde dosya oluşturmayı gerektiren ayarlar burada toplandı:
 
 - **Modül:** Native ya da hazırladığınız bir PC modu (aşağıya bakın).
-- **Dil:** English, Türkçe, Çince (basitleştirilmiş) ya da Çince (geleneksel). Oyunun kendi Seçenekler menüsünde yine English ve Türkçe arasında geçiş yapabilirsiniz. Çince yalnız bu ekrandan seçilir.
+- **Dil:** English, Türkçe, Çince (basitleştirilmiş) ya da Çince (geleneksel).
+- **Onay tuşu:** Çarpı ya da Japon ve diğer Asya konsollarındaki gibi Daire. İki tuş yalnız menülerde yer değiştirir. Savaşta ve dünya haritasında yukarıdaki tablodaki gibi kalır.
+- **Dünya haritasında hızlandırma:** L + R basılıyken zamanın kaç kat hızlı akacağı: kapalı, 2, 3, 4 (varsayılan), 6 ya da 8 kat.
+- **Yüksek kalite dokular** (varsayılan olarak kapalı): Teçhizat, ağaçlar, kalkanlar, çimenler ve gökyüzü daha net görünür. Yaklaşık 7 MB ek grafik belleği kullanır, bu yüzden uzun bir oturumun sonunda kasabalarda yavaşlama olabilir.
+- **Ön dokunmatik ekran:** Varsayılan olarak açık.
 - Otomatik karakter gölgeleri, arka dokunmatikle silah değiştirme, log dosyası ve her açılışta onarım.
 - **Açılışta bu ekran:** Kapatırsanız oyun hemen başlar. Ekranı yeniden görmek için oyun açılırken L ya da R tuşunu basılı tutun.
 
@@ -638,31 +645,13 @@ Arka dokunmatik panele basarak L2/R2 tetiği ekleyen kılıflar için. Varsayıl
 
 Açıkken, yalnızca savaşta, arka panelin **sol üst** kısmına dokunmak SELECT + L (sonraki kalkan), **sağ üst** kısmına dokunmak SELECT + R (sonraki silah) ile aynı işi görür. Her dokunuş bir kez değiştirir. Parmağınız panelde durursa tekrar etmez. Panelin alt yarısı ile en sol ve en sağ kenarları dikkate alınmaz, yani Vita'yı normal tutarken yanlışlıkla silah değişmez. Savaş dışında (menüler, dünya haritası) arka panel hiçbir şey yapmaz.
 
-### Porta özel oyun ayarları
+### Hileler seçeneği
 
-Oyunun Seçenekler menüsündeki dört mevcut ayar, PS Vita portuna özel aşağıdaki seçenekler için kullanıldı:
+Oyunun Seçenekler menüsünde **Hileler** satırı var (varsayılan olarak kapalı). Aşağıdaki SELECT tuş kombinasyonlarıyla hile kullanımını etkinleştirir. Satır, kayıp bildirimi seçeneğinin yerini alır. Kayıp bildirimleri açık kalır. Kapatmak için oyunu kapatın ve VitaShell'in metin düzenleyicisiyle `ux0:data/warband/rgl_config.txt` dosyasında `verbose_casualties = 0` yapın.
 
-| Seçenek | Varsayılan | Açıklama |
-|---|---|---|
-| **Yüksek Kalite Doku** | Kapalı | Teçhizat, ağaçlar, kalkanlar, çimenler ve gökyüzünde daha net dokular sağlar. Yaklaşık 7 MB ek grafik belleği kullanır, bu yüzden uzun bir oturumun sonunda kasabalarda yavaşlama olabilir. Değişiklik bir sonraki açılışta uygulanır. |
-| **Ön Dokunmatik Ekran** | Açık | Ön dokunmatik ekran desteğini açar veya kapatır. |
-| **Hileler** | Kapalı | Aşağıdaki SELECT tuş kombinasyonlarıyla hile kullanımını etkinleştirir. |
-| **Türkçe** | Kapalı | Oyunun dilini Türkçe yapar. |
+### Kendi çevirinizi kullanmak
 
-Bu seçeneklerin yerine geçtiği orijinal hasar, atış zorluğu, deneyim ve kayıp bildirimleri varsayılan olarak açık. Bu bildirimleri kapatmak veya tekrar açmak için:
-
-1. Oyunu kapatın.
-2. VitaShell'in metin düzenleyicisiyle `ux0:data/warband/rgl_config.txt` dosyasını açın.
-3. İlgili satırı bulun ve değeri değiştirin: `1` açık, `0` kapalı.
-
-   | Bildirim | Ayar |
-   |---|---|
-   | Hasar | `verbose_damage = 1` |
-   | Atış zorluğu | `verbose_shot_difficulty = 1` |
-   | Deneyim | `verbose_experience = 1` |
-   | Kayıplar | `verbose_casualties = 1` |
-
-4. Dosyayı kaydedin ve oyunu yeniden açın.
+Oyunun metinleri csv dosyalarında durur. Karttaki dosya, oyunun OBB'sindeki dosyanın önüne geçer. Dosyayı aynı yola koymanız yeterli, örneğin `ux0:data/warband/patch/Modules/Native/languages/tr/dialogs.csv` ya da `ux0:data/warband/patch/languages/tr/ui.csv` (`tr` Türkçe, `cns` basitleştirilmiş Çince, `cnt` geleneksel Çince). Dosya UTF-8 olmalı. Oyunun yazı tipinde bulunmayan harfler görünmez. Vita tuşlarını anan satırlar yine porttan gelir.
 
 ### PC modları (deneysel)
 
@@ -670,7 +659,7 @@ Tek oyunculu PC modülleri bilgisayarda Vita'ya hazırlanır, ardından açılı
 
 - **Hangi modlar çalışır:** Android motoru PC'deki Warband 1.158 düzeyindedir. En çok şansı olanlar 1.158 ve öncesi için yapılmış modlardır. 1.160-1.174 için yapılanlar bazı özellikleri eksik çalışabilir. WSE isteyen modlar çalışmaz. Aracın raporu modda neyin eksik kalacağını gösterir.
 - Vita'da denenenler: Diplomacy 4.3, Floris 2.55, Rigale, Gekokujo, Nordların Yükselişi ve Anno Domini 1257. Hiçbiri sonuna kadar oynanmadı. Diğer modlar denenmedi. Modların linkleri: [Tried mods](tools/mods/README.md#tried-mods).
-- Büyük modlar daha uzun sürede açılır ve kalabalık sahnelerde bellek yetmeyebilir. Sık sık kaydedin. İki kent hiç sığmıyor: Anno Domini 1257'de Kudüs ve Antakya'nın sokaklarına girmeyin, işinizi kentin menüsünden görün.
+- Büyük modlar daha uzun sürede açılır ve kalabalık sahnelerde bellek yetmeyebilir. Sık sık kaydedin. Denenen en büyük iki kent olan Anno Domini 1257'deki Kudüs ve Antakya v2.0.1'den beri açılıyor, yaklaşık 15-25 fps ile çalışıyor.
 - Burada mod dosyası paylaşılmaz. Modu yapımcısının sayfasından indirin. Hazırlanan klasörü de paylaşmayın, içinde oyun verilerinizden parçalar bulunur.
 
 ### Hileler
@@ -784,6 +773,7 @@ Kaynak kodu derlemek için Linux (veya WSL) ve VitaSDK'nın **softfp** sürümü
 - **VitaSDK** ekibi ve vdpm paketlerini hazırlayan geliştiriciler.
 - **Vita3K** ekibi: Geliştirme sırasında kullanılan PS Vita emülatörü.
 - Teknik referans olarak incelenen, ancak kod kullanılmayan projeler: [WarbandRecomp](https://github.com/fallout666222/WarbandRecomp) ve [arm64-bridge-mnbw](https://github.com/phys-winner/arm64-bridge-mnbw).
+- **[Arseny Kapoulkine](https://github.com/zeux):** Uzaktaki binaların küçük modellerini üreten [meshoptimizer](https://github.com/zeux/meshoptimizer).
 - **FFmpeg:** Kurulum sisteminin ses dönüştürücüsünde FFmpeg'in yeniden örnekleme (resampling) ve IMA ADPCM hesaplama yöntemleri esas alındı (LGPL 2.1 veya üzeri).
 
 **Katkıda bulunanlar**
@@ -792,6 +782,7 @@ Kaynak kodu derlemek için Linux (veya WSL) ve VitaSDK'nın **softfp** sürümü
 - **[u/imtru9989](https://www.reddit.com/user/imtru9989/):** Savaşta gölgeli ve gölgesiz FPS ölçümleri. Otomatik gölge düzeltmesi bu ölçümlerle yapıldı.
 - **[remixer-dec](https://github.com/remixer-dec):** [MNBTool](https://github.com/remixer-dec/MNBTool)'dan alınan motor düzeltmeleri (render hedefi sızıntısı, rastgele video belleği yenileme, kemik indeksi kontrolleri) ve uzun oturum çökmesinde yardım (#5).
 - **[Ater-Solis](https://github.com/Ater-Solis):** Uzun oturum çökmesini loglarla bildirdi (#5).
+- **[AKA2FAKE](https://www.reddit.com/user/AKA2FAKE/):** Çince yazı hataları, parti ekranı çökmesinin dosyası ve onay tuşu fikri.
 - **[Kaays](https://github.com/Kaays):** Nintendo Switch portu [warband_nx](https://github.com/Kaays/warband_nx). Ayarlar ekranı onun düzenini ve çizim kodunu izliyor.
 - **EB Garamond** (Georg Duffner): Ayarlar ekranında kullanılan yazı tipi.
 - **DejaVu fonts:** Kurulum ekranında kullanılan yazı tipi.

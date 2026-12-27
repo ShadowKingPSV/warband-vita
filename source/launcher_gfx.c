@@ -45,9 +45,9 @@
 #define LOGO_Y 24
 #define LOGO_H 72
 /* rows */
-#define ROWS_Y 106
-#define ROW_H 30
-#define BIG_H 36
+#define ROWS_Y 100
+#define ROW_H 21
+#define BIG_H 32
 /* the bottom band */
 #define BAND_Y 506
 

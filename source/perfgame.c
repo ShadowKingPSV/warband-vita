@@ -291,7 +291,11 @@ static uint64_t stick_hook(uint32_t a0, uint32_t a1) {
         return r;
     }
     pg2_scene_pre((uint8_t *)a0, a1);
-    uint64_t r = stick_orig(a0, a1);
+    uint64_t r = 0;
+    if (mission_ents_on)
+        mission_ents_tick(a0, a1, stick_orig);
+    else
+        r = stick_orig(a0, a1);
     pg2_scene_post();
 #ifndef WARBAND_RELEASE
     T1(G_SCENE);

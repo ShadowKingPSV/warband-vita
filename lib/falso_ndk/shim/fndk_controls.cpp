@@ -448,6 +448,14 @@ static uint32_t pollRear(bool blocked) {
     return out;
 }
 
+// Circle confirms, Cross goes back (the oxswap switch file, source/main.c, read once at start): in
+// menus only. The world map (its own check ran in this game frame or the one before) and rglKeys
+// state 3 (the player controls the agent) keep the buttons as they are. What a button is sent as is
+// chosen when it goes down and kept until it is released, so a window change cannot leave a key stuck.
+extern "C" { volatile int fndk_ox_swap = 0; }
+// World map: L + R held = time runs faster (source/mapfast.c sets _on when its hook is in place).
+extern "C" { volatile int fndk_map_fast = 0, fndk_map_fast_on = 0; }
+
 extern "C" { volatile uint32_t fndk_poll_n = 0, fndk_poll_blocked = 0, fndk_poll_btn = 0; }
 void pollPad() {
     SceCtrlData pad;
@@ -494,6 +502,7 @@ void pollPad() {
     //  - world map: SELECT held + Circle -> fndk_map_center_n (camera back on the party).
     uint32_t phys = pad.buttons | fndk_injected_phys, extra = 0;
     static int sel_held = 0, sel_combo = 0, back_frames = 0;
+    bool top_is_map = false; // the world map is the top window (set below)
     static uint32_t cheat_prev = 0; // raw cheat buttons at the last poll (a press is an edge here)
     // A button taken by SELECT (cheats on) stays away from the game until it is released,
     // so letting go of SELECT first does not hand the game a fresh press (inventory Square = sell).
@@ -547,7 +556,19 @@ void pollPad() {
         uint32_t gfn = gf ? *gf : 0;
         bool on_map = fndk_map_seen_us &&
                       (gfn ? (int32_t)(gfn - fndk_map_seen_frame) <= 1 : now - fndk_map_seen_us < 250000);
-        uint32_t edges = phys & ~wl_prev;
+        top_is_map = on_map;
+        // L + R together: faster time. Alone each moves the map's bottom bar, so the game keeps what it
+        // had (at most the first of the two) until both are up. Neither ends the Circle latch below.
+        const uint32_t lr = SCE_CTRL_L1 | SCE_CTRL_R1;
+        static uint32_t lr_prev = 0;
+        static bool lr_combo = false;
+        bool both = fndk_map_fast_on && on_map && !sel_held && !input_blocked && (phys & lr) == lr;
+        fndk_map_fast = both;
+        if (both) lr_combo = true;
+        else if (!(phys & lr)) lr_combo = false;
+        if (lr_combo) phys &= ~lr | lr_prev;
+        lr_prev = phys & lr;
+        uint32_t edges = phys & ~wl_prev & ~(fndk_map_fast_on ? lr : 0);
         wl_prev = phys;
         if (wl_on) {
             if (!on_map || input_blocked || edges)
@@ -567,6 +588,17 @@ void pollPad() {
     if (back_frames > 0) {
         extra |= SCE_CTRL_SELECT;
         back_frames--;
+    }
+    if (fndk_ox_swap) {
+        static uint32_t x_as = 0, o_as = 0; // what Cross / Circle is sent as while held
+        bool menu = !top_is_map && (!fndk_ui_state_ptr || *fndk_ui_state_ptr != 3);
+        uint32_t in = phys & (SCE_CTRL_CROSS | SCE_CTRL_CIRCLE);
+        phys &= ~in;
+        if (!(in & SCE_CTRL_CROSS)) x_as = 0;
+        else if (!x_as) x_as = menu ? SCE_CTRL_CIRCLE : SCE_CTRL_CROSS;
+        if (!(in & SCE_CTRL_CIRCLE)) o_as = 0;
+        else if (!o_as) o_as = menu ? SCE_CTRL_CROSS : SCE_CTRL_CIRCLE;
+        phys |= x_as | o_as;
     }
     static uint32_t l_as = 0, r_as = 0; // what each shoulder is sent as while held
     bool ui = fndk_ui_state_ptr && *fndk_ui_state_ptr == 1;

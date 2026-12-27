@@ -1,5 +1,5 @@
 diff --git a/source/buffers.c b/source/buffers.c
-index a708dbc..44070ba 100644
+index a708dbc..6ffddcd 100644
 --- a/source/buffers.c
 +++ b/source/buffers.c
 @@ -326,6 +326,45 @@ void glDeleteVertexArrays(GLsizei n, const GLuint *gl_arrays) {
@@ -307,7 +307,7 @@ index a708dbc..44070ba 100644
  }
  
 diff --git a/source/custom_shaders.c b/source/custom_shaders.c
-index 82fa015..9f83e81 100644
+index 82fa015..cf6d11f 100644
 --- a/source/custom_shaders.c
 +++ b/source/custom_shaders.c
 @@ -244,6 +244,7 @@ char vgl_file_cache_path[256];
@@ -2178,7 +2178,7 @@ index 82fa015..9f83e81 100644
 +}
 +#endif
 diff --git a/source/draw.c b/source/draw.c
-index 9ba3720..ff59fd7 100644
+index 9ba3720..3c7c750 100644
 --- a/source/draw.c
 +++ b/source/draw.c
 @@ -174,6 +174,7 @@ void glDrawArrays(GLenum mode, GLint first, GLsizei count) {
@@ -2246,7 +2246,7 @@ index 9ba3720..ff59fd7 100644
  	gl_primitive_to_gxm(mode, gxm_p, count);
  	scene_reset();
 diff --git a/source/framebuffers.c b/source/framebuffers.c
-index fed8e34..75dd1f1 100644
+index fed8e34..e71253d 100644
 --- a/source/framebuffers.c
 +++ b/source/framebuffers.c
 @@ -385,11 +385,11 @@ void glFramebufferRenderbuffer(GLenum target, GLenum attachment, GLenum renderbu
@@ -2278,7 +2278,7 @@ index fed8e34..75dd1f1 100644
  		SET_GL_ERROR_WITH_VALUE(GL_INVALID_ENUM, textarget)
  	} else if (tex_id >= TEXTURES_NUM) {
  		SET_GL_ERROR_WITH_VALUE(GL_INVALID_VALUE, tex_id)
-@@ -1124,3 +1125,48 @@ void vglSetFramebufferStoreLoadMode(GLuint id, GLboolean store, GLboolean load)
+@@ -1124,3 +1125,50 @@ void vglSetFramebufferStoreLoadMode(GLuint id, GLboolean store, GLboolean load)
  		}
  	}
  }
@@ -2294,6 +2294,8 @@ index fed8e34..75dd1f1 100644
 +		if (x->status != TEX_VALID || !x->data || x->overridden) // overridden: not vitaGL's block
 +			continue;
 +		uint32_t b = (uint32_t)vgl_malloc_usable_size(x->data);
++		if (b > 64u << 20) // Warband port: small levels inside another block (texswap.c)
++			continue;
 +		t += b;
 +		nt++;
 +		if ((unsigned)vgl_mem_get_type_by_addr(x->data) >= VGL_MEM_EXTERNAL)
@@ -2376,7 +2378,7 @@ index b6d2671..f845adf 100644
  			render_target *fbo_rt = (render_target *)active_write_fb->target;
  #ifdef RECYCLE_RENDERTARGETS
 diff --git a/source/shared.h b/source/shared.h
-index 0f6a3d2..f504941 100644
+index 0f6a3d2..6855b58 100644
 --- a/source/shared.h
 +++ b/source/shared.h
 @@ -310,6 +310,7 @@ extern int NEW_DISPLAY_HEIGHT; // Requested new display height in pixels
@@ -2429,7 +2431,7 @@ index 0f6a3d2..f504941 100644
  		return SCE_GXM_COLOR_FORMAT_U8U8_GR;
  	case SCE_GXM_TEXTURE_FORMAT_U8U8U8_BGR:
 diff --git a/source/textures.c b/source/textures.c
-index 37e36b1..825eb85 100644
+index 37e36b1..2244caf 100644
 --- a/source/textures.c
 +++ b/source/textures.c
 @@ -1007,6 +1007,13 @@ static inline __attribute__((always_inline)) void _glTexSubImage2D(texture *tex,
@@ -2478,8 +2480,69 @@ index 37e36b1..825eb85 100644
  void glCompressedTextureImage2D(GLuint tex_id, GLint level, GLenum internalFormat, GLsizei width, GLsizei height, GLint border, GLsizei imageSize, const void *data) {
  	THREAD_SAFE()
  
+@@ -2899,3 +2924,60 @@ SceGxmTexture *vglGetGxmTexture(GLenum target) {
+ 		SET_GL_ERROR_WITH_RET(GL_INVALID_ENUM, NULL)
+ 	}
+ }
++
++// Warband port (texswap.c): the storage of a block compressed 2D texture is exchanged for another one (in the largest
++// scenes the textures nothing there uses keep only their small levels). GL owner thread; the caller owns what
++// vglPortTexSet returns and hands it to vglPortTexFree, which waits for the GPU like glDeleteTextures.
++int vglPortTexGet(GLuint id, void **data, uint32_t *w, uint32_t *h, uint32_t *mips, uint32_t *bpb, uint32_t *last_frame) {
++	if (id >= TEXTURES_NUM)
++		return 0;
++	texture *tex = &texture_slots[id];
++	if (tex->status != TEX_VALID || !tex->data || tex->overridden || tex->palette_data || tex->ref_counter)
++		return 0;
++	SceGxmTextureFormat f = vglGetTexFormat(&tex->gxm_tex);
++	if (f == SCE_GXM_TEXTURE_FORMAT_UBC1_1BGR || f == SCE_GXM_TEXTURE_FORMAT_UBC1_ABGR)
++		*bpb = 8;
++	else if (f == SCE_GXM_TEXTURE_FORMAT_UBC2_ABGR || f == SCE_GXM_TEXTURE_FORMAT_UBC3_ABGR)
++		*bpb = 16;
++	else
++		return 0;
++	*data = tex->data;
++	vglGetTexSizes(&tex->gxm_tex, w, h);
++	*mips = tex->mip_count;
++	*last_frame = tex->last_frame;
++	return 1;
++}
++uint32_t vglPortTexLast(GLuint id) {
++	return texture_slots[id].last_frame;
++}
++void *vglPortTexSet(GLuint id, void *data, uint32_t w, uint32_t h, uint32_t mips) {
++	texture *tex = &texture_slots[id];
++	void *old = tex->data;
++	tex->data = data;
++	if (!data) // about to be deleted or uploaded again: nothing for vitaGL to free
++		return old;
++	tex->mip_count = mips;
++	vglInitSwizzledTexture(&tex->gxm_tex, data, vglGetTexFormat(&tex->gxm_tex), w, h, tex->use_mips ? tex->mip_count : 0);
++	vglSetTexUMode(&tex->gxm_tex, tex->u_mode);
++	vglSetTexVMode(&tex->gxm_tex, tex->v_mode);
++	vglSetTexMinFilter(&tex->gxm_tex, tex->min_filter);
++	vglSetTexMagFilter(&tex->gxm_tex, tex->mag_filter);
++	vglSetTexMipFilter(&tex->gxm_tex, tex->mip_filter);
++	vglSetTexLodBias(&tex->gxm_tex, tex->lod_bias);
++	vglSetTexMipmapCount(&tex->gxm_tex, tex->use_mips ? tex->mip_count : 1);
++	tex->last_frame = OBJ_NOT_USED;
++	return old;
++}
++void *vglPortTexAlloc(uint32_t size) {
++	return gpu_alloc_mapped_for_gpu(size);
++}
++void vglPortTexFree(void *p) {
++	if (!p)
++		return;
++	if (frame_elem_purge_idx < FRAME_PURGE_LIST_SIZE) {
++		mark_as_dirty(p);
++	} else {
++		sceGxmFinish(gxm_context);
++		vgl_free(p);
++	}
++}
 diff --git a/source/utils/gpu_utils.c b/source/utils/gpu_utils.c
-index 1e83d34..172414c 100644
+index 1e83d34..01027d2 100644
 --- a/source/utils/gpu_utils.c
 +++ b/source/utils/gpu_utils.c
 @@ -52,6 +52,48 @@ uint8_t use_vram_for_usse = GL_FALSE;
@@ -2869,7 +2932,7 @@ index b667a6f..185c2c9 100644
  #ifndef SKIP_ERROR_HANDLING
  		static uint32_t last_frame_swap = 0;
 diff --git a/source/utils/mem_utils.c b/source/utils/mem_utils.c
-index 89ef20a..f83808f 100644
+index 89ef20a..9a62b89 100644
 --- a/source/utils/mem_utils.c
 +++ b/source/utils/mem_utils.c
 @@ -23,6 +23,34 @@
@@ -3081,7 +3144,7 @@ index 89ef20a..f83808f 100644
  	return heap_realloc(type, ptr, size);
  #endif
 diff --git a/source/utils/mem_utils.h b/source/utils/mem_utils.h
-index e120738..a845281 100644
+index e120738..d8c0234 100644
 --- a/source/utils/mem_utils.h
 +++ b/source/utils/mem_utils.h
 @@ -37,6 +37,59 @@
@@ -3155,7 +3218,7 @@ index e120738..a845281 100644
  size_t vgl_mem_get_free_space(vglMemType type);
  size_t vgl_mem_get_total_space(vglMemType type);
 diff --git a/source/vgl.c b/source/vgl.c
-index a00f689..7813eb4 100644
+index a00f689..c8cee9b 100644
 --- a/source/vgl.c
 +++ b/source/vgl.c
 @@ -28,6 +28,24 @@ static GLboolean vgl_inited = GL_FALSE;

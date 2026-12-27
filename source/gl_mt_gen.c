@@ -127,12 +127,18 @@ void glFramebufferTexture2D_mt(GLenum target, GLenum attachment, GLenum textarge
 	gl_mt_leave();
 }
 
+#ifndef WARBAND_RELEASE
+void gl_mt_bufid_new(int n, const uint32_t *ids); /* gl_mt.c */
+#endif
 void glGenBuffers_mt(GLsizei n, GLuint *buffers) {
 	if (!gl_mt_enter(__func__)) {
 		for (GLsizei i = 0; i < n; i++) buffers[i] = 0;
 		return;
 	}
 	GLT_CALL(GLT_MISC, GLT_MASK_MISC, glGenBuffers(n, buffers));
+#ifndef WARBAND_RELEASE
+	gl_mt_bufid_new(n, buffers);
+#endif
 	gl_mt_count_gen(n);
 	gl_mt_leave();
 }

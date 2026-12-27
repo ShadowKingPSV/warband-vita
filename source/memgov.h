@@ -52,6 +52,7 @@ typedef struct {
 /* LZ_REEVICT_SHADE: only the bases of compacted scene copies (lazymesh.c, shaded scene copies) */
 #define LZ_REEVICT_SHADE 8
 int lazymesh_reevict(lazy_reevict_t *out, int flags);
+void lazymesh_stream(int on); /* a mod's big scene: drawn meshes keep only their faces in RAM */
 /* prefetch worker (lazymesh.c): start at G1 (game thread), budget bytes (0: wait for one);
  * lazymesh_pf_budget: new budget (set_key, from the terrain prediction); lazymesh_pf_end (warband.c,
  * setup done): stop, free what was not used, save the hot list */

@@ -1,6 +1,8 @@
+#include "texswap.h"
 #include "gl_mt.h"
 #include "devflag.h" /* release build: switch files */
 #include "portlock.h"
+#include <so_util/so_util.h>
 #include <psp2/gxm.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/kernel/processmgr.h>
@@ -294,9 +296,14 @@ static ucs_t ucs[1 << UCS_BITS];
 static ucb_t ucb[1 << UCB_BITS];
 enum { UK_1I = 1, UK_1F, UK_1IV, UK_4FV, UK_M4, UK_M4T };
 
-void gl_mt_uniforms_forget(void) {
+static void cu_forget(void);
+static void uc_forget(void) {
     memset(ucs, 0, sizeof(ucs));
     memset(ucb, 0, sizeof(ucb));
+}
+void gl_mt_uniforms_forget(void) {
+    cu_forget();
+    uc_forget();
 }
 
 static inline unsigned uc_hash(GLint loc, int bits) {
@@ -361,7 +368,7 @@ static uint32_t fr_draws; /* draws since the last swap (gl_mt_skip_empty_swap) *
 #define SHF_SKIN 1    /* vertex shader uses matWorldArray (GPU skinning) */
 #define SHF_DISC 2    /* fragment shader has a discard (no hidden surface removal for it) */
 #define PFT_N 1024
-static struct { GLuint id; uint8_t f; } shf[PFT_N], pgf[PFT_N];
+static struct { GLuint id; uint8_t f; const char *name; } shf[PFT_N], pgf[PFT_N];
 static uint8_t cur_pf;                  /* flags of the bound program */
 static int gpu_noskin, gpu_fragtest;    /* one-run tests: ux0:data/warband/gpu_noskin, gpu_fragtest */
 static uint32_t st_tri, st_tri_skin, st_tri_disc, st_tri_blend, st_tri_fbo;
@@ -388,6 +395,9 @@ void gl_mt_note_shader_source(GLuint sh, GLsizei count, const GLchar *const *str
     }
     shf[sh & (PFT_N - 1)].id = sh;
     shf[sh & (PFT_N - 1)].f = f;
+    const char *glslpack_name_of(const char *text);
+    const char *nm = str && count > 0 ? glslpack_name_of(str[count - 1]) : NULL;
+    shf[sh & (PFT_N - 1)].name = nm && nm[0] == 'f' ? nm : NULL;
 }
 
 void gl_mt_note_program(GLuint prog) { /* glCreateProgram */
@@ -402,17 +412,93 @@ void gl_mt_note_attach(GLuint prog, GLuint sh) {
         pgf[prog & (PFT_N - 1)].f = 0;
     }
     pgf[prog & (PFT_N - 1)].f |= f;
+    if (shf[sh & (PFT_N - 1)].id == sh && shf[sh & (PFT_N - 1)].name)
+        pgf[prog & (PFT_N - 1)].name = shf[sh & (PFT_N - 1)].name;
 }
 
 static inline uint8_t prog_flags(GLuint prog) {
     return pgf[prog & (PFT_N - 1)].id == prog ? pgf[prog & (PFT_N - 1)].f : 0;
 }
 
+/* ux0:data/warband/gpu_cycle (looked for every 256 frames): stand still and read what the frame time is without the
+ * pixels, without the draws of one kind, and without each of the busiest pixel programs in turn. */
+#define GCY_TOP 14
+static int gcy_on, gcy_m; /* 0 all, 1 no pixels, 2 no discard, 3 no blend, 4 no skin, 5.. without gcy_top[m - 5] */
+static struct { uint32_t tri, draws; } gcy_c[PFT_N][2];
+static uint16_t gcy_top[GCY_TOP];
+static int gcy_ntop, gcy_count;
+static GLuint cur_pf_id;
+static void gcy_pick(void) {
+    gcy_ntop = 0;
+    for (int k = 0; k < GCY_TOP; k++) {
+        uint32_t best = 0;
+        int at = -1;
+        for (int i = 0; i < PFT_N * 2; i++) {
+            uint32_t v = gcy_c[i >> 1][i & 1].tri + 100 * gcy_c[i >> 1][i & 1].draws;
+            int used = 0;
+            for (int j = 0; j < gcy_ntop; j++)
+                used |= gcy_top[j] == i;
+            if (!used && v > best)
+                best = v, at = i;
+        }
+        if (at < 0)
+            break;
+        gcy_top[gcy_ntop++] = (uint16_t)at;
+    }
+}
+static void gcy_frame(void) {
+    static const char *const nm[5] = { "all", "no pixels", "no discard", "no blend", "no skin" };
+    static uint32_t t0, n, us, fr;
+    if (!(fr++ & 255))
+        gcy_on = dev_file(DATA_PATH "gpu_cycle");
+    if (!gcy_on) {
+        gcy_m = 0;
+        n = us = 0;
+        return;
+    }
+    uint32_t t = sceKernelGetProcessTimeLow();
+    if (n > 8) /* the frames in flight are still the old way */
+        us += t - t0;
+    t0 = t;
+    gcy_count = !gcy_m;
+    if (++n < 40)
+        return;
+    unsigned ms10 = us / 3100;
+    if (gcy_m < 5)
+        sceClibPrintf("[gcy] %-12s %u.%u ms/frame\n", nm[gcy_m], ms10 / 10, ms10 % 10);
+    else {
+        int i = gcy_top[gcy_m - 5];
+        sceClibPrintf("[gcy] without %u.%u ms/frame: %s%s, %u draws %u triangles a frame\n", ms10 / 10, ms10 % 10,
+                      pgf[i >> 1].name ? pgf[i >> 1].name : "?", i & 1 ? " blended" : "",
+                      (unsigned)(gcy_c[i >> 1][i & 1].draws / 40), (unsigned)(gcy_c[i >> 1][i & 1].tri / 40));
+    }
+    if (!gcy_m)
+        gcy_pick();
+    us = n = 0;
+    if (gcy_m == 1)
+        glDisable(GL_SCISSOR_TEST);
+    if (++gcy_m >= 5 + gcy_ntop) {
+        gcy_m = 0;
+        sceClibMemset(gcy_c, 0, sizeof(gcy_c));
+    }
+}
+static inline int gcy_skip(uint32_t t) {
+    int d = (cur_pf & SHF_DISC) != 0, b = cap_state[0] == 1, i = cur_pf_id & (PFT_N - 1);
+    if (gcy_count) {
+        gcy_c[i][b].tri += t;
+        gcy_c[i][b].draws++;
+    }
+    return !gcy_m ? 0 : gcy_m == 2 ? d : gcy_m == 3 ? b : gcy_m == 4 ? cur_pf & SHF_SKIN : gcy_m >= 5 ? gcy_top[gcy_m - 5] == i * 2 + b : 0;
+}
 static inline int draw_stats(GLenum mode, GLsizei count) {
     uint32_t t = mode == GL_TRIANGLES ? (uint32_t)count / 3 :
                  (mode == GL_TRIANGLE_STRIP || mode == GL_TRIANGLE_FAN) && count > 2 ? (uint32_t)count - 2 : 0;
+    if (!fr_draws)
+        gcy_frame();
     st_draws++;
     fr_draws++;
+    if (gcy_on && gcy_skip(t))
+        return 1;
     st_tri += t;
     if (cur_pf & SHF_SKIN) {
         st_draws_skin++;
@@ -432,7 +518,7 @@ static inline int draw_stats(GLenum mode, GLsizei count) {
     }
     if (cur.fbo)
         st_tri_fbo += t;
-    if (gpu_fragtest) { /* fragment work ~0, vertex and tiling unchanged */
+    if (gpu_fragtest || gcy_m == 1) { /* fragment work ~0, vertex and tiling unchanged */
         glEnable(GL_SCISSOR_TEST);
         glScissor(0, 0, 64, 64);
     }
@@ -483,13 +569,22 @@ void glActiveTexture_mt(GLenum texture) {
     MT_END();
 }
 
+#ifndef WARBAND_RELEASE
+static void bid_bind(uint32_t id, uintptr_t from);
+#endif
 void glBindBuffer_mt(GLenum target, GLuint buffer) {
+#ifndef WARBAND_RELEASE
+    const uintptr_t from = (uintptr_t)__builtin_return_address(0);
+#endif
     MT_BEGIN();
     if (target == GL_ARRAY_BUFFER) {
         MT_SKIP_IF(cur.array == buffer, GLT_STATE);
     } else if (target == GL_ELEMENT_ARRAY_BUFFER) {
         MT_SKIP_IF(cur.elem == buffer, GLT_STATE);
     }
+#ifndef WARBAND_RELEASE
+    bid_bind(buffer, from);
+#endif
     GLT_CALL(GLT_STATE, GLT_MASK_STATE, glBindBuffer(target, buffer));
     if (target == GL_ARRAY_BUFFER) { cur.array = me->array = buffer; me->set |= F_ARRAY; }
     else if (target == GL_ELEMENT_ARRAY_BUFFER) { cur.elem = me->elem = buffer; me->set |= F_ELEM; }
@@ -517,6 +612,7 @@ void glUseProgram_mt(GLuint program) {
     cur.program = me->program = program;
 #ifndef WARBAND_RELEASE
     cur_pf = prog_flags(program);
+    cur_pf_id = program;
 #endif
     me->set |= F_PROGRAM;
     MT_END();
@@ -588,7 +684,68 @@ void glBindRenderbuffer_mt(GLenum target, GLuint rb) {
         for (int t = 0; t < nthreads; t++) if (threads[t].field == (id)) threads[t].field = 0; \
     } while (0)
 
+#ifndef WARBAND_RELEASE
+/* test builds: the living buffer ids. vitaGL's id is the address of a heap block: an id deleted twice breaks the heap,
+ * and in between it belongs to another mesh. */
+#define BID_N 32768
+extern so_module so_mod;
+static uint32_t bid[BID_N];
+static unsigned bid_n, bid_said;
+static uint32_t *bid_at(uint32_t id) {
+    uint32_t i = (id >> 3) * 2654435761u >> 17;
+    for (unsigned k = 0; k < BID_N; k++, i = (i + 1) & (BID_N - 1))
+        if (bid[i] == id || !bid[i])
+            return &bid[i];
+    return NULL;
+}
+void gl_mt_bufid_new(int n, const uint32_t *ids) { /* on the owner */
+    for (int i = 0; i < n; i++) {
+        uint32_t *p = ids[i] && bid_n < BID_N / 4 * 3 ? bid_at(ids[i]) : NULL;
+        if (p && !*p) {
+            *p = ids[i];
+            bid_n++;
+        }
+    }
+}
+static void bid_bind(uint32_t id, uintptr_t from) { /* switch file bufchk */
+    static int on = -1;
+    static unsigned said;
+    if (on < 0)
+        on = port_flag("bufchk");
+    if (!on || !id || !bid_n || said >= 200)
+        return;
+    uint32_t *p = bid_at(id);
+    if (!p || *p != id) {
+        said++;
+        sceClibPrintf("[bufid] buffer %08X is bound but not alive: from %08X (engine %06X)\n", (unsigned)id, (unsigned)from,
+                      (unsigned)(from - so_mod.text_base));
+    }
+}
+static int bid_del(uint32_t id) {
+    uint32_t *p = bid_at(id);
+    if (!p || *p != id)
+        return 0;
+    bid_n--;
+    for (uint32_t i = (uint32_t)(p - bid), j = i;;) { /* closes the gap */
+        bid[i] = 0;
+        for (;;) {
+            j = (j + 1) & (BID_N - 1);
+            if (!bid[j])
+                return 1;
+            uint32_t h = (bid[j] >> 3) * 2654435761u >> 17;
+            if (((j - h) & (BID_N - 1)) >= ((j - i) & (BID_N - 1)))
+                break;
+        }
+        bid[i] = bid[j];
+        i = j;
+    }
+}
+#endif
+
 void glDeleteBuffers_mt(GLsizei n, const GLuint *ids) {
+#ifndef WARBAND_RELEASE
+    const uintptr_t from = (uintptr_t)__builtin_return_address(0);
+#endif
     if (!gl_mt_enter(__func__)) {
         plk_lock(&pend_mtx, PLK_PEND);
         for (int i = 0; i < n; i++) {
@@ -613,7 +770,19 @@ void glDeleteBuffers_mt(GLsizei n, const GLuint *ids) {
                 va_known &= ~(1u << a);
     }
     owner_buf_deletes += n;
+#ifndef WARBAND_RELEASE
+    for (int i = 0; i < n; i++) {
+        if (!ids[i])
+            continue;
+        if (bid_del(ids[i]) || bid_n >= BID_N / 4 * 3)
+            glDeleteBuffers(1, &ids[i]);
+        else if (bid_said++ < 200)
+            sceClibPrintf("[bufid] buffer %08X deleted twice: from %08X (engine %06X), not done\n", (unsigned)ids[i], (unsigned)from,
+                          (unsigned)(from - so_mod.text_base));
+    }
+#else
     GLT_CALL(GLT_MISC, GLT_MASK_MISC, glDeleteBuffers(n, ids));
+#endif
     gl_mt_leave();
 }
 
@@ -638,6 +807,7 @@ void glDeleteTextures_mt(GLsizei n, const GLuint *ids) {
         gl_mt_tex_forget(ids[i]);
         gl_mt_mip_forget(ids[i]); /* a reused id starts without a mip chain */
         menutex_forget(ids[i]);   /* menutex.c */
+        texswap_forget(ids[i]);
     }
     if (vgl_active != active) glActiveTexture(active);
     GLT_CALL(GLT_MISC, GLT_MASK_MISC, glDeleteTextures(n, ids));
@@ -780,7 +950,21 @@ void glTexParameterf_mt(GLenum target, GLenum pname, GLfloat param) {
 
 /* ---- uniforms (filtered) -------------------------------------------------------- */
 
+#ifndef WARBAND_RELEASE
+/* test builds: the engine's CommitChanges runs after commit_c for one draw in 64 and only compares */
+static int cu_checking;
+static void cu_compare(GLint loc, unsigned kind, GLsizei count, const void *val);
+#define CU_CHECK(loc, kind, count, val) \
+    if (cu_checking) { \
+        cu_compare(loc, kind, count, val); \
+        return; \
+    }
+#else
+#define CU_CHECK(loc, kind, count, val)
+#endif
+
 void glUniform1i_mt(GLint location, GLint v0) {
+    CU_CHECK(location, 0, 1, &v0)
     MT_BEGIN();
     if (uc_same(location, UK_1I, &v0, 1)) {
         MT_SKIP_IF(1, GLT_UNIF);
@@ -790,6 +974,7 @@ void glUniform1i_mt(GLint location, GLint v0) {
 }
 
 void glUniform1f_mt(GLint location, GLfloat v0) {
+    CU_CHECK(location, 1, 1, &v0)
     MT_BEGIN();
     if (uc_same(location, UK_1F, &v0, 1)) {
         MT_SKIP_IF(1, GLT_UNIF);
@@ -799,6 +984,7 @@ void glUniform1f_mt(GLint location, GLfloat v0) {
 }
 
 void glUniform1iv_mt(GLint location, GLsizei count, const GLint *value) {
+    CU_CHECK(location, 2, count, value)
     MT_BEGIN();
     if (uc_same(location, UK_1IV, value, (count > 0 && count <= 16) ? (unsigned)count : (count > 0 ? 17u : 0u))) {
         MT_SKIP_IF(1, GLT_UNIF);
@@ -808,6 +994,7 @@ void glUniform1iv_mt(GLint location, GLsizei count, const GLint *value) {
 }
 
 void glUniform4fv_mt(GLint location, GLsizei count, const GLfloat *value) {
+    CU_CHECK(location, 3, count, value)
     MT_BEGIN();
     if (uc_same(location, UK_4FV, value, (count > 0 && count <= 4) ? (unsigned)count * 4 : (count > 0 ? 17u : 0u))) {
         MT_SKIP_IF(1, GLT_UNIF);
@@ -817,6 +1004,7 @@ void glUniform4fv_mt(GLint location, GLsizei count, const GLfloat *value) {
 }
 
 void glUniformMatrix4fv_mt(GLint location, GLsizei count, GLboolean transpose, const GLfloat *value) {
+    CU_CHECK(location, 4, count, value)
     MT_BEGIN();
     if (uc_same(location, transpose ? UK_M4T : UK_M4, value, count == 1 ? 16u : (count > 0 ? 17u : 0u))) {
         MT_SKIP_IF(1, GLT_UNIF);
@@ -853,6 +1041,156 @@ void glVertexAttribPointer_mt(GLuint index, GLint size, GLenum type, GLboolean n
     }
     GLT_CALL(GLT_STATE, GLT_MASK_STATE, glVertexAttribPointer(index, size, type, normalized, stride, pointer));
     MT_END();
+}
+
+/* ---- the engine's per-draw calls in one go (off: nocommitfast, novdeclfast) ----------------------- */
+static int cu_sent;                /* values have gone past the older table (ucs, ucb) */
+static void (*commit_o)(uint8_t *eff);
+static void cu_to_engine(uint32_t eff) { /* its values pass through uc_same: that table may not be older than vitaGL */
+    if (cu_sent) {
+        cu_sent = 0;
+        uc_forget();
+    }
+    commit_o((uint8_t *)eff);
+}
+static inline void cu_send(unsigned kind, GLint loc, GLsizei c, const uint32_t *v) {
+    float f;
+    switch (kind) {
+    case 0: GLT_CALL(GLT_UNIF, GLT_MASK_UNIF, glUniform1i(loc, (GLint)*v)); break;
+    case 1: memcpy(&f, v, 4); GLT_CALL(GLT_UNIF, GLT_MASK_UNIF, glUniform1f(loc, f)); break;
+    case 2: GLT_CALL(GLT_UNIF, GLT_MASK_UNIF, glUniform1iv(loc, c, (const GLint *)v)); break;
+    case 3: GLT_CALL(GLT_UNIF, GLT_MASK_UNIF, glUniform4fv(loc, c, (const GLfloat *)v)); break;
+    default: GLT_CALL(GLT_UNIF, GLT_MASK_UNIF, glUniformMatrix4fv(loc, c, GL_FALSE, (const GLfloat *)v)); break;
+    }
+}
+#define R32(a) (*(const uint32_t *)(a))
+#define PA(a) ((const void *)(a))
+#define CU_FAST() (gl_mt_fast() && filters_on)
+#define CU_ENGINE(eff) cu_to_engine(eff)
+#define CU_SEND(kind, loc, count, words) cu_send(kind, loc, count, words)
+#include "commitfast.h"
+#undef R32
+#undef PA
+#ifndef WARBAND_RELEASE
+static cu_prog *cu_chk;
+static uint32_t cu_calls, cu_bad;
+static void cu_compare(GLint loc, unsigned kind, GLsizei count, const void *val) {
+    static const uint8_t to[5] = { CU_1I, CU_1F, CU_1IV, CU_4FV, CU_M4 };
+    const cu_item *it = (const cu_item *)(cu_chk + 1);
+    const uint32_t *known = (const uint32_t *)(it + cu_chk->n);
+    cu_calls++;
+    for (unsigned i = 0; i < cu_chk->n; i++, it++) {
+        if (it->loc != loc)
+            continue;
+        if (it->kind == to[kind] && (!it->len || !memcmp(known + it->at, val, it->len * 4)))
+            return;
+        break;
+    }
+    if (cu_bad++ < 10)
+        sceClibPrintf("[commit] value %d of kind %u, count %d: not as the engine sends it\n", (int)loc, kind, (int)count);
+}
+#endif
+static void commit_c(uint8_t *eff) {
+    if (!*(const uint32_t *)(eff + 0x50) || !cu_commit((uint32_t)eff))
+        return;
+    cu_sent = 1;
+#ifndef WARBAND_RELEASE
+    glt[GLT_UNIF].skips += cu_same;
+    static uint32_t n;
+    if (!(n++ & 63)) {
+        unsigned want = 0;
+        const cu_item *it = (const cu_item *)(cu_last + 1);
+        for (unsigned i = 0; i < cu_last->n; i++, it++)
+            want += it->kind < CU_1IV || *(const uint32_t *)(it->rec + (it->kind == CU_1IV ? 8 : 16));
+        cu_chk = cu_last;
+        cu_calls = 0;
+        cu_checking = 1;
+        commit_o(eff);
+        cu_checking = 0;
+        if (cu_calls != want && cu_bad++ < 10)
+            sceClibPrintf("[commit] program %u: the engine sends %u values, %u in the list\n", (unsigned)cu_last->prog, (unsigned)cu_calls, want);
+    }
+    if (!(n & 0x1ffff))
+        sceClibPrintf("[commit] %u commits and %u by the engine, list memory %u of %u words, wrong %u\n", (unsigned)n, (unsigned)cu_slow, (unsigned)cu_used, CU_MEM, (unsigned)cu_bad);
+#endif
+}
+
+/* rglGraphics_context::set_vertex_declaration (0x1eb544): attribute, floats or bytes, stride and place for the engine's
+ * four vertex layouts; the two rare ones stay with it. */
+typedef struct { uint8_t attr, size, byte, off; } vd_row;
+static const struct { uint8_t stride, n; vd_row r[8]; } vd_def[4] = {
+    { 40, 5, { { 0, 3, 0, 0 }, { 1, 3, 0, 12 }, { 2, 4, 1, 24 }, { 3, 4, 1, 28 }, { 4, 2, 0, 32 } } },
+    { 64, 7, { { 0, 3, 0, 0 }, { 1, 3, 0, 12 }, { 2, 4, 1, 24 }, { 3, 4, 1, 28 }, { 4, 2, 0, 32 }, { 5, 3, 0, 40 }, { 6, 3, 0, 52 } } },
+    { 68, 6, { { 0, 3, 0, 0 }, { 1, 3, 0, 12 }, { 2, 4, 1, 24 }, { 4, 2, 0, 28 }, { 7, 4, 0, 36 }, { 8, 4, 0, 52 } } },
+    { 92, 8, { { 0, 3, 0, 0 }, { 1, 3, 0, 12 }, { 2, 4, 1, 24 }, { 4, 2, 0, 28 }, { 5, 3, 0, 36 }, { 6, 3, 0, 48 }, { 7, 4, 0, 60 }, { 8, 4, 0, 76 } } },
+};
+static const uint8_t *const *vd_eff; /* the engine's current effect */
+static void (*vdecl_o)(void *gc, uint32_t type, void *eff);
+static void vdecl_c(void *gc, uint32_t type, void *eff) {
+    const uint8_t *e = *vd_eff;
+    if (type > 3 || !e || !cur.array || !filters_on || !gl_mt_fast()) {
+        vdecl_o(gc, type, eff);
+        return;
+    }
+    const int32_t *loc = (const int32_t *)(*(const uint8_t *const *)(e + 0x48) + 0xc0 + *(const uint32_t *)(e + 0x4c) * 36);
+    unsigned n = vd_def[type].n;
+    GLsizei stride = vd_def[type].stride;
+    const vd_row *r = vd_def[type].r;
+    for (unsigned i = 0; i < n; i++)
+        if (loc[r[i].attr] < -1 || loc[r[i].attr] >= VA_MAX) { /* not looked up yet */
+            vdecl_o(gc, type, eff);
+            return;
+        }
+    for (unsigned i = 0; i < n; i++, r++) {
+        int32_t l = loc[r->attr];
+        if (l < 0)
+            continue;
+        uint32_t bit = 1u << l;
+        if (!(va_enabled & bit)) {
+            va_enabled |= bit;
+            GLT_CALL(GLT_STATE, GLT_MASK_STATE, glEnableVertexAttribArray(l));
+        }
+        va_touched |= bit;
+        va_bad &= ~bit;
+        va_cache_t *c = &vac[l];
+        const void *off = (const void *)(uintptr_t)r->off;
+        GLenum t = r->byte ? GL_UNSIGNED_BYTE : GL_FLOAT;
+        if ((va_known & bit) && c->buf == cur.array && c->ptr == off && c->stride == stride && c->type == t &&
+            c->size == r->size && c->norm == r->byte)
+            continue;
+        c->buf = cur.array, c->ptr = off, c->size = r->size, c->type = t, c->stride = stride, c->norm = r->byte;
+        va_known |= bit;
+        GLT_CALL(GLT_STATE, GLT_MASK_STATE, glVertexAttribPointer(l, r->size, t, r->byte, stride, off));
+    }
+#ifndef WARBAND_RELEASE
+    static uint32_t k, bad;
+    if (!(k++ & 63)) { /* nothing may be left for the engine's own calls */
+        uint32_t c = glt[GLT_STATE].calls;
+        vdecl_o(gc, type, eff);
+        if (glt[GLT_STATE].calls != c && bad++ < 10)
+            sceClibPrintf("[commit] vertex layout %u: the engine sends %u more\n", (unsigned)type, (unsigned)(glt[GLT_STATE].calls - c));
+    }
+#endif
+}
+
+int ptick_patch_call(uint32_t site, uint32_t target, uintptr_t fn); /* ptick.c */
+extern so_module so_mod;
+int port_flag(const char *name); /* bootcuts.c */
+void gl_mt_engine_patch(void) {
+    uintptr_t t = so_mod.text_base;
+    if (!port_flag("nocommitfast")) {
+        cu_gc = so_symbol(&so_mod, "rgl_gc");
+        commit_o = (void *)(t + 0x1e35a8);
+        if (!cu_gc || !ptick_patch_call(0x1f0780, 0x1e35a8, (uintptr_t)&commit_c) ||
+            !ptick_patch_call(0x1eb0e4, 0x1e35a8, (uintptr_t)&commit_c))
+            sceClibPrintf("[glmt] the values of a draw: not patched as expected\n");
+    }
+    if (!port_flag("novdeclfast")) {
+        vd_eff = (const uint8_t *const *)(t + 0x44f2c4);
+        vdecl_o = (void *)(t + 0x1eb544);
+        if (!ptick_patch_call(0x1f0770, 0x1eb544, (uintptr_t)&vdecl_c))
+            sceClibPrintf("[glmt] the vertex layout of a draw: not patched as expected\n");
+    }
 }
 
 /* First conversation flash: with on-demand textures a texture is uploaded in the frame that
@@ -911,8 +1249,19 @@ static int draw_is_bad(const char *what, GLsizei count, int bad_indices) {
     return 1;
 }
 
+/* a texture that has only its small levels now (texswap.c) is drawn into a picture that stays */
+static void whole_textures(void) {
+    for (int u = 0; u < MAX_UNITS; u++)
+        if (cur.tex2d[u])
+            texswap_now(cur.tex2d[u]);
+}
+#define WHOLE_IN_FBO() \
+    if (cur.fbo && texswap_out) \
+        whole_textures()
+
 void glDrawElements_mt(GLenum mode, GLsizei count, GLenum type, const GLvoid *indices) {
     MT_BEGIN();
+    WHOLE_IN_FBO();
     int bad_idx = cur.elem == 0 && (uintptr_t)indices < 0x01000000;
     xfer_sync();
     if (!draw_is_bad("glDrawElements", count, bad_idx) && !draw_stats(mode, count))
@@ -922,6 +1271,7 @@ void glDrawElements_mt(GLenum mode, GLsizei count, GLenum type, const GLvoid *in
 
 void glDrawArrays_mt(GLenum mode, GLint first, GLsizei count) {
     MT_BEGIN();
+    WHOLE_IN_FBO();
     xfer_sync();
     if (!draw_is_bad("glDrawArrays", count, 0) && !draw_stats(mode, count))
         GLT_CALL(GLT_DRAW, GLT_MASK_DRAW, glDrawArrays(mode, first, count));

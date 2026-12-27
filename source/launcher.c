@@ -7,9 +7,12 @@
  *   Start the game
  *   Module       Native, or a folder in ux0:data/warband/patch/Modules/ with a module.ini whose
  *                name modsel.c accepts; writes module.txt (Native: removes it). modsel.c reads it.
- *   Language     English / Türkçe / Chinese (cns, cnt): language.txt through lang.c (port_lang_set), the file the
- *                game's Options "Türkçe" row writes, so both show the same value. The screen's own
- *                texts follow this row.
+ *   Language     English / Türkçe / Chinese (cns, cnt): language.txt through lang.c (port_lang_set). The
+ *                screen's own texts follow this row.
+ *   Confirm      Cross or Circle (oxswap): in the game's menus and on this screen.
+ *   World map speed-up: off or 2-8 times while L + R are held on the map (mapspeed.txt, mapfast.c).
+ *   High quality textures, Front touch screen: two keys of the game's rgl_config.txt (cf[]), where
+ *                the game's Options screen kept them up to v2.0, so the old choice stays.
  *   the player's switch files (README "What is in ux0:data/warband"; read directly, not through
  *   port_flag, so the release build sees them too):
  *                noshadowauto (automatic character shadows, shown as On when the file is missing),
@@ -59,6 +62,7 @@
 #include "launcher_gfx.h"
 #include "launcher_text.h"
 #include "lang.h"
+#include "mapfast.h"
 #include "obbio.h"
 
 #define DD "ux0:data/warband/"
@@ -99,10 +103,105 @@ static const struct {
     const char *file;
     int on_if_there;
 } sw[] = {
-    { R_SHADOW, "noshadowauto", 0 }, { R_REAR, "reartouch", 1 },   { R_LOG, "log_off", 0 },
-    { R_REPAIR, "install_repair", 1 }, { R_SCREEN, "nolauncher", 0 },
+    { R_CONFIRM, "oxswap", 1 },  { R_SHADOW, "noshadowauto", 0 },   { R_REAR, "reartouch", 1 },
+    { R_LOG, "log_off", 0 },     { R_REPAIR, "install_repair", 1 }, { R_SCREEN, "nolauncher", 0 },
 };
 #define N_SW (int)(sizeof(sw) / sizeof(sw[0]))
+
+/* the rows kept in the game's own rgl_config.txt: keys the engine loads and saves but never uses
+ * (hiresgear.c and main.c read them) */
+static const struct {
+    int row;
+    const char *key;
+} cf[] = { { R_HQ, "use_pixel_shaders" }, { R_TOUCH, "enable_gamepad_vibration" } };
+#define N_CF (int)(sizeof(cf) / sizeof(cf[0]))
+#define CFG_MAX (64 * 1024)
+
+/* rgl_config.txt, or the shipped one when there is none yet (main.c copies it later); NULL if neither.
+ * NUL-terminated, malloc'd. */
+static char *cfg_read(void) {
+    char *b = malloc(CFG_MAX);
+    if (!b)
+        return NULL;
+    SceUID fd = sceIoOpen(DD "rgl_config.txt", SCE_O_RDONLY, 0);
+    if (fd < 0)
+        fd = sceIoOpen("app0:rgl_config.txt", SCE_O_RDONLY, 0);
+    int n = -1;
+    if (fd >= 0) {
+        n = sceIoRead(fd, b, CFG_MAX);
+        sceIoClose(fd);
+    }
+    if (!n && (fd = sceIoOpen("app0:rgl_config.txt", SCE_O_RDONLY, 0)) >= 0) { /* empty: the card was full, or the power went */
+        n = sceIoRead(fd, b, CFG_MAX);
+        sceIoClose(fd);
+    }
+    if (n <= 0 || n >= CFG_MAX) { /* a file that does not fit is not touched */
+        free(b);
+        return NULL;
+    }
+    b[n] = 0;
+    return b;
+}
+
+/* the value of "key = value" in b (its first character), NULL if there is no such line */
+static char *cfg_find(char *b, const char *key) {
+    size_t kl = strlen(key);
+    for (char *l = b; l && *l; l = strchr(l, '\n'), l = l ? l + 1 : NULL) {
+        char *p = l + strspn(l, " \t");
+        if (strncasecmp(p, key, kl))
+            continue;
+        p += kl;
+        p += strspn(p, " \t");
+        if (*p != '=')
+            continue;
+        p++;
+        return p + strspn(p, " \t");
+    }
+    return NULL;
+}
+
+/* writes the changed rows; the file is replaced only when the new one is complete */
+static void cfg_save(const int *now, const int *before) {
+    int any = 0;
+    for (int i = 0; i < N_CF; i++)
+        any |= now[cf[i].row] != before[cf[i].row];
+    if (!any)
+        return;
+    char *b = cfg_read(), *o = b ? malloc(CFG_MAX + 256) : NULL;
+    int ok = 0;
+    if (o) {
+        strcpy(o, b);
+        for (int i = 0; i < N_CF; i++) {
+            int r = cf[i].row;
+            if (now[r] == before[r])
+                continue;
+            char *v = cfg_find(o, cf[i].key);
+            if (v) {
+                size_t old = strcspn(v, " \t\r\n");
+                memmove(v + 1, v + old, strlen(v + old) + 1);
+                *v = now[r] ? '1' : '0';
+            } else {
+                size_t n = strlen(o);
+                snprintf(o + n, 100, "%s%s = %d\n", n && o[n - 1] != '\n' ? "\n" : "", cf[i].key, now[r] != 0);
+            }
+        }
+        int n = (int)strlen(o);
+        SceUID fd = sceIoOpen(DD "rgl_config.new", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+        if (fd >= 0) {
+            ok = sceIoWrite(fd, o, n) == n;
+            ok = sceIoClose(fd) >= 0 && ok;
+        }
+        if (ok) {
+            sceIoRemove(DD "rgl_config.txt"); /* rename does not replace a file */
+            ok = sceIoRename(DD "rgl_config.new", DD "rgl_config.txt") >= 0;
+        } else
+            sceIoRemove(DD "rgl_config.new");
+    }
+    free(o);
+    free(b);
+    sceClibPrintf("[launcher] rgl_config.txt: high quality textures %s, front touch %s (%s)\n",
+                  now[R_HQ] ? "on" : "off", now[R_TOUCH] ? "on" : "off", ok ? "written" : "NOT written");
+}
 
 static char mods[MOD_MAX + 1][64]; /* [0] = Native */
 static int n_mods;
@@ -257,7 +356,9 @@ static uint32_t remote_next(void) {
 
 /* ---- the screen ----------------------------------------------------------------------------- */
 
-static int val[R_N], val0[R_N]; /* switches 0/1, R_MODULE index in mods[], R_LANG index in lt_code[] */
+static int val[R_N], val0[R_N]; /* switches 0/1, R_MODULE index in mods[], R_LANG index in lt_code[], R_SPEED in speed[] */
+static const uint8_t speed[] = { 0, 2, 3, 4, 6, 8 };
+#define N_SPEED (int)sizeof(speed)
 
 /* buttons, with the left stick as Up / Down (a failed read: nothing held, stick centred) */
 static uint32_t pad(void) {
@@ -295,6 +396,8 @@ static void change(int row, int dir) {
         val[row] = (val[row] + dir + n_mods) % n_mods;
     else if (row == R_LANG)
         val[row] = (val[row] + dir + LT_LANGS) % LT_LANGS;
+    else if (row == R_SPEED)
+        val[row] = (val[row] + dir + N_SPEED) % N_SPEED;
     else
         val[row] ^= 1;
     if (row == R_MODULE || row == R_LANG)
@@ -317,6 +420,15 @@ static void save_changes(void) {
     }
     if (val[R_LANG] != val0[R_LANG])
         port_lang_set(lt_code[val[R_LANG]]); /* logs "[lang] chosen ..." */
+    if (val[R_SPEED] != val0[R_SPEED]) {
+        char c = (char)('0' + speed[val[R_SPEED]]);
+        SceUID fd = sceIoOpen(DD "mapspeed.txt", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+        int ok = fd >= 0 && sceIoWrite(fd, &c, 1) == 1;
+        if (fd >= 0)
+            sceIoClose(fd);
+        sceClibPrintf("[launcher] world map speed-up x%c (mapspeed.txt %s)\n", c, ok ? "written" : "NOT written");
+    }
+    cfg_save(val, val0);
     for (int i = 0; i < N_SW; i++) {
         int r = sw[i].row;
         if (val[r] == val0[r])
@@ -357,6 +469,7 @@ static void run(uint32_t *base) {
     const uint32_t *shown = NULL; /* the buffer on the display (test builds: shot.req) */
     (void)shown;
     lg_row rows[R_N];
+    char times[8];
     for (;;) {
         STAGE(1);
 #if !defined(WARBAND_RELEASE) || defined(WARBAND_REMOTE) /* players: the system's own sleep setting applies here */
@@ -375,6 +488,9 @@ static void run(uint32_t *base) {
         STAGE(3);
         down |= remote_next();
 #endif
+        /* the confirm button follows its row at once */
+        const uint32_t yes = val[R_CONFIRM] ? SCE_CTRL_CIRCLE : SCE_CTRL_CROSS;
+        const uint32_t no = val[R_CONFIRM] ? SCE_CTRL_CROSS : SCE_CTRL_CIRCLE;
         const uint32_t move = SCE_CTRL_UP | SCE_CTRL_DOWN;
         if (held & move & ~ignore) { /* Up / Down repeat while held */
             if (down & move)
@@ -392,36 +508,41 @@ static void run(uint32_t *base) {
             sel = sel == R_QUIT ? 0 : sel + 1;
             dirty = 1;
         }
-        if ((down & SCE_CTRL_START) || (sel == R_START && (down & SCE_CTRL_CROSS))) {
+        if ((down & SCE_CTRL_START) || (sel == R_START && (down & yes))) {
             save_changes();
             sceClibPrintf("[launcher] start\n");
             return;
         }
-        if (sel == R_QUIT && (down & SCE_CTRL_CROSS)) {
+        if (sel == R_QUIT && (down & yes)) {
             save_changes();
             sceClibPrintf("[launcher] quit\n");
             log_flush(300); /* the log ring is written by a thread: get it to log.txt before the exit */
             sceKernelExitProcess(0);
         }
         if (sel != R_START && sel != R_QUIT) {
-            if (down & (SCE_CTRL_RIGHT | SCE_CTRL_CROSS)) {
+            if (down & (SCE_CTRL_RIGHT | yes)) {
                 change(sel, 1);
                 dirty = 1;
-            } else if (down & (SCE_CTRL_LEFT | SCE_CTRL_CIRCLE)) {
+            } else if (down & (SCE_CTRL_LEFT | no)) {
                 change(sel, -1);
                 dirty = 1;
             }
         }
         if (dirty) {
             const lt_text *t = &texts[val[R_LANG] == 1]; /* Chinese: the English texts */
+            snprintf(times, sizeof(times), "x%d", speed[val[R_SPEED]]);
             for (int i = 0; i < R_N; i++) {
                 rows[i].label = t->label[i];
                 rows[i].kind = i == R_START ? LG_START : i == R_QUIT ? LG_QUIT : LG_OPTION;
                 rows[i].value = i == R_MODULE ? mods[val[i]] : i == R_LANG ? lang_name[val[i]]
+                              : i == R_SPEED && val[i] ? times
+                              : i == R_CONFIRM ? (val[i] ? t->circle : t->cross)
                               : rows[i].kind == LG_OPTION ? (val[i] ? t->on : t->off) : NULL;
             }
             int warn = low[0] && (sel == R_START || sel == R_MODULE);
-            lg_view v = { rows, R_N, sel, warn ? low : t->desc[sel], t->help, warn };
+            char help[160];
+            snprintf(help, sizeof(help), t->help, val[R_CONFIRM] ? t->circle : t->cross);
+            lg_view v = { rows, R_N, sel, warn ? low : t->desc[sel], help, warn };
             uint32_t *cv = ui_canvas();
             if (cv) {
                 lg_draw(cv, base, &v);
@@ -490,10 +611,20 @@ void launcher_run(void) {
     for (int i = 1; i < LT_LANGS; i++)
         if (!strcmp(port_lang(), lt_code[i]))
             val[R_LANG] = i;
+    val[R_SPEED] = 0;
+    for (int i = 1, v = mapfast_read(); i < N_SPEED; i++)
+        if (speed[i] <= v) /* a number between two steps: the lower one */
+            val[R_SPEED] = i;
     for (int i = 0; i < N_SW; i++)
         val[sw[i].row] = file_there(sw[i].file) == sw[i].on_if_there;
     if (file_there("log_on"))
         val[R_LOG] = 1;
+    char *cfg = cfg_read(); /* a missing key counts as on, as in hiresgear.c */
+    for (int i = 0; i < N_CF; i++) {
+        const char *v = cfg ? cfg_find(cfg, cf[i].key) : NULL;
+        val[cf[i].row] = v ? atoi(v) != 0 : cfg != NULL;
+    }
+    free(cfg);
     memcpy(val0, val, sizeof(val));
     check_room();
     if (low[0])

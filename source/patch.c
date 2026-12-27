@@ -534,7 +534,7 @@ void so_patch(void) {
 	modflora_patch();
 	// English/Turkish: set_language hook + per-frame switch on the engine thread (lang.c).
 	lang_patch();
-	// Options: "Front Touch Screen" and "Türkçe" rows, config saved on close (options_patch.c).
+	// Options: "Cheats" row, config saved on close (options_patch.c).
 	options_patch();
 	// Front-touch tap continues conversations, yes/no boxes and map waits (tapconfirm.c).
 	void tapconfirm_patch(void);
@@ -548,6 +548,9 @@ void so_patch(void) {
 	// Scrolling lists follow the gamepad focus (focusscroll.c).
 	void focusscroll_patch(void);
 	focusscroll_patch();
+	// The party screen forgets the deleted rows of the last exchange screen (partyrows.c).
+	void partyrows_patch(void);
+	partyrows_patch();
 	// Gamepad navigation on the screens of PC mods (prsnav.c).
 	void prsnav_patch(void);
 	prsnav_patch();
@@ -587,6 +590,15 @@ void so_patch(void) {
 	savefast_patch();
 	void hitch_patch(void);
 	hitch_patch();
+	// World map: time runs faster while L + R are held (mapfast.c).
+	void mapfast_patch(void);
+	mapfast_patch();
+	void farcull_init(void);
+	farcull_init();
+	void scenefast_patch(void);
+	scenefast_patch();
+	void gl_mt_engine_patch(void);
+	gl_mt_engine_patch();
 	void ctlcheat_patch(void);
 	ctlcheat_patch();
 	// Scene prop kinds: free the boot collision copy (propbody.c).

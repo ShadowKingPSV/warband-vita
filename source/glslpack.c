@@ -126,6 +126,15 @@ static char *load_hook(void *self, const char *path) {
     return load_orig(self, path);
 }
 
+#ifndef WARBAND_RELEASE
+const char *glslpack_name_of(const char *text) { /* test builds: whose text is it? */
+    for (int i = 0; text && i < pack_n; i++)
+        if (pack[i].text == text || !strcmp(pack[i].text, text))
+            return pack[i].name;
+    return NULL;
+}
+#endif
+
 void glslpack_report(void) {
     sceClibPrintf("[glsl] pack hits=%u misses=%u\n", hits, misses);
 }

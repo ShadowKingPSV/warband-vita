@@ -13,5 +13,8 @@ void ptk_turn_stats(unsigned *skip, unsigned *all);
 void ptk_leave(void);              /* after Party::tick */
 int ptick_patch_call(uint32_t site, uint32_t target, uintptr_t fn); /* a "bl target" of the engine goes to fn; 0: not as expected */
 uintptr_t ptk_l2f_addr(void);      /* dynlib.c: the engine's __aeabi_l2f, 0 = keep libgcc's */
+unsigned ptick_labels_release(unsigned *count); /* memgov_g1: the map's name labels go, made again on the map */
+void ptick_map_gone(void);         /* main menu: no map, no parties */
+extern volatile int ptk_labels_out;
 void ptick_gqidx_release(void);    /* memgov_setup_begin: frees the get_quad sub-cell index (map only) */
 #endif

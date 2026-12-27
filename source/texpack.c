@@ -51,6 +51,7 @@
 #include "reimpl/io.h"
 #include "bootcuts.h"
 #include "packstream.h"
+#include "texswap.h"
 
 extern so_module so_mod;
 uintptr_t make_trampoline(uintptr_t fn, uintptr_t hook, const uint32_t expect[2]);
@@ -401,6 +402,8 @@ static int pack_mipcut(void *self, void *name, const char *path, const texpack_e
         ret = lff_in_memory(self, name, buf, e->src_size);
         __sync_fetch_and_add(&mc_n_big, 1);
     }
+    if (ret == 1)
+        texswap_source(fd, e->pack_off, e->stored_len, e->tail_off);
     free_warband(buf);
     ADD(n_tpk, 1);
     ADD(b_tpk, e->stored_len);
@@ -460,6 +463,8 @@ static int lff_hook2(void *self, void *name, int k, int *trimmed) {
     set_last_dds(path, h);
 
     int ret = lff_in_memory(self, name, buf, e.src_size);
+    if (ret == 1)
+        texswap_source(fd, e.pack_off, e.stored_len, e.tail_off);
     free_warband(buf);
     ADD(n_tpk, 1);
     ADD(b_tpk, e.stored_len);
@@ -470,6 +475,7 @@ static int lff_hook2(void *self, void *name, int k, int *trimmed) {
 
 static int lff_hook(void *self, void *name) {
     int k = mc_take(), trimmed = 0;
+    texswap_source(-1, 0, 0, 0);
     int r = lff_hook2(self, name, k, &trimmed);
     /* A mod's texture with k levels or fewer (Floris's sky: one) keeps its last one: the engine would
      * upload nothing and draw it black. The other way in, p > 0 in d3dx itself: modflora.c. */

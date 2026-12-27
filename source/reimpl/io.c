@@ -198,7 +198,9 @@ static int vtex_ok_listed(const char *path, uint32_t vsize, uint32_t osize) {
 }
 
 /* Vita button glyphs (extras/scripts/make_vglyph.py -> ux0:data/warband/vglyph/): same
- * format and size as the originals they replace. Turkish gets its own layout picture. */
+ * format and size as the originals they replace. Turkish gets its own layout picture. With the
+ * oxswap switch the button icons come from the VPK (Cross and Circle exchanged: the game shows only
+ * the "back" one of the two, on the close buttons of the menus). */
 const char *port_lang(void);
 static const char *glyph_redirect(const char *name, const char *orig, char *buf, size_t n) {
     const char *file;
@@ -210,7 +212,9 @@ static const char *glyph_redirect(const char *name, const char *orig, char *buf,
         file = "mouse_icon.dds";
     else
         return NULL;
-    int len = snprintf(buf, n, "ux0:data/warband/vglyph/%s", file);
+    int len = !strcmp(file, "gamepad_buttons.dds") && port_flag("oxswap")
+                  ? snprintf(buf, n, "app0:install/vglyph/gamepad_buttons_ox.dds")
+                  : snprintf(buf, n, "ux0:data/warband/vglyph/%s", file);
     if (len < 0 || (size_t)len >= n)
         return NULL;
     SceIoStat a;

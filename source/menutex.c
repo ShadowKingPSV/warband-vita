@@ -45,6 +45,7 @@
 #include <psp2/kernel/processmgr.h>
 #include <vitaGL.h>
 
+#include "texswap.h"
 #include "bootcuts.h"
 #include "memgov.h"
 #include "obbio.h"
@@ -168,6 +169,7 @@ static void fail(mt_t *t, const char *why, int dead) {
 }
 
 static void put_lo(mt_t *t) {
+    texswap_forget(t->id);
     glCompressedTextureImage2D(t->id, 0, t->lo_fmt, t->lo_w, t->lo_h, 0, t->lo_size, t->lo);
     gl_mt_mip_forget(t->id);
     t->up_frame = vgl_framecount;
@@ -265,6 +267,7 @@ static void mt_up(mt_t *t) {
     }
     SceInt64 t2 = sceKernelGetProcessTimeWide();
     uint32_t oom0 = vgl_oom_events;
+    texswap_forget(t->id);
     glCompressedTextureImage2D(t->id, 0, fmt, w, hh, 0, n, buf);
     free(buf);
     gl_mt_mip_forget(t->id);

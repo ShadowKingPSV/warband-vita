@@ -91,7 +91,10 @@ int main(int argc, char **argv) {
                 bad++;
             }
         }
-    if (text_w(&lfont_small, texts[0].help) > LG_W - 20 || text_w(&lfont_small, texts[1].help) > LG_W - 20) {
+    char help[2][160];
+    for (int l = 0; l < 2; l++)
+        snprintf(help[l], sizeof(help[l]), texts[l].help, texts[l].circle);
+    if (text_w(&lfont_small, help[0]) > LG_W - 20 || text_w(&lfont_small, help[1]) > LG_W - 20) {
         printf("FAIL: help line too wide\n");
         bad++;
     }
@@ -106,11 +109,11 @@ int main(int argc, char **argv) {
             rows[i].label = t->label[i];
             rows[i].kind = i == R_START ? LG_START : i == R_QUIT ? LG_QUIT : LG_OPTION;
             rows[i].value = i == R_MODULE ? (l ? "Native" : long_mod) : i == R_LANG ? lang_name[l]
-                          : rows[i].kind == LG_OPTION ? ((i & 1) ? t->on : t->off) : NULL;
+                          : i == R_SPEED ? "x4" : i == R_CONFIRM ? (l ? t->circle : t->cross) : rows[i].kind == LG_OPTION ? ((i & 1) ? t->on : t->off) : NULL;
         }
-        v.sel = l ? R_REAR : R_MODULE;
+        v.sel = l ? R_HQ : R_MODULE;
         v.desc = t->desc[v.sel];
-        v.help = t->help;
+        v.help = help[l];
         lg_draw(fr, base, &v);
         save(argv[2], l ? "launcher_tr.ppm" : "launcher_en.ppm", fr);
     }

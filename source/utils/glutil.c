@@ -12,6 +12,8 @@
 #include "utils/utils.h"
 #include "utils/dialog.h"
 #include "utils/logger.h"
+#include "utils/glslhalf.h"
+#include "bootcuts.h"
 
 #include <stdio.h>
 #include <malloc.h>
@@ -93,6 +95,17 @@ char *glsl_fix_uninit_loop_counters(const char *src, size_t *len) {
     return out;
 }
 
+char *glsl_prepare(const char *src, size_t *len) {
+    char *a = glsl_fix_uninit_loop_counters(src, len);
+    if (!a || port_flag("nohalf"))
+        return a;
+    char *b = glsl_half(a, len);
+    if (!b)
+        return a;
+    free(a);
+    return b;
+}
+
 void glShaderSource_soloader(GLuint shader, GLsizei count,
                              const GLchar **string, const GLint *_length) {
 #ifdef DEBUG_OPENGL
@@ -135,7 +148,7 @@ void glShaderSource_soloader(GLuint shader, GLsizei count,
     str[total_length] = '\0';
 
     size_t fixed_len = total_length;
-    char *fx = glsl_fix_uninit_loop_counters(str, &fixed_len);
+    char *fx = glsl_prepare(str, &fixed_len);
     if (fx) {
         load_shader(shader, fx, fixed_len);
         free(fx);

@@ -99,6 +99,13 @@ static void spell(char *vp, size_t n, const char *rel, int var) {
 
 /* read one file through the layer: stdio (random fread sizes, fseek/ftell), fd (read/lseek/fstat),
  * or the engine's filebuf way (fopen, fileno, read on the fd) */
+/* language csvs are taken from the card when it has them, everything else from the OBB. Here the card is a
+ * case-sensitive folder, so with the engine's other spellings they still come from the OBB: either is fine. */
+static int lang_csv_name(const char *n) {
+    size_t l = strlen(n);
+    return strstr(n, "/languages/") && l > 4 && !strcasecmp(n + l - 4, ".csv");
+}
+
 static int read_vio(const char *vp, int how, unsigned seed, unsigned char out[16], long *got, uint32_t size, int want_vfd) {
     MD5_CTX c;
     MD5_Init(&c);
@@ -175,7 +182,7 @@ static void *thr(void *a) {
         spell(vp, sizeof(vp), all.names[i], k % 5);
         unsigned char a1[16], a2[16];
         long got, hs;
-        int r = read_vio(vp, k % 3, seed, a1, &got, all.sizes[i], 1);
+        int r = read_vio(vp, k % 3, seed, a1, &got, all.sizes[i], lang_csv_name(all.names[i]) ? -1 : 1);
         if (r != 1 || !md5_host(all.names[i], a2, &hs) || got != hs || memcmp(a1, a2, 16))
             x->bad++;
     }
@@ -250,7 +257,7 @@ int main(int argc, char **argv) {
         spell(vp, sizeof(vp), all.names[i], i % 5);
         unsigned char a[16], b[16];
         long got, hs;
-        int r = read_vio(vp, i % 3, (unsigned)i, a, &got, all.sizes[i], 1);
+        int r = read_vio(vp, i % 3, (unsigned)i, a, &got, all.sizes[i], lang_csv_name(all.names[i]) ? -1 : 1);
         if (r == 0) {
             lookfail++;
             printf("lookup failed: %s\n", vp);

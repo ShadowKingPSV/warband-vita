@@ -205,6 +205,26 @@ struct vt_job {
     int fb_used, fb_own, fb_dropped;    /* non-UTF-8 lines: en text / key in ui.csv / no en line */
 };
 
+/* A row's text. With the oxswap switch (Circle confirms in menus, fndk_controls.cpp) the menu
+ * prompt that names the confirm button says Circle; the result is good until the next call. The map's
+ * waiting prompt keeps Cross: the two buttons are not swapped there. */
+static const char *row_text(const struct vtext_row *r) {
+    static const char *const pr[][2] = {
+        { "Cross", "Circle" }, { "Çarpı", "Daire" }, { "叉 键", "圆 圈 键" }, { "叉 鍵", "圓 圈 鍵" },
+    };
+    static char b[256];
+    if (!r->text || strcmp(r->key, "ui_press_left_mouse_button_to_continue") || !port_flag("oxswap"))
+        return r->text;
+    for (unsigned i = 0; i < sizeof(pr) / sizeof(pr[0]); i++) {
+        const char *p = strstr(r->text, pr[i][0]);
+        if (p) {
+            snprintf(b, sizeof(b), "%.*s%s%s", (int)(p - r->text), r->text, pr[i][1], p + strlen(pr[i][0]));
+            return b;
+        }
+    }
+    return r->text;
+}
+
 static int find_row(const struct vt_job *jb, const char *key, size_t klen) {
     for (int i = 0; i < jb->nsel; i++) {
         const char *k = vtext_rows[jb->sel[i]].key;
@@ -365,7 +385,7 @@ static int vt_stream(FILE *out, const char *in, struct vt_job *jb) {
             vt_used[r] = 1;
             if (row->text) {
                 fwrite(s, 1, klen + 1, out);
-                fputs(row->text, out);
+                fputs(row_text(row), out);
                 fputs(eol, out);
             }
             continue;
@@ -505,7 +525,7 @@ static int vt_make(const char *path, const struct vt_req *rq, const char *out) {
     for (int i = 0; i < jb.nsel; i++) {
         const struct vtext_row *r = &vtext_rows[jb.sel[i]];
         h = fnv_s(h, r->key);
-        h = r->text ? fnv_s(h, r->text) : fnv(h, "\1", 1);
+        h = r->text ? fnv_s(h, row_text(r)) : fnv(h, "\1", 1);
     }
 
     char sp[VT_PATH + 8], tmp[VT_PATH + 8];
@@ -548,7 +568,7 @@ static int vt_make(const char *path, const struct vt_req *rq, const char *out) {
             continue;
         fputs(r->key, o);
         fputc('|', o);
-        fputs(r->text, o);
+        fputs(row_text(r), o);
         fputc('\n', o);
         appended++;
     }

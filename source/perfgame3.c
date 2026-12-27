@@ -400,8 +400,22 @@ static void m2m_check(const uint8_t *src, const float *f) {
     chk_free(chk_b);
 }
 
+void lazymesh_need(uint8_t *mesh); /* lazymesh.c */
 /* perfgame2.c h_P_M2M: 1 = done here */
 int pg3_m2m(uint8_t *t, const uint8_t *src, const float *f) {
+    const uint8_t *e = own_c(src);
+    if (__builtin_expect(*(uint8_t *const *)(e + 0x154) == *(uint8_t *const *)(e + 0x158), 0)) {
+        /* faces only (lazymesh.c streaming) or a compact scene copy: the merge reads the corners */
+        lazymesh_need((uint8_t *)src);
+#ifndef WARBAND_RELEASE
+        static unsigned said;
+        const char *nm = *(const char *const *)(src + 8);
+        e = own_c(src);
+        if (said++ < 20)
+            sceClibPrintf("[m2m] %s had no corners, %s\n", nm ? nm : "?",
+                          *(uint8_t *const *)(e + 0x154) == *(uint8_t *const *)(e + 0x158) ? "still none" : "reloaded");
+#endif
+    }
     if (!m2mc_on)
         return 0;
     if (m2m_chk && (++chk_seq % 50) == 0)
@@ -455,6 +469,8 @@ static void vb_range(const struct vbjob *j, unsigned a, unsigned b) {
     const uint8_t *co = j->co;
     const uint8_t *cb = *(uint8_t *const *)(co + 0x154), *vb = *(uint8_t *const *)(co + 0x16c);
     const uint8_t *sk = *(uint8_t *const *)(co + 0x160);
+    /* no memory for the copy's skin data (1257 AD's Jerusalem): weights of 0, the mesh is not seen */
+    const unsigned nsk = sk ? (unsigned)(*(uint8_t *const *)(co + 0x164) - sk) / 20 : 0;
     const uint32_t fl = j->fl;
     uint32_t *o = j->out + a * j->stride;
     for (unsigned i = a; i < b; i++) {
@@ -496,7 +512,8 @@ static void vb_range(const struct vbjob *j, unsigned a, unsigned b) {
             o += 6;
         }
         if (fl & 0x1000) {
-            const uint8_t *s = sk + i * 20;
+            static const uint8_t none[20] = { [16] = 0 };
+            const uint8_t *s = i < nsk ? sk + i * 20 : none;
             memcpy(o, s, 16);
             float w[4] = { (float)s[16], (float)s[17], (float)s[18], (float)s[19] };
             memcpy(o + 4, w, 16);
@@ -518,6 +535,10 @@ static void vb_item(void *ctx, int i) {
 extern int lz_xt_chk;
 void lazymesh_chk(uint8_t *mesh, int what, uintptr_t ra);
 #endif
+static uint32_t vb_stride(uint32_t fl) { /* words per corner */
+    return ((fl & 0x3000000) ? 3 : 0) + ((fl & 1) ? 3 : 0) + ((fl & 2) ? 1 : 0) + ((fl & 0x40) ? 1 : 0) +
+           ((fl & 0x10) ? 2 : 0) + ((fl & 0x100) ? 6 : 0) + ((fl & 0x1000) ? 8 : 0);
+}
 static void vb_h(uint8_t *mesh, uint32_t *out, const uint32_t *flp) {
 #ifndef WARBAND_RELEASE
     if (lz_xt_chk)
@@ -527,7 +548,9 @@ static void vb_h(uint8_t *mesh, uint32_t *out, const uint32_t *flp) {
     const uint8_t *co = own_c(mesh);
     const uint8_t *cb = *(uint8_t *const *)(co + 0x154), *ce = *(uint8_t *const *)(co + 0x158);
     unsigned n = (unsigned)(ce - cb) / 72;
-    if (!vbc_on || !n) {
+    if ((*flp & 0x3000000) && *(uint8_t *const *)(co + 0x16c) == *(uint8_t *const *)(co + 0x170)) {
+        memset(out, 0, (size_t)n * 4 * vb_stride(*flp)); /* no memory for its vertices either */
+    } else if (!vbc_on || !n) {
         vb_o(mesh, out, flp);
     } else {
         struct vbjob j;
@@ -535,8 +558,7 @@ static void vb_h(uint8_t *mesh, uint32_t *out, const uint32_t *flp) {
         j.co = co;
         j.fl = *flp;
         j.coloff = (*(const uint32_t *)(sh + 0x2f4) & 31) == 24 ? 0x40 : 0x3c;
-        j.stride = ((j.fl & 0x3000000) ? 3 : 0) + ((j.fl & 1) ? 3 : 0) + ((j.fl & 2) ? 1 : 0) + ((j.fl & 0x40) ? 1 : 0) +
-                   ((j.fl & 0x10) ? 2 : 0) + ((j.fl & 0x100) ? 6 : 0) + ((j.fl & 0x1000) ? 8 : 0);
+        j.stride = vb_stride(j.fl);
         j.out = out;
         j.n = n;
         if (vbmt_on && n >= 2 * VB_CHUNK && pg2_wk_split(4 /* JOB_VB */, vb_item, &j, (n + VB_CHUNK - 1) / VB_CHUNK))

@@ -581,15 +581,23 @@ int ptk_party_hook_wanted(void) {
  * once, as before. Off (test builds): noptlabel. */
 #define LB_N     8
 #define LB_OLD   2
+volatile int ptk_labels_out; /* 1: labels were given back, 2: and the map is on again (warband.c render_hook) */
 #define LB_OLD_TICKS 30 /* a label waiting longer than this gets an LB_OLD pick */
 static uint32_t lb_wait[LB_SLOTS];   /* tick its label started waiting (0: not waiting) */
 static float lb_cd2[LB_SLOTS];       /* this tick's waiting list: camera distance^2 */
 static uint16_t lb_ci[LB_SLOTS];     /* ... and slot index */
 static int lb_nc, lb_nsel, lb_free_done;
 
+static int lb_map_live;   /* Game::tick ran since the main menu: the map's parties and their objects are there */
+static uint32_t lb_burst; /* until this lb_gen every label in sight is made at once (after a mission) */
 static void lb_tick(void) {
     uint32_t g = lb_gen + 1;
     lb_gen = g ? g : 1;
+    lb_map_live = 1;
+    if (ptk_labels_out == 1) { /* the first tick on the map after ptick_labels_release */
+        ptk_labels_out = 2;
+        lb_burst = lb_gen + 16; /* parties far away have a tick in every 8th */
+    }
     lb_nsel = lb_free_done = 0;
     lb_cam_ok = 0;
     if (basic_game) {
@@ -644,6 +652,11 @@ static int lb_allow(uintptr_t p) {
         return 0;
     }
     int ok_i = i >= 0 && i < LB_SLOTS;
+    if (__builtin_expect(lb_burst != 0, 0)) {
+        if ((int32_t)(lb_burst - lb_gen) > 0)
+            return 1;
+        lb_burst = 0;
+    }
     if (ok_i && lb_sel[i] == lb_gen) {
         lb_wait[i] = 0;
         return 1;
@@ -890,6 +903,75 @@ static void gx_reset(uintptr_t grid) {
     gx_nx = nx;
     gx_ny = ny;
 }
+
+/* The names over the map's parties are models of their own (Party +0x538c, set_info_mesh): 1257 AD has 1860 parties,
+ * their letters kept 7.5 MB of RAM and up to 3 MB of buffers through every battle and town. At the start of a mission
+ * (memgov_g1: the GL thread is out of render_all, no merge is queued) they go and are flagged as the engine flags a
+ * changed one (+0x255): check_update_params makes them again when the party has a tick on the map and is in sight.
+ * Off: nolabelfree. Returns KB. */
+void meshlod_forget(const uint8_t *m);
+void free_warband(void *p);
+void glDeleteBuffers_mt(int n, const unsigned int *ids);
+unsigned gl_mt_pend_room(void);
+unsigned ptick_labels_release(unsigned *count) {
+    static int on = -1;
+    if (on < 0)
+        on = !port_flag("nolabelfree");
+    *count = 0;
+    if (!on || !lb_on || !lb_map_live || !g_game)
+        return 0;
+    const uintptr_t *pages = (const uintptr_t *)rdp(g_game + G_PAGES);
+    int n = rdi(g_game + G_NSLOT);
+    uint32_t bytes = 0;
+    unsigned room = gl_mt_pend_room(), lost = 0;
+    for (int i = 0; pages && i < n && i < 8192; i++) {
+        if (!pages[i >> 4])
+            continue;
+        uintptr_t p = slot_at(pages, i);
+        if (!slot_active(p))
+            continue;
+        uintptr_t ent = rdp(p + 0x5368), m = rdp(p + 0x538c);
+        if (!ent || !m || ((ent | m) & 3))
+            continue;
+        uintptr_t at = rdp(ent + 0x100), end = rdp(ent + 0x104); /* Game::add_info_mesh put it in the entity's list */
+        while (at < end && rdp(at) != m)
+            at += 4;
+        if (at >= end) {
+            lost++;
+            continue;
+        }
+        uint8_t *q = (uint8_t *)m;
+        if (!q[0x190] || !q[0x191] || rdp(m + 0x154) == rdp(m + 0x158)) /* a copy, or empty already */
+            continue;
+        meshlod_forget(q);
+        static const uint16_t vec[3] = { 0x184, 0x154, 0x16c }; /* faces, corners, vertices */
+        for (int k = 0; k < 3; k++) {
+            void **v = (void **)(q + vec[k]), *b = v[0];
+            bytes += (uint32_t)((uint8_t *)v[2] - (uint8_t *)b);
+            v[0] = v[1] = v[2] = NULL;
+            if (b)
+                free_warband(b);
+        }
+        for (int k = 0; k < 2; k++) { /* corner and face buffer; deleted on the GL thread */
+            unsigned *id = (unsigned *)(q + (k ? 0x238 : 0x214));
+            if (!*id || room < 1024)
+                continue;
+            room--;
+            glDeleteBuffers_mt(1, id);
+            *id = 0;
+            *(uint32_t *)(q + (k ? 0x23c : 0x21c)) = 0;
+            q[k ? 0x230 : 0x210] = 1;
+        }
+        *(volatile uint8_t *)(p + 0x255) = 1;
+        ++*count;
+    }
+    if (*count)
+        ptk_labels_out = 1;
+    if (lost)
+        sceClibPrintf("[ptick] %u names are not in their entity's list\n", lost);
+    return bytes >> 10;
+}
+void ptick_map_gone(void) { lb_map_live = 0; } /* the main menu */
 
 /* mission setup (memgov_setup_begin, game thread): give the map index memory back for the
  * battle; the next map query rebuilds it (gx_grid 0 never matches a grid). */

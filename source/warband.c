@@ -247,6 +247,7 @@ int fprintf_warband(void *f, const char *fmt, ...) {
 #include <vitaGL.h>
 extern int _newlib_heap_size_user;
 #include "reimpl/io.h"
+#include "texswap.h"
 
 char last_dds[64];
 int last_dds_levels;
@@ -1157,19 +1158,44 @@ static inline int in_spill(const void *p) {
     return spill_owner(p) != NULL;
 }
 
+/* lazymesh.c st_merged: the call site (offset in the game) of a block in the CDRAM tier, else 0 */
+uint32_t warband_cdram_site(const void *p) {
+    if (!p || spill_owner(p) != &spill_pools[SPILL_POOLS - 1])
+        return 0;
+    return ((const uint32_t *)p)[-3] - (uint32_t)so_mod.text_base;
+}
+
 static inline size_t spill_size(const void *p) {
     return *(const size_t *)((const uint8_t *)p - SPILL_HDR);
 }
 
+/* A mod's very big town, while it is set up (memgov.c): the last MPB_HOT of the multiplayer_data tier are for the records
+ * the game touches in every frame. In 1257 AD's Jerusalem the collision faces had filled the cached memory, and 2000
+ * meshes, 580 entities and 640 meta meshes lay in the uncached CDRAM tier (9 fps). The others still get that part when
+ * the regular tiers are full. */
+#define MPB_HOT (6u << 20)
+volatile int warband_mpb_hot;
+static int spill_hot; /* under spill_mutex: this request is one of them */
+static int is_hot_site(uint32_t off) {
+    static const uint32_t at[] = { 0xad170 /* rglMesh::create_copy */, 0x1afe40 /* rglMesh::create_reference_copy */,
+                                   0x200bfc /* rglScene::create_entity */, 0xacf64 /* rglMeta_mesh::create_copy */ };
+    for (unsigned i = 0; i < sizeof(at) / sizeof(at[0]); i++)
+        if (at[i] == off)
+            return 1;
+    return 0;
+}
 static void *spill_alloc_locked(size_t size, size_t *log_kb, int cold);
 
 /* [spill] site table: live spill bytes per caller (lr in the block header, word 1). Updated
  * under spill_mutex; spill allocations are rare outside a full newlib. FMOD callbacks use
  * 0xF0000000 | memory type. */
-#define SS_MAX 128
+#define SS_MAX 1024 /* 128 was full in a big city: 43 MB of others in slot 0 */
 static struct { uintptr_t lr; int live; unsigned n, live_n; } ss_tab[SS_MAX];
+#ifndef WARBAND_RELEASE
+static struct { int cd, cd_s, n_s; } ss_cd[SS_MAX]; /* of it in the CDRAM tier; the blocks up to 16 KB there */
+#endif
 static unsigned ss_slot(uintptr_t lr) {
-    unsigned h = ((uint32_t)lr >> 1) * 2654435761u >> 25; /* 7 bits */
+    unsigned h = ((uint32_t)lr >> 1) * 2654435761u >> 22; /* 10 bits */
     for (unsigned k = 0; k < SS_MAX; k++) {
         unsigned i = (h + k) & (SS_MAX - 1);
         if (ss_tab[i].lr == lr || !ss_tab[i].lr) {
@@ -1204,6 +1230,7 @@ static void *spill_alloc_lr_ex(size_t size, int may_skip, uintptr_t lr, int forc
                (size >= 16 * 1024 && fmod_mod.text_base && lr >= fmod_mod.text_base &&
                 lr < fmod_mod.text_base + fmod_mod.text_size);
     plk_lock(&spill_mutex, PLK_SPILL);
+    spill_hot = warband_mpb_hot && is_hot_site((uint32_t)(lr - so_mod.text_base));
     void *p = spill_alloc_locked(size, &in_use_kb, cold);
     if (!p && cold >= 3) {
         ; /* one tier only (ph_early, warband_cached_block): the caller goes on */
@@ -1213,6 +1240,13 @@ static void *spill_alloc_lr_ex(size_t size, int may_skip, uintptr_t lr, int forc
         ss_tab[i].live += (int)size;
         ss_tab[i].n++;
         ss_tab[i].live_n++;
+#ifndef WARBAND_RELEASE
+        if ((uintptr_t)p < 0x70000000u) {
+            ss_cd[i].cd += (int)size;
+            if (size <= 16384)
+                ss_cd[i].cd_s += (int)size, ss_cd[i].n_s++;
+        }
+#endif
     } else {
         fails = ++spill_fail_n;
         spill_fail_last = size;
@@ -1234,7 +1268,8 @@ static void *spill_alloc_locked(size_t size, size_t *log_kb, int cold) {
     /* hot requests up to MPB_SMALL try the multiplayer_data tier first (cached RAM like the
      * PHYCONT tier, which keeps its contiguous room for the bigger ones); any other request up to
      * MPB_MAXREQ tries it after the regular tiers. Cold sites (cold == 2) stay CDRAM only. */
-    int mpb_first = !cold && size <= MPB_SMALL;
+    int mpb_first = !cold && size <= MPB_SMALL &&
+                    (!warband_mpb_hot || spill_hot || mpb_pool.used + MPB_HOT < mpb_pool.size);
     void *m = !cold || cold == 3 ? ph_alloc_locked(size, 0) : NULL;
     if (!m && cold == 3)
         return NULL;
@@ -1292,6 +1327,13 @@ static void spill_free(void *p) {
         unsigned i = ss_slot((uintptr_t)lr);
         ss_tab[i].live -= (int)sz;
         ss_tab[i].live_n--;
+#ifndef WARBAND_RELEASE
+        if ((uintptr_t)p < 0x70000000u) {
+            ss_cd[i].cd -= (int)sz;
+            if (sz <= 16384)
+                ss_cd[i].cd_s -= (int)sz, ss_cd[i].n_s--;
+        }
+#endif
     }
     if (sz >= spill_fail_min)
         spill_fail_min = (size_t)-1; /* a request of that size may fit again */
@@ -1802,8 +1844,9 @@ void warband_qc_stats(int *on, uint32_t *hit, uint32_t *miss, uint32_t *put, uin
  * the rescue path or the emergency tier: NULL in spill-first mode or when newlib has no room. The
  * caller (lazymesh.c) bounds the total by a budget memgov sets from mallinfo and the terrain
  * prediction. Freed by free_warband like any newlib block. */
+volatile int warband_stream_tid; /* lazymesh.c sr_thread: at most 768 KB at a time, below the floor */
 void *warband_alloc_soft(size_t size) {
-    if (spill_first || !size)
+    if ((spill_first && warband_stream_tid != sceKernelGetThreadId()) || !size)
         return NULL;
     void *p = malloc(size);
     if (p)
@@ -1881,8 +1924,13 @@ static void *reserve_take_any(void) {
     plk_unlock(&spill_mutex, PLK_SPILL);
     return c;
 }
+volatile int warband_no_wait_tid; /* lazymesh.c, a very big scene's models: 0.3 s for each of them in every frame made 1 fps */
 static void *rescue_alloc(size_t size, uintptr_t lr) {
     if (!rescue_on)
+        return NULL;
+    if (__builtin_expect(warband_no_wait_tid != 0, 0) && warband_no_wait_tid == sceKernelGetThreadId())
+        return NULL;
+    if (warband_stream_tid == sceKernelGetThreadId()) /* the model comes a little later */
         return NULL;
     gov_oom_flag = 1;
     unsigned n = ++rescue_n;
@@ -2375,16 +2423,16 @@ static void spill_perf_line(unsigned frames, size_t nfree_real) {
     for (int i = 0; i < SS_MAX; i++)
         if (ss_tab[i].lr && ss_tab[i].live > 0)
             idx[k++] = i;
-    for (int a = 0; a < k && a < 12; a++)
+    for (int a = 0; a < k && a < 24; a++)
         for (int c = a + 1; c < k; c++)
             if (ss_tab[idx[c]].live > ss_tab[idx[a]].live) {
                 int t = idx[a];
                 idx[a] = idx[c];
                 idx[c] = t;
             }
-    char b[512];
+    char b[900];
     int len = sceClibSnprintf(b, sizeof(b), "[spill] live by site:");
-    for (int j = 0; j < k && j < 12 && len < (int)sizeof(b) - 48; j++) {
+    for (int j = 0; j < k && j < 24 && len < (int)sizeof(b) - 48; j++) {
         uintptr_t lr = ss_tab[idx[j]].lr;
         char nm[16];
         if (lr >= so_mod.text_base && lr < so_mod.text_base + so_mod.text_size)
@@ -2396,8 +2444,28 @@ static void spill_perf_line(unsigned frames, size_t nfree_real) {
         len += sceClibSnprintf(b + len, sizeof(b) - len, " %s=%uKB/%u", nm, (unsigned)(ss_tab[idx[j]].live >> 10),
                                ss_tab[idx[j]].live_n);
     }
+#ifndef WARBAND_RELEASE
+    char c[1100];
+    int cl = sceClibSnprintf(c, sizeof(c), "[spill] CDRAM by site (<= 16 KB):");
+    static uint8_t done[SS_MAX];
+    memset(done, 0, sizeof(done));
+    for (int j = 0; j < 30 && cl < (int)sizeof(c) - 56; j++) {
+        int best = -1;
+        for (int i = 0; i < SS_MAX; i++)
+            if (!done[i] && ss_cd[i].cd > 65536 && (best < 0 || ss_cd[i].cd > ss_cd[best].cd))
+                best = i;
+        if (best < 0)
+            break;
+        done[best] = 1;
+        cl += sceClibSnprintf(c + cl, sizeof(c) - cl, " %x=%u(%u/%u)", (unsigned)(ss_tab[best].lr - so_mod.text_base),
+                              (unsigned)ss_cd[best].cd >> 10, (unsigned)ss_cd[best].cd_s >> 10, (unsigned)ss_cd[best].n_s);
+    }
+#endif
     plk_unlock(&spill_mutex, PLK_SPILL);
     sceClibPrintf("%s\n", b);
+#ifndef WARBAND_RELEASE
+    sceClibPrintf("%s\n", c);
+#endif
 }
 
 volatile uint32_t log_wr_busy_since;         /* wd_tick + 1 when the log writer entered sceIoWrite, 0 outside */
@@ -2854,6 +2922,8 @@ static void tex_upload(GLenum target, GLint level, GLenum fmt, GLsizei w, GLsize
         GLint id = 0;
         glGetIntegerv(GL_TEXTURE_BINDING_2D, &id);
         if (id > 0 && id < (GLint)sizeof(tex_skip)) {
+            if (level == 0)
+                texswap_forget((unsigned)id);
             if (level == 0) /* escape_menu / main_menu_nord ids (full size while on screen) */
                 menutex_note_upload((GLuint)id, last_dds, fmt, w, h);
             if (level == 0 && !strcasecmp(last_dds, "font.dds")) {
@@ -2916,6 +2986,7 @@ static void tex_upload(GLenum target, GLint level, GLenum fmt, GLsizei w, GLsize
             if (level < s)
                 return;
             level -= s;
+            texswap_upload((unsigned)id, level, level == 0 && (is_ui_texture(last_dds) || is_backdrop(last_dds)) ? 0 : fmt, w, h);
         }
     }
     glCompressedTexImage2D(target, level, fmt, w, h, border, size, data);
@@ -2925,6 +2996,11 @@ void glTexImage2D_warband(GLenum target, GLint level, GLint ifmt, GLsizei w, GLs
                           GLenum fmt, GLenum type, const void *data) {
     if (level == 0 || w <= 0 || h <= 0)
         sceClibPrintf("[tex] tex t=%x l=%d if=%x %dx%d f=%x ty=%x data=%p\n", target, level, ifmt, w, h, fmt, type, data);
+    if (level == 0 && target == GL_TEXTURE_2D && texswap_out) {
+        GLint id = 0;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &id);
+        texswap_forget((unsigned)id);
+    }
     glTexImage2D(target, level, ifmt, w, h, border, fmt, type, data);
 }
 
@@ -3093,6 +3169,7 @@ volatile int port_in_setup; /* stall watchdog: a long frame here is loading */
 
 /* memgov.c: the pools the governor counts as headroom (game thread, a few calls per setup) */
 #include "memgov.h"
+#include "ptick.h"
 /* spare memory for a short-lived buffer (the async save capture): the CDRAM spill tier only,
  * so it never takes newlib or the cached PHYCONT room the engine lives on. warband_spare_free takes
  * either kind (falls back to free() for a newlib block). */
@@ -3175,6 +3252,8 @@ static volatile unsigned lend_free_ok, lend_free_mis;
 #define LEND_MIS_CAP_WIDE  (8u << 20)
 #define LEND_MIS_KEEP_WIDE (8u << 20)
 #define LEND_PRIO_EXTRA    (4u << 20)
+#define LEND_KEEP_STREAM   (1u << 20)
+int lazymesh_streaming(void); /* lazymesh.c */
 #define LEND_HEALTHY       (3584u << 10) /* battles sit on the 4 MB newlib floor (nfree 4095 KB): 4 MB missed it by 1 KB */
 extern int c87_lendprio_on, c87_lendwide_on, c87_lendwhy_on, c87_extgate_on, c87_acct_on;
 int c87_prio_request(void);
@@ -3231,6 +3310,11 @@ static void lend_mis_limits(int prio, size_t *cap, size_t *keep, int *wide) {
     *keep = w ? LEND_MIS_KEEP_WIDE : LEND_MIS_KEEP;
     if (prio)
         *cap += LEND_PRIO_EXTRA;
+    if (lazymesh_streaming()) { /* a mod's very big scene: its models come in batches of 1.5 MB, the big reserve for them
+                                 * is not needed. The last MB are for soldiers and what is made anew every frame. */
+        *cap = lend_pool->size;
+        *keep = prio ? LEND_KEEP_STREAM : LEND_KEEP_STREAM + (1u << 19);
+    }
     *wide = w;
 }
 
@@ -3244,7 +3328,7 @@ static void *lend_alloc_impl(size_t size, int for_gpu, int origin) {
     size_t cap = LEND_CAP, keep = LEND_KEEP;
     int wide = 0;
     if (mis)
-        lend_mis_limits(prio, &cap, &keep, &wide);
+        lend_mis_limits(prio || (!for_gpu && lazymesh_streaming()), &cap, &keep, &wide);
     if (!mis && size > LEND_CAP)
         return NULL;
     int why = -1, early = 0;
@@ -3387,6 +3471,14 @@ static void *lend_alloc_impl(size_t size, int for_gpu, int origin) {
 
 static void *vgl_lend_alloc(size_t size, int for_gpu) {
     return lend_alloc_impl(size, for_gpu, 0);
+}
+
+/* memgov.c: what the lend's tier has left, and what is lent to the scene's buffers */
+size_t warband_lend_left(size_t *live) {
+    *live = lend_mis_live;
+    if (!lend_on || !lend_pool || !lend_mis_on || lend_mapped < 0)
+        return (size_t)-1;
+    return lend_pool->size > lend_pool->used ? lend_pool->size - lend_pool->used : 0;
 }
 
 /* c87.c retry round: would a request of this size be lent now? (no allocation) */
@@ -4135,6 +4227,8 @@ static void mission_arena_line(const uint8_t *m, const char *where) {
 }
 
 void warband_mission_release_arm(const char *where) {
+    if (where[1] == 'e')
+        ptick_map_gone();
     mr_armed = 1;
     mr_frames = 0;
     mr_where = where;

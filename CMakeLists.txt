@@ -15,7 +15,7 @@ set(VITA_APP_NAME "Mount & Blade: Warband")
 set(VITA_TITLEID "MBWB00001")
 set(VITA_VPKNAME "warband")
 set(VITA_VERSION "00.01")
-set(PORT_VERSION "2.0")   # shown in the in-game Credits
+set(PORT_VERSION "2.0.1")   # shown in the in-game Credits
 add_compile_definitions(PORT_VERSION="${PORT_VERSION}")
 set(VITA_MKSFOEX_FLAGS "-d ATTRIBUTE2=12")
 
@@ -28,7 +28,7 @@ option(RELEASE "Release build: no test hooks" OFF)
 # Release code with the remote control left in, to try the release paths from a PC. Never publish it.
 option(RELEASE_REMOTE "RELEASE plus shot/press/quit.req" OFF)
 if (RELEASE)
-  set(VITA_VERSION "02.00")
+  set(VITA_VERSION "02.01")
 endif()
 
 # Optional: used for "send" and "dump" targets
@@ -171,6 +171,8 @@ set(SOURCES
     source/dxtscale.c
     source/menutex.c
     source/lazymesh.c
+    source/meshlod.c
+    source/occlude.c
     source/visitors.c
     source/vtext.c
         source/splash.c
@@ -190,6 +192,8 @@ set(SOURCES
     source/cbnav.c
     source/menufocus.c
     source/focusscroll.c
+    source/partyrows.c
+    source/mapfast.c
     source/prsnav.c
     source/loadsave.c
     source/charfocus.c
@@ -206,6 +210,7 @@ set(SOURCES
     source/readahead.c
     source/obbio.c
     source/texpack.c
+    source/texswap.c
     source/packstream.c
     source/hiresgear.c
     source/perfthr.c
@@ -213,6 +218,7 @@ set(SOURCES
     source/perfgame.c
     source/perfgame2.c
     source/perfgame3.c
+    source/scenefast.c
     source/farcull.c
     source/partypath.c
     source/opwidth.c
@@ -228,6 +234,7 @@ set(SOURCES
     source/hitch.c
     source/ptick.c
     source/mapents.c
+    source/entdraw.c
     source/mappath.c
     source/loadprof.c
     source/enghot.c
@@ -263,6 +270,7 @@ set(SOURCES
     source/reimpl/sys.c
     source/reimpl/time64.c
     source/utils/dialog.c
+    source/utils/glslhalf.c
     source/utils/glutil.c
     source/utils/init.c
     source/utils/logger.c
@@ -273,6 +281,8 @@ set(SOURCES
     lib/falso_jni/FalsoJNI_Logger.c
     lib/falso_jni/converter.c
     lib/sha1/sha1.c
+    lib/meshoptimizer/simplifier.cpp
+    lib/meshoptimizer/allocator.cpp
     lib/fios/fios.c
     lib/so_util/so_util.c)
 
@@ -288,6 +298,7 @@ list(APPEND SOURCES
 endif()
 
 add_executable(${CMAKE_PROJECT_NAME} ${SOURCES})
+set_source_files_properties(lib/meshoptimizer/simplifier.cpp PROPERTIES COMPILE_OPTIONS "-O2;-fno-fast-math")
 # perfgame3.c transcribes engine float code (m2m vertex/normal/colour math): IEEE rounding after
 # every operation, no contraction, no NEON vectorisation (NEON flushes denormals).
 set_source_files_properties(source/perfgame3.c PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off;-fno-tree-vectorize")
@@ -299,6 +310,8 @@ set_source_files_properties(source/fastscr.c PROPERTIES COMPILE_OPTIONS "-fno-fa
 set_source_files_properties(source/ptick.c PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off;-fno-tree-vectorize")
 # mapents.c transcribes rglStrategic_entity::tick and the grid cell index
 set_source_files_properties(source/mapents.c PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off;-fno-tree-vectorize;-fno-strict-aliasing")
+# entdraw.c compares what may be a NaN
+set_source_files_properties(source/entdraw.c PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-fno-strict-aliasing")
 # scnsurf.c repeats the engine's bounds of the shadow map
 set_source_files_properties(source/scnsurf.c PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off")
 # mappath.c repeats the engine's way search bit for bit
@@ -441,7 +454,7 @@ endif()
 set(INSTALL_META_DIR "${CMAKE_SOURCE_DIR}/install_meta" CACHE PATH "extras/scripts/make_install_meta.sh output")
 set(INSTALL_META_FILES "")
 set(inst_meta_names obbman.txt vtex.txt texpack.txt hgpack.txt sndpack.txt expect.txt silence.wav
-    vglyph/gamepad_buttons.dds vglyph/gamepad_layout.dds vglyph/gamepad_layout_tr.dds vglyph/mouse_icon.dds)
+    vglyph/gamepad_buttons.dds vglyph/gamepad_buttons_ox.dds vglyph/gamepad_layout.dds vglyph/gamepad_layout_tr.dds vglyph/mouse_icon.dds)
 set(inst_meta_ok 1)
 foreach(f ${inst_meta_names})
   if (NOT EXISTS "${INSTALL_META_DIR}/${f}")

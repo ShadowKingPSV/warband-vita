@@ -188,12 +188,14 @@ static void remote_press(void) {
         { "l1", SCE_CTRL_L1 }, { "r1", SCE_CTRL_R1 }, { "l3", SCE_CTRL_L3 }, { "r3", SCE_CTRL_R3 },
         { "start", SCE_CTRL_START }, { "select", SCE_CTRL_SELECT },
     };
-    /* "pl" / "pr" / "psel": like the physical L, R and SELECT (context remap applies).
+    /* "pl" / "pr" / "psel" / "pcross" / "pcircle": like the physical buttons (context remap applies,
+     * the O/X swap too; plain "cross" / "circle" go past it).
      * "psel+<name>" (any name of btn[] below, e.g. psel+square, psel+triangle, psel+circle,
      * psel+left, psel+right, psel+cross): SELECT held with that button for 200 ms, both from
      * the same poll, through the physical path: the SELECT cheats (cheat.c) when cheats are on. */
     static const struct { const char *name; uint32_t mask; } pbtn[] = {
         { "pl", SCE_CTRL_L1 }, { "pr", SCE_CTRL_R1 }, { "psel", SCE_CTRL_SELECT },
+        { "pcross", SCE_CTRL_CROSS }, { "pcircle", SCE_CTRL_CIRCLE },
     };
     char buf[256] = { 0 };
     SceUID fd = sceIoOpen("ux0:data/warband/press.req", SCE_O_RDONLY, 0);
@@ -262,6 +264,22 @@ static void remote_press(void) {
             fndk_injected_phys = 0;
             sceKernelDelayThread(400 * 1000);
             done = 1;
+        }
+        if (!strcmp(t, "pl+pr")) { /* both shoulders for 3 s: faster time on the map */
+            fndk_injected_phys = SCE_CTRL_L1 | SCE_CTRL_R1;
+            sceKernelDelayThread(3000 * 1000);
+            fndk_injected_phys = 0;
+            sceKernelDelayThread(200 * 1000);
+            continue;
+        }
+        if (!strcmp(t, "pwait")) { /* Circle twice quickly: time keeps running on the map */
+            for (int i = 0; i < 2; i++) {
+                fndk_injected_phys = SCE_CTRL_CIRCLE;
+                sceKernelDelayThread(100 * 1000);
+                fndk_injected_phys = 0;
+                sceKernelDelayThread(100 * 1000);
+            }
+            continue;
         }
         if (done) continue;
         if (!strncmp(t, "psel+", 5)) {
@@ -454,6 +472,11 @@ int main() {
         extern volatile int fndk_rear_touch;
         fndk_rear_touch = port_flag("reartouch");
         sceClibPrintf("[reartouch] %s\n", fndk_rear_touch ? "on" : "off");
+        /* Circle confirms in menus (fndk_controls.cpp): only with ux0:data/warband/oxswap. */
+        extern volatile int fndk_ox_swap;
+        fndk_ox_swap = port_flag("oxswap");
+        if (fndk_ox_swap)
+            sceClibPrintf("[oxswap] on: Circle confirms in menus\n");
         /* SELECT cheats follow rgl_config.cheat_mode (+0xC4, Options "Cheats"; cheat.c). */
         int cheat_init(uintptr_t cfg);
         cheat_init(cfg);

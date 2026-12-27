@@ -181,6 +181,7 @@ int c87_prio_request(void) {
 #define RT_ROUND 30   /* vitaGL frames between retry rounds */
 #define RT_GAP 60     /* frames between two tries of one buffer */
 #define RT_PER_ROUND 4
+#define RT_PER_ROUND_BIG 24 /* a very big scene, after its idle buffers went */
 #define RT_STALE 300u /* frames, about 10 s */
 typedef struct {
     uint8_t *m;       /* VB owner (kind 0) or IB owner (kind 1) */
@@ -194,6 +195,7 @@ static uint32_t rt_round_frame;
 volatile uint32_t c87_rt_added, c87_rt_tried, c87_rt_ok, c87_rt_fail, c87_rt_gone, c87_rt_self, c87_rt_full,
     c87_rt_ok_bytes, c87_rt_stale;
 static int rt_stale_on;
+static volatile int rt_hurry; /* there is room again: many at the next frame */
 
 static inline uint32_t id_off(int kind) { return kind ? 0x238 : 0x214; }
 static inline uint32_t dirty_off(int kind) { return kind ? 0x230 : 0x210; }
@@ -242,7 +244,9 @@ uint32_t c87_fb_before(uint8_t *rend, const unsigned *count) {
     if (!c87_retry_on || !rt_n)
         return tok;
     uint32_t now = vgl_framecount;
-    if (now - rt_round_frame < RT_ROUND)
+    int hurry = rt_hurry;
+    rt_hurry = 0;
+    if (!hurry && now - rt_round_frame < RT_ROUND)
         return tok;
     rt_round_frame = now;
     /* one buffer needs one block in one pool; the sum of the three pools says nothing about that.
@@ -254,7 +258,7 @@ uint32_t c87_fb_before(uint8_t *rend, const unsigned *count) {
         pool_max = f;
     int done = 0;
     sceKernelLockLwMutex(&rt_mtx, 1, NULL);
-    for (unsigned i = 0; i < rt_n && done < RT_PER_ROUND;) {
+    for (unsigned i = 0; i < rt_n && done < (hurry ? RT_PER_ROUND_BIG : RT_PER_ROUND);) {
         rt_ent *e = &rt[i];
         const c87_vbo *b = vbo_of(U32(e->m, id_off(e->kind)));
         if (!b || b->ptr != vgl_oom_dummy) { /* the engine re-sent it or deleted it: nothing to retry */
@@ -274,7 +278,7 @@ uint32_t c87_fb_before(uint8_t *rend, const unsigned *count) {
         }
         i++;
         /* a buffer that keeps failing waits longer (60, 120, 240, 480, then 960 frames) */
-        uint32_t gap = (uint32_t)RT_GAP << (e->tries < 4 ? e->tries : 4);
+        uint32_t gap = hurry ? 4 : (uint32_t)RT_GAP << (e->tries < 4 ? e->tries : 4);
         if (e->pend || now - e->last < gap)
             continue;
         size_t need = (size_t)e->size + (256u << 10);
@@ -460,7 +464,10 @@ void c87_glfree_gl(void) {
 }
 
 /* acct 1/2: storage in vitaGL's own pools (vbo_acct_add), the part vglMemFree will see again */
+static int gf_mission; /* a release while a scene is played: lent storage counts too */
 static inline uint32_t pool_bytes(const c87_vbo *v) {
+    if (gf_mission)
+        return (uint32_t)v->size;
     return v->acct == 1 || v->acct == 2 ? (uint32_t)v->size : 0;
 }
 /* age class of an idle buffer: 32 never drawn, else log2 of the frames since its last draw */
@@ -488,6 +495,9 @@ int c87_glfree(const char *where, uint32_t keep_since, uint32_t want, char *out,
         sceClibSnprintf(out, cap, "resource mesh list unreadable");
         return 0;
     }
+    /* A model's list looks idle while its shaded copies (their corners are their own) and distant forms (meshlod.c) are
+     * drawn: without it each of them would be read from the card and sent again. They are small and stay in a scene. */
+    int kinds = gf_mission ? 1 : 2;
     uint32_t t0 = sceKernelGetProcessTimeLow();
     /* pass 1 (want > 0): pool bytes per age class of the releasable buffers; the cut is the youngest class
      * that, with every older one, reaches want */
@@ -500,7 +510,7 @@ int c87_glfree(const char *where, uint32_t keep_since, uint32_t want, char *out,
             uint8_t *m = *p;
             if (!m || ((uintptr_t)m & 3))
                 continue;
-            for (int k = 0; k < 2; k++) {
+            for (int k = 0; k < kinds; k++) {
                 const c87_vbo *v = vbo_of(U32(m, id_off(k)));
                 int lz;
                 if (!v || v->ptr == vgl_oom_dummy || !v->ptr || v->size <= 0)
@@ -536,7 +546,7 @@ int c87_glfree(const char *where, uint32_t keep_since, uint32_t want, char *out,
         if (!m || ((uintptr_t)m & 3))
             continue;
         meshes++;
-        for (int k = 0; k < 2; k++) {
+        for (int k = 0; k < kinds; k++) {
             uint32_t id = U32(m, id_off(k));
             const c87_vbo *v = vbo_of(id);
             if (!v)
@@ -612,6 +622,28 @@ int c87_glfree(const char *where, uint32_t keep_since, uint32_t want, char *out,
                     direct ? "" : ", an earlier list was still waiting", (unsigned)keep_since, recent, recent_kb, young,
                     ybytes >> 10, unsafe, unsafe_kb, standin, never, room, (sceKernelGetProcessTimeLow() - t0) / 1000);
     return (int)(pbytes >> 10);
+}
+
+/* lazymesh.c lazymesh_shade_idle */
+uint32_t c87_buf_idle(uint32_t id, uint32_t keep_since) {
+    const c87_vbo *v = vbo_of(id);
+    if (!v || !v->ptr || v->ptr == vgl_oom_dummy || v->size <= 0)
+        return 0;
+    if (v->last_frame != 0xFFFFFFFFu && (int32_t)(v->last_frame - keep_since) >= 0)
+        return 0;
+    return (uint32_t)v->size;
+}
+void c87_retry_soon(void) { rt_hurry = 1; }
+unsigned c87_waiting(void) { return rt_n; }
+
+/* memgov.c, while a scene is played */
+int c87_glfree_mission(uint32_t keep_since, uint32_t want, char *out, unsigned cap) {
+    if (gf_req)
+        return 0;
+    gf_mission = 1;
+    int kb = c87_glfree("in the scene", keep_since, want, out, cap);
+    gf_mission = 0;
+    return kb;
 }
 
 /* ================================ A: texture census (GL owner thread) =========================== */

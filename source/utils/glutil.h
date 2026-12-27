@@ -30,6 +30,8 @@ void gl_swap();
 void gl_shader_setup(void);
 
 char *glsl_fix_uninit_loop_counters(const char *src, size_t *len);
+/* The text vitaGL gets for an engine shader: the fix above, then glslhalf.c (off: nohalf). NULL: no memory. */
+char *glsl_prepare(const char *src, size_t *len);
 
 void glCompileShader_soloader(GLuint shader);
 

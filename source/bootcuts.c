@@ -73,7 +73,7 @@
 #include "bootcuts.h"
 
 #define DIR_PATH "ux0:data/warband"
-#define FLAG_MAX 32
+#define FLAG_MAX 64
 
 static char flags[FLAG_MAX][32];
 static int n_flags;
@@ -84,8 +84,8 @@ int bc_epoll = 1, bc_dxwait = 1, bc_obbsleep = 1, bc_texbatch = 1, bc_hirespart 
 int bc_mipcut = 1, bc_hiresunbuf = 1, bc_texstream = 1, bc_sndstream = 1;
 int bc_hgpack = 1, bc_shotsync = 1;
 
-static int interesting(const char *n) {
-    return !strncasecmp(n, "noboot_", 7) || !strncasecmp(n, "nofix_", 6) || !strcasecmp(n, "noviewclip") || !strncasecmp(n, "nohg_", 5) || !strcasecmp(n, "convshot") ||
+static int interesting(const char *n) { /* "no...": the off switches; the others by name */
+    return !strncasecmp(n, "no", 2) || !strcasecmp(n, "texchk") || !strcasecmp(n, "bufchk") || !strcasecmp(n, "gchk") || !strcasecmp(n, "farstat") || !strncasecmp(n, "noboot_", 7) || !strncasecmp(n, "nofix_", 6) || !strcasecmp(n, "noviewclip") || !strncasecmp(n, "nohg_", 5) || !strcasecmp(n, "convshot") ||
            !strcasecmp(n, "noflashfix") || !strcasecmp(n, "nocheat") || !strcasecmp(n, "nocheatmsg") || !strcasecmp(n, "noshotsync") ||
            !strcasecmp(n, "nosavebak") || !strcasecmp(n, "savebak") || !strcasecmp(n, "noobb") ||
            !strcasecmp(n, "obbfirst") || !strcasecmp(n, "obbcheck") ||
@@ -153,6 +153,8 @@ static int interesting(const char *n) {
            !strcasecmp(n, "notouchstick") ||
            /* fndk_controls.cpp: rear touch weapon switch (reartouch, the player's switch) */
            !strcasecmp(n, "reartouch") ||
+           /* fndk_controls.cpp, vtext.c: Circle confirms in menus (oxswap, the player's switch) */
+           !strcasecmp(n, "oxswap") ||
            /* launcher.c: no settings screen at start (nolauncher; the screen reads it itself, before
             * this listing, so the release build sees it too) */
            !strcasecmp(n, "nolauncher") || !strcasecmp(n, "nofarcull") ||
@@ -169,13 +171,15 @@ static int interesting(const char *n) {
  *   install_repair  the user's installer repair (same as holding L+R);
  *   gov_mpbss_broken  not a switch but state: written by the game itself when an mpbss canary
  *                   changed (warband.c mpb_mark_broken), keeps that spill tier off on later boots;
- *   noshadowauto, reartouch, nofarcull, nofastscr, nolordturns  the player's switches (README);
+ *   noshadowauto, reartouch, oxswap, nofarcull, nofastscr, nolordturns, nomeshlod, noocclude, notexswap  the player's
+ *                   switches (README);
  *   the others      turn one of the memory savers off, to find the cause of a reported problem.
  * noloadprof, nohitch and nostrigprof always read as set: measurement-only parts, their tested off path. */
 int port_flag(const char *name) {
     static const char *const asked[] = { "install_repair", "gov_mpbss_broken", "noshadowauto", "reartouch", "nofarcull",
                                          "nofastscr",      "nolordturns",      "noopwidth",    "novisout",  "noskinout",
-                                         "noshadeout",     "nofacekeys",       "nopartypath" };
+                                         "noshadeout",     "nofacekeys",       "nopartypath",  "oxswap",       "nomeshlod", "noocclude",
+                                         "notexswap" };
     for (unsigned i = 0; i < sizeof(asked) / sizeof(asked[0]); i++)
         if (!strcasecmp(name, asked[i])) {
             char p[96];

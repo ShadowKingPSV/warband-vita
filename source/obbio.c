@@ -29,6 +29,8 @@
  *    (patch) exists on the card the card is tried first and the OBB serves only what the card lacks;
  *    if the folder does not exist the card is not asked at all (the earlier default).
  *  - ux0:data/warband/obbfirst: the OBB wins even when only one OBB is usable (obbcard overrides it).
+ *  - languages/ csv files (any language folder under patch/): a file on the card always wins, so a
+ *    community translation only has to be copied to the same path on the card.
  *  - ux0:data/warband/noobb: OBBs not opened (the behaviour before OBB reading).
  *
  * Serving: a FILE from fopencookie whose _file is a virtual fd (VIO_FD_BASE + slot), so the
@@ -821,6 +823,13 @@ static int card_now(const char *path) {
     return k && top_of(k) >= 0;
 }
 
+/* 1 for .../languages/<...>.csv: the texts, where a file on the card wins. Takes the name in the index:
+ * the engine's own spelling of a path can differ (case, slashes). */
+static int lang_csv(const char *path) {
+    size_t n = strlen(path);
+    return n > 4 && !strcasecmp(path + n - 4, ".csv") && strstr(path, "/languages/") != NULL;
+}
+
 enum { RT_CARD, RT_OBB, RT_CARD_THEN_OBB, RT_NONE };
 static int route(const char *path, int *w, const oent **fe, int *kind) {
     *kind = lookup(path, w, fe);
@@ -831,7 +840,7 @@ static int route(const char *path, int *w, const oent **fe, int *kind) {
             p_log("[obb] miss %s\n", path);
         return obbs[*w].card_root ? RT_CARD : RT_NONE;
     }
-    return obb_mode == 2 || !obbs[*w].card_root ? RT_OBB : RT_CARD_THEN_OBB;
+    return !obbs[*w].card_root || (obb_mode == 2 && !(*kind == 1 && lang_csv(obbs[*w].pool + (*fe)->name))) ? RT_OBB : RT_CARD_THEN_OBB;
 }
 
 static void count_open(int w, const oent *fe) {

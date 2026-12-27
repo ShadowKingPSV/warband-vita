@@ -36,6 +36,7 @@
  * critical path.
  */
 #include <stdint.h>
+#include "texswap.h"
 #include "devflag.h" /* release build: switch files */
 #include <string.h>
 #include <stdlib.h>
@@ -112,7 +113,7 @@ enum {
     /* [gth2] Mission::tick parts */
     P_TRIG, P_STRIG, P_RUNAUX, P_MISSILE, P_CLSN, P_MOBJ, P_TICK2, P_TCHAN, P_GROUPS, P_COUNTS, P_FADE,
     /* [gth2] Agent::tick parts */
-    P_MOVE, P_COMBAT, P_MELEE, P_RANGED, P_BLOWS, P_AIINP, P_DYNAM, P_ORDER, P_CHANP, P_AIMERR, P_AIMOVE,
+    P_MOVE, P_COMBAT, P_MELEE, P_RANGED, P_BLOWS, P_AIINP, P_DYNAM, P_ORDER, P_CHANP, P_AIMERR, P_AIMOVE, P_ALARM, P_DECIDE, P_SIMPLE, P_PATH,
     /* [gth3] rglScene::tick */
     P_SCOTHER, P_SETICK, P_PRETICK, P_SKTICK, P_SFD_T, P_SFD_O, P_TAC, P_INSERT, P_GRIDINS, P_PSYS, P_EVALI,
     P_GQUAT, P_SKMT,
@@ -328,6 +329,10 @@ PROBE_T(P_ORDER)
 PROBE_T(P_CHANP)
 PROBE_T(P_AIMERR)
 PROBE_T(P_AIMOVE)
+PROBE_T(P_ALARM)
+PROBE_T(P_DECIDE)
+PROBE_T(P_SIMPLE)
+PROBE_T(P_PATH)
 PROBE_T(P_SETICK)
 PROBE_C4(P_PRETICK)
 PROBE_T(P_INSERT)
@@ -566,6 +571,11 @@ static uint64_t ra_h(W4P) {
     if (memgov_tab_req) /* idle tableau RTs deleted here, on the GL thread (memgov.c) */
         memgov_tab_free_gl();
     c87_glfree_gl(); /* mesh buffers released at G1/G2 (c87.c), before this frame's fill_buffers */
+    texswap_frame();
+#ifndef WARBAND_RELEASE
+    void texswap_check_frame(void);
+    texswap_check_frame();
+#endif
     uint64_t r_ = ra_h_body(W4A);
     if (gov_gl_owner == me) {
         gov_gl_depth = 0;
@@ -607,6 +617,10 @@ static volatile uint32_t rs_cp_us, rs_cp_n, rs_pr_us, rs_pr_n;
 static uint32_t rs_cp_us_last, rs_cp_n_last, rs_pr_us_last, rs_pr_n_last;
 extern volatile uint32_t lz_fb_us, lz_fb_scan_us, lz_fb_n, lz_fb_recs;
 static uint32_t lz_fb_us_last, lz_fb_scan_us_last, lz_fb_n_last, lz_fb_recs_last;
+#ifndef WARBAND_RELEASE
+extern volatile uint32_t lz_hook_us, sunray_us, sunray_n; /* lazymesh.c, scenefast.c */
+static uint32_t lz_hook_us_last, sunray_us_last, sunray_n_last;
+#endif
 static uint64_t (*cprc_o)(W4P);
 static uint64_t cprc_h(W4P) {
     uint32_t t0 = NOW();
@@ -1451,9 +1465,39 @@ static float skf_d2 = 625.0f, skf2_d2 = 3600.0f, aif_d2 = 625.0f, aif2_d2 = 3600
 static volatile uint32_t skf_band[3], skf_would, skf_root, skf_skipn, aif_runs[3], aif_scaled;
 static uint32_t skf_band_last[3], skf_would_last, skf_root_last, skf_skipn_last, aif_runs_last[3], aif_scaled_last;
 
+/* People nobody sees (off: nounseen): in the streets of a town 44 walk about and 12 are drawn. A skeleton that no
+ * rglSkeleton::render was called for in the last two frames, more than 15 m from the player and the camera, gets a new
+ * pose in one frame of 4; its animation goes on in every frame, and its entity moves as always. Bones decide who is
+ * hit, so nothing is left out for 20 s after a blow landed on anybody: battles are as they were. s[0x59] is padding. */
+#define UNSEEN_M 15.0f
+static int uns_on;
+static volatile uint32_t uns_n;
+static uint32_t uns_last, blow_ms;
+static uint64_t (*blow_o)(void *m, void *a, void *b, void *c);
+static uint64_t blow_h(void *m, void *a, void *b, void *c) {
+    blow_ms = NOW() / 1000 | 1;
+    return blow_o(m, a, b, c);
+}
+void pg2_skel_seen(uint8_t *s) { s[0x59] = (uint8_t)sk_frame_no; } /* farcull.c: it is drawn */
+static int unseen(const uint8_t *ent, const uint8_t *s) {
+    if (!uns_on || (uint8_t)(sk_frame_no - s[0x59]) <= 2 || s[0x58] != 1 || !(*(const float *)(s + 0x60) > 0.0f))
+        return 0;
+    if ((((uintptr_t)s >> 4) + sk_frame_no) & 3) {
+        if (blow_ms && NOW() / 1000 - blow_ms < 20000)
+            return 0;
+        float d2 = viewer_d2((const float *)(ent + 0x88));
+        return d2 > UNSEEN_M * UNSEEN_M;
+    }
+    return 0;
+}
+
 /* skelfar (default off): far skeletons update their pose on 1 of k frames (k = 2 beyond D, 4 beyond
  * D2 with skelfar2). Without the files only the counters run (bands use 25/60 m). */
 static uint8_t *far_item(uint8_t *ent, uint8_t *s) {
+    if (unseen(ent, s)) {
+        uns_n++;
+        return (uint8_t *)((uintptr_t)s | 1);
+    }
     const float *o = (const float *)(ent + 0x88);
     float d2 = viewer_d2(o);
     if (d2 < 0.0f)
@@ -2313,6 +2357,12 @@ void perfgame2_patch(void) {
     HP(0x94e94, P_CHANP, 0xE92D4FF0, 0xED2D8B10);   /* handle_channel_progress */
     HP(0x86880, P_AIMERR, 0xE92D4FF0, 0xED2D8B10);  /* handle_aiming_error */
     HP(0x65324, P_AIMOVE, 0xE92D4FF0, 0xED2D8B10);  /* do_ai_movement */
+#ifndef WARBAND_RELEASE
+    HP(0x5b400, P_ALARM, 0xE92D4FF0, 0xE24DD00C);   /* check_alarm */
+    HP(0x55bb4, P_DECIDE, 0xE92D4FF0, 0xED2D8B10);  /* decide_ai_simple_behavior */
+    HP(0x5fe0c, P_SIMPLE, 0xE92D4FF0, 0xED2D8B10);  /* do_ai_simple_behavior */
+    HP(0x5ea50, P_PATH, 0xE92D4FF0, 0xED2D8B10);    /* compute_path */
+#endif
 #endif
     /* rglScene::tick */
 #ifndef WARBAND_RELEASE /* measurement-only probes ([gth2]-[gth4]), not in release */
@@ -2392,6 +2442,7 @@ void perfgame2_patch(void) {
     void pmap_patch(void);
     pmap_patch(); /* perfmap.c: mraymerge, trkfast */
     mapents_patch();
+    entdraw_patch();
 #ifndef WARBAND_RELEASE
     if (!pg2_patch_bl(0x32b384, 0x32dd40, (uintptr_t)&gt_opac))
         sceClibPrintf("[gtick] parts not timed\n");
@@ -2443,6 +2494,11 @@ void perfgame2_patch(void) {
         aif2_d2 = (float)(v * v);
         aif_on = e1 || e2;
         aif2_on = e2;
+    }
+    if (skmt_on && !port_flag("nounseen")) {
+        static const uint32_t ex[2] = { 0xe92d4ff0, 0xed2d8b04 };
+        blow_o = (void *)make_trampoline(so_mod.text_base + 0xfa230, (uintptr_t)&blow_h, ex); /* Mission::register_blow_to_agent */
+        uns_on = blow_o != NULL;
     }
     sceClibPrintf("[c23] skeleton queue during the scene tick %s, from tick2 %s%s; idle particle skip %s%s;"
                   " skelfar %s, aifar %s\n",
@@ -2695,6 +2751,8 @@ static void perfgame2_line7(void) {
             ar[i] = take(&aif_runs[i], &aif_runs_last[i]);
         }
         uint32_t wo = take(&skf_would, &skf_would_last), ro = take(&skf_root, &skf_root_last);
+        uint32_t un = take(&uns_n, &uns_last);
+        len += sceClibSnprintf(b + len, cap - len, " | unseen %s %u.%u/fr", uns_on ? "left out" : "off", un * 10 / f / 10, un * 10 / f % 10);
         uint32_t sn = take(&skf_skipn, &skf_skipn_last), as = take(&aif_scaled, &aif_scaled_last);
         len += sceClibSnprintf(b + len, cap - len,
                                " | skel near/mid/far %u/%u/%u /fr, would skip %u.%u/fr (root moved %u.%u), skelfar %s %u.%u/fr"
@@ -2706,6 +2764,10 @@ static void perfgame2_line7(void) {
                                as * 10 / f % 10);
     }
     len = put_t(b, len, cap, "aimove", P_AIMOVE);
+    len = put_t(b, len, cap, "alarm", P_ALARM);
+    len = put_t(b, len, cap, "decide", P_DECIDE);
+    len = put_t(b, len, cap, "simple", P_SIMPLE);
+    len = put_t(b, len, cap, "path", P_PATH);
     {
         uint32_t pn[4], pi[4];
         for (int i = 0; i < 4; i++) {
@@ -2813,7 +2875,7 @@ void perfgame2_line(unsigned fr, unsigned mtick_excl_us) {
     }
     sceClibSnprintf(b + len, cap - len, "\n");
     sceClibPrintf("%s", b);
-    if (mapents_on) {
+    if (mapents_on || mission_ents_on) {
         uint32_t m[10];
         mapents_stats(m);
         if (m[7] || m[8]) {
@@ -2890,6 +2952,11 @@ void perfgame2_line(unsigned fr, unsigned mtick_excl_us) {
                                pu / g_fr / 1000, (pu / g_fr / 10) % 100, pn * 10 / g_fr / 10, pn * 10 / g_fr % 10,
                                fu / g_fr / 1000, (fu / g_fr / 10) % 100, fn * 10 / g_fr / 10, fn * 10 / g_fr % 10,
                                su / g_fr / 1000, (su / g_fr / 10) % 100, fr2 / g_fr);
+#ifndef WARBAND_RELEASE
+        uint32_t hu = take(&lz_hook_us, &lz_hook_us_last), ru = take(&sunray_us, &sunray_us_last), rn = take(&sunray_n, &sunray_n_last);
+        len += sceClibSnprintf(b + len, cap - len, " whole hook %u.%02u sun ray %u.%02u(%u.%02u)", hu / g_fr / 1000,
+                               (hu / g_fr / 10) % 100, ru / g_fr / 1000, (ru / g_fr / 10) % 100, rn / g_fr, rn * 100 / g_fr % 100);
+#endif
     }
     len += sceClibSnprintf(b + len, cap - len,
                            " | gl: render_all %u.%02u ms/fr (%u calls), starts %u us after display end; game at start"

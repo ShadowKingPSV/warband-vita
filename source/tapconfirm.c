@@ -2,7 +2,7 @@
  * tapconfirm.c - a tap on the front touch screen continues where the engine waits for a click.
  *
  * fndk_controls.cpp counts front-panel taps (one finger, < 350 ms, moved <= 24 px) in
- * fndk_front_taps, only while Options > "Front Touch Screen" is on (see options_patch.c).
+ * fndk_front_taps, only while "Front touch screen" is on (settings screen, launcher.c).
  * rglKeys::tick turns a new count into tap_now for one frame; the first window below that
  * can use it consumes it:
  *
