@@ -141,6 +141,8 @@ static int interesting(const char *n) { /* "no...": the off switches; the others
            !strncasecmp(n, "nopt", 4) || !strcasecmp(n, "nofastl2f") ||
            /* perfgame2.c: map scene re-plot test (nomapreplot), particle fmodf memo (nopsfmod) */
            !strcasecmp(n, "nomapreplot") || !strcasecmp(n, "nopsfmod") ||
+           /* perfgame2.c: second skeleton worker (noskel2), larger bone palette pool in big battles (nopalgrow) */
+           !strcasecmp(n, "noskel2") || !strcasecmp(n, "nopalgrow") ||
            /* perfmap.c: mraymerge (nomapmerge), trkfast (notrkfast); ptick.c: get_visible_parties in C
             * (novisc), get_quad sub-cell index (nogqidx); nativescr.c pcs table in init_ai_calculation
             * (nonativescr_pcsb via the prefix; pcsbchk: test builds run both paths and compare) */

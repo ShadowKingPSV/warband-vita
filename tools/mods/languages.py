@@ -6,6 +6,9 @@ PC mods ship Native's files unchanged too. A translation is looked up by text id
 gave an id a new English text the other languages showed Native's (Gekokujo in Turkish: Edo was
 "Sargoth"). run() takes those lines out; the game then shows the mod's own text.
 
+A line for the player's own troop (trp_player) goes from every language: the game would show it in
+place of the name the player typed.
+
 It also takes out of languages/en the PC lines that would replace the game's gamepad wording
 ("Press left mouse button to continue...").
 """
@@ -23,6 +26,7 @@ PC_INPUT = re.compile(r'\b(mouse|click|(shift|ctrl|control|alt|tab|space|esc\w*|
 
 
 LONG = ('(?:menu|mno)_', 'dlga_')
+PLAYER = {b'trp_player', b'trp_player_pl'}
 
 
 def texts(path, prefix):
@@ -133,6 +137,10 @@ def run(out, nat, game, extra=()):
         for x, folder in extra:
             if x == lang:
                 r['added'][lang] = r['added'].get(lang, 0) + add(root, lang, folder)
+        p = os.path.join(root, lang, 'troops.csv')
+        lines, d = read(p)
+        if PLAYER & set(d):
+            drop(p, lines, PLAYER)
         for csv in ('troops.csv', 'item_kinds.csv'):
             plurals(os.path.join(root, lang, csv))
     for csv in ('ui.csv', 'uimain.csv', 'hints.csv'):

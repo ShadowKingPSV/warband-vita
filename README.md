@@ -2,7 +2,7 @@
 
 ![Platform](https://img.shields.io/badge/platform-PS%20Vita-003791)
 ![Game version](https://img.shields.io/badge/Android-1.071-green)
-![Release](https://img.shields.io/badge/release-v2.0.1-brightgreen)
+![Release](https://img.shields.io/badge/release-v2.0.2-brightgreen)
 
 *Calradia is calling...*
 
@@ -225,7 +225,8 @@ changes it, Start starts the game. It holds what used to need a file in `ux0:dat
 - **Module:** Native, or a PC mod you prepared (see below).
 - **Language:** English, Türkçe, Chinese (Simplified) or Chinese (Traditional).
 - **Confirm button:** Cross, or Circle as on Japanese and other Asian consoles. The two buttons change
-  places in menus only: in battle and on the world map they stay as in the table above.
+  places in menus and on the world map (Circle travels, hold Cross to wait). In battle, and together with SELECT,
+  they stay as in the table above.
 - **High quality textures** (off by default): sharper equipment, trees, shields, grass and sky. Uses about
   7 MB more graphics memory, so towns can slow down late in a long session.
 - **Front touch screen:** on by default.
@@ -259,7 +260,7 @@ The texts of the game are csv files. A file on the card wins over the one in the
 same path, for example `ux0:data/warband/patch/Modules/Native/languages/cns/dialogs.csv` or
 `ux0:data/warband/patch/languages/cns/ui.csv` (`cns` Simplified Chinese, `cnt` Traditional Chinese, `tr`
 Turkish), in UTF-8. Letters the game's font does not have are not shown. The lines that name Vita buttons
-still come from the port.
+still come from the port. Leave `trp_player` out of `troops.csv`: it would replace the name you give your character.
 
 ### PC mods (experimental)
 
@@ -400,7 +401,7 @@ Report problems on the [Issues](https://github.com/ShadowKingPSV/warband-vita/is
 issue form asks for the same things. Please include:
 
 - The port version, your Vita model and firmware. The version is in the `[build]` line of
-  `log.txt` (`version 02.01` means v2.0.1).
+  `log.txt` (`version 02.02` means v2.0.2).
 - Your plugins: the list in `ur0:tai/config.txt` (or `ux0:tai/config.txt` if your Vita uses that
   one).
 - Battle size and any changes you made to `rgl_config.txt`.
@@ -452,6 +453,7 @@ SDK, the libraries, vitaGL with the port's patch, the installer metadata and the
 - **[remixer-dec](https://github.com/remixer-dec)**: engine bug fixes ported from [MNBTool](https://github.com/remixer-dec/MNBTool) (render target leak, random video memory refresh, bone index checks) and help with the long session crash (#5).
 - **[Ater-Solis](https://github.com/Ater-Solis)**: long session crash report with logs (#5).
 - **[AKA2FAKE](https://www.reddit.com/user/AKA2FAKE/)**: Chinese text errors, the party screen crash file, and the idea for the confirm button option.
+- **[megabutcher99637](https://github.com/megabutcher99637-ship-it)**: the GPU crash in big battles, with logs, crash files and tests at several clock speeds (#7).
 - **[Kaays](https://github.com/Kaays)**: [warband_nx](https://github.com/Kaays/warband_nx), the Nintendo Switch port. The settings screen follows its layout and drawing code.
 - **EB Garamond** (Georg Duffner): the font of the settings screen.
 - **DejaVu fonts**: the installer font.
@@ -632,7 +634,7 @@ Oyun başlamadan önce bir ayar ekranı gelir. Yukarı/Aşağı ile satır seçi
 
 - **Modül:** Native ya da hazırladığınız bir PC modu (aşağıya bakın).
 - **Dil:** English, Türkçe, Çince (basitleştirilmiş) ya da Çince (geleneksel).
-- **Onay tuşu:** Çarpı ya da Japon ve diğer Asya konsollarındaki gibi Daire. İki tuş yalnız menülerde yer değiştirir. Savaşta ve dünya haritasında yukarıdaki tablodaki gibi kalır.
+- **Onay tuşu:** Çarpı ya da Japon ve diğer Asya konsollarındaki gibi Daire. İki tuş menülerde ve dünya haritasında yer değiştirir (Daire yola çıkarır, Çarpı basılı tutulunca bekletir). Savaşta ve SELECT ile birlikte basıldığında yukarıdaki tablodaki gibi kalır.
 - **Dünya haritasında hızlandırma:** L + R basılıyken zamanın kaç kat hızlı akacağı: kapalı, 2, 3, 4 (varsayılan), 6 ya da 8 kat.
 - **Yüksek kalite dokular** (varsayılan olarak kapalı): Teçhizat, ağaçlar, kalkanlar, çimenler ve gökyüzü daha net görünür. Yaklaşık 7 MB ek grafik belleği kullanır, bu yüzden uzun bir oturumun sonunda kasabalarda yavaşlama olabilir.
 - **Ön dokunmatik ekran:** Varsayılan olarak açık.
@@ -783,6 +785,7 @@ Kaynak kodu derlemek için Linux (veya WSL) ve VitaSDK'nın **softfp** sürümü
 - **[remixer-dec](https://github.com/remixer-dec):** [MNBTool](https://github.com/remixer-dec/MNBTool)'dan alınan motor düzeltmeleri (render hedefi sızıntısı, rastgele video belleği yenileme, kemik indeksi kontrolleri) ve uzun oturum çökmesinde yardım (#5).
 - **[Ater-Solis](https://github.com/Ater-Solis):** Uzun oturum çökmesini loglarla bildirdi (#5).
 - **[AKA2FAKE](https://www.reddit.com/user/AKA2FAKE/):** Çince yazı hataları, parti ekranı çökmesinin dosyası ve onay tuşu fikri.
+- **[megabutcher99637](https://github.com/megabutcher99637-ship-it):** Büyük savaşlardaki GPU çökmesini loglar, çökme dosyaları ve farklı hız denemeleriyle bildirdi (#7).
 - **[Kaays](https://github.com/Kaays):** Nintendo Switch portu [warband_nx](https://github.com/Kaays/warband_nx). Ayarlar ekranı onun düzenini ve çizim kodunu izliyor.
 - **EB Garamond** (Georg Duffner): Ayarlar ekranında kullanılan yazı tipi.
 - **DejaVu fonts:** Kurulum ekranında kullanılan yazı tipi.

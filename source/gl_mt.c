@@ -1403,6 +1403,7 @@ static void go_fast(SceUID tid) {
 #ifndef WARBAND_RELEASE
 /* vitaGL counters (patches/vitagl.patch); weak so an unpatched vitaGL still links */
 extern uint32_t vgl_stat_unif_bytes __attribute__((weak));
+extern uint32_t vgl_stat_unif_lost __attribute__((weak)), vgl_stat_unif_chunks __attribute__((weak));
 extern uint32_t vgl_stat_frag_rebuilds __attribute__((weak));
 static uint32_t last_unif_bytes, last_rebuilds, unif_max_frame, unif_sum, rebuild_sum;
 #endif
@@ -1502,7 +1503,7 @@ void gl_mt_perf_line(unsigned frames, unsigned gl_cpu_us) {
 #define PF(x) ((x) / frames / 1000), (((x) / frames / 100) % 10) /* ms per frame, one decimal */
     sceClibPrintf("[glt] ms/frame: draw %u.%u (%u/fr, %u us each) unif %u.%u (%u sent %u skipped/fr) "
                   "state %u.%u (%u sent %u skipped/fr) misc %u.%u (%u/fr) xfer %u.%u (%u) | gl thread cpu %u.%u, outside GL %u.%u | "
-                  "calls/draw %u sent %u skipped | vgl unif %u KB/fr max %u KB, fprog rebuild %u/fr | lock %u\n",
+                  "calls/draw %u sent %u skipped | vgl unif %u KB/fr max %u KB (%u more chunks, %u lost), fprog rebuild %u/fr | lock %u\n",
                   PF(t[GLT_DRAW]), draws / frames, draws ? t[GLT_DRAW] / draws : 0,
                   PF(t[GLT_UNIF]), glt[GLT_UNIF].calls / frames, glt[GLT_UNIF].skips / frames,
                   PF(t[GLT_STATE]), glt[GLT_STATE].calls / frames, glt[GLT_STATE].skips / frames,
@@ -1510,7 +1511,8 @@ void gl_mt_perf_line(unsigned frames, unsigned gl_cpu_us) {
                   PF(xfer_us), xfer_win,
                   PF(gl_cpu_us), PF(out),
                   draws ? calls / draws : 0, draws ? skips / draws : 0,
-                  unif_sum / frames / 1024, unif_max_frame / 1024, rebuild_sum / frames,
+                  unif_sum / frames / 1024, unif_max_frame / 1024, &vgl_stat_unif_chunks ? vgl_stat_unif_chunks : 0,
+                  &vgl_stat_unif_lost ? vgl_stat_unif_lost : 0, rebuild_sum / frames,
                   slow_calls);
 #undef PF
     memset(glt, 0, sizeof(glt));

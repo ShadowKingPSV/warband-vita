@@ -1,5 +1,16 @@
 # Changelog
 
+## v2.0.2
+
+Install the new `warband.vpk` over your current version with VitaShell. Your game data and saves stay.
+
+- Fixed: the GPU crash in the first seconds of big battles, for example 53 vs 53 in Custom Battle, which switched the console off. The game writes the pose of every soldier into memory the GPU reads, and with many soldiers it wrote over poses that were still being read. Each frame has its own memory now. Thanks to megabutcher99637-ship-it for the report, the logs and the crash files ([#7](https://github.com/ShadowKingPSV/warband-vita/issues/7)).
+- Fixed: in big battles, after playing for a while, hats, bodies, faces and even menu texts could vanish. The graphics memory was full: 26 MB of it had been set aside for a purpose the game does not use, and now holds models. This helps every scene.
+- Big battles run a little faster (73 vs 71 in Custom Battle: about 14.5 to 15.5 fps instead of 13.5 to 14.5): the poses of the soldiers are computed on one more core, and more of them are kept for drawing.
+- Mods: before a battle on wooded ground the game makes room when memory is short. Forests take up to 40 MB more than open fields.
+- Confirm button on Circle: it now counts on the world map too. Circle travels, enters towns and opens the bar at the bottom, holding Cross waits. Battle stays the same (asked for by AKA2FAKE).
+- Turkish translation of Gekokujo: the game showed "Oyuncu" in place of the name you typed. The mod tool now leaves the player's name out of every translation.
+
 ## v2.0.1
 
 Install the new `warband.vpk` over your current version with VitaShell. Your game data and saves stay.

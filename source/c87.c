@@ -65,7 +65,7 @@ int lazymesh_evicted_sizes(uint8_t *mesh, uint32_t sz[3]); /* lazymesh.c */
 int lazymesh_dtor_hooked(void);
 int gl_mt_enter_slow(const char *fn);
 void gl_mt_leave_slow(void);
-int c87_lend_room(size_t size);                          /* warband.c: would the lend serve this now? */
+int c87_lend_room(size_t size, int prio);                          /* warband.c: would the lend serve this now? */
 
 int c87_acct_on, c87_glfree_on, c87_retry_on, c87_lendprio_on, c87_lendwide_on, c87_tablow_on, c87_extgate_on,
     c87_lendwhy_on;
@@ -284,7 +284,7 @@ uint32_t c87_fb_before(uint8_t *rend, const unsigned *count) {
         size_t need = (size_t)e->size + (256u << 10);
         if (pool_max >= need)
             pool_max -= e->size;
-        else if (!c87_lend_room(e->size))
+        else if (!c87_lend_room(e->size, c87_lendprio_on && mesh_is_prio(e->m)))
             continue;
         e->m[dirty_off(e->kind)] = 1; /* the next fill_buffers that draws it asks vitaGL again */
         e->pend = 1;
@@ -635,6 +635,17 @@ uint32_t c87_buf_idle(uint32_t id, uint32_t keep_since) {
 }
 void c87_retry_soon(void) { rt_hurry = 1; }
 unsigned c87_waiting(void) { return rt_n; }
+/* those of them that still wait for room: not the ones asked again, whose mesh may be out of sight by now */
+unsigned c87_no_room(void) {
+    unsigned n = 0;
+    if (!c87_retry_on || !rt_n)
+        return 0;
+    sceKernelLockLwMutex(&rt_mtx, 1, NULL);
+    for (unsigned i = 0; i < rt_n; i++)
+        n += !rt[i].pend;
+    sceKernelUnlockLwMutex(&rt_mtx, 1);
+    return n;
+}
 
 /* memgov.c, while a scene is played */
 int c87_glfree_mission(uint32_t keep_since, uint32_t want, char *out, unsigned cap) {
@@ -649,7 +660,44 @@ int c87_glfree_mission(uint32_t keep_since, uint32_t want, char *out, unsigned c
 /* ================================ A: texture census (GL owner thread) =========================== */
 volatile uint32_t c87_tex_kb, c87_rt_kb, c87_texout_kb, c87_tex_n, c87_rtn, c87_fbdepth_kb, c87_tex_stamp;
 void vglAcctTextures(uint32_t *tex, uint32_t *rt, uint32_t *out, uint32_t *n_tex, uint32_t *n_rt, uint32_t *fb_depth);
+#ifndef WARBAND_RELEASE
+/* Test: a long session's full pools, from the first minute. noc87_testhog: in a mission vitaGL's pools are left with
+ * 1 MB and 7 MB are borrowed. */
+extern void *(*vgl_ext_alloc_cb)(size_t size, int for_gpu);
+extern int (*vgl_ext_free_cb)(void *p);
+static void test_hog(void) {
+    static void *hog[128], *lent[7];
+    static int on = -1, n;
+    if (on < 0)
+        on = port_flag("noc87_testhog");
+    if (!on || port_in_setup)
+        return;
+    if (!memgov_in_mission) {
+        while (n)
+            vglFree(hog[--n]);
+        for (int i = 0; i < 7; i++)
+            if (lent[i]) {
+                vgl_ext_free_cb(lent[i]);
+                lent[i] = NULL;
+            }
+        return;
+    }
+    if (n)
+        return;
+    static const vglMemType ty[3] = { VGL_MEM_VRAM, VGL_MEM_RAM, VGL_MEM_PHYCONT };
+    for (int i = 0; i < 3; i++)
+        while (n < 128 && vglMemFree(ty[i]) > (size_t)((512 + 340) << 10) && (hog[n] = vglAlloc(512 << 10, ty[i])))
+            n++;
+    int l = 0;
+    for (int i = 0; i < 7; i++)
+        l += vgl_ext_alloc_cb && (lent[i] || (lent[i] = vgl_ext_alloc_cb((1u << 20) - 64, 1)));
+    sceClibPrintf("[c87] test: %d KB of vitaGL's pools and %d MB of the lend taken\n", n * 512, l);
+}
+#else
+#define test_hog() ((void)0)
+#endif
 void c87_tex_census(void) { /* perf_tick (presenting thread, after the swap) */
+    test_hog();
     if (!c87_acct_on || !gl_mt_enter_slow(__func__))
         return;
     uint32_t t, r, o, nt, nr, d;

@@ -15,7 +15,7 @@ set(VITA_APP_NAME "Mount & Blade: Warband")
 set(VITA_TITLEID "MBWB00001")
 set(VITA_VPKNAME "warband")
 set(VITA_VERSION "00.01")
-set(PORT_VERSION "2.0.1")   # shown in the in-game Credits
+set(PORT_VERSION "2.0.2")   # shown in the in-game Credits
 add_compile_definitions(PORT_VERSION="${PORT_VERSION}")
 set(VITA_MKSFOEX_FLAGS "-d ATTRIBUTE2=12")
 
@@ -28,7 +28,7 @@ option(RELEASE "Release build: no test hooks" OFF)
 # Release code with the remote control left in, to try the release paths from a PC. Never publish it.
 option(RELEASE_REMOTE "RELEASE plus shot/press/quit.req" OFF)
 if (RELEASE)
-  set(VITA_VERSION "02.01")
+  set(VITA_VERSION "02.02")
 endif()
 
 # Optional: used for "send" and "dump" targets

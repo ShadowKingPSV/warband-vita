@@ -272,9 +272,9 @@ static void remote_press(void) {
             sceKernelDelayThread(200 * 1000);
             continue;
         }
-        if (!strcmp(t, "pwait")) { /* Circle twice quickly: time keeps running on the map */
+        if (!strcmp(t, "pwait") || !strcmp(t, "pxwait")) { /* Circle (Cross) twice quickly: time keeps running on the map */
             for (int i = 0; i < 2; i++) {
-                fndk_injected_phys = SCE_CTRL_CIRCLE;
+                fndk_injected_phys = t[1] == 'x' ? SCE_CTRL_CROSS : SCE_CTRL_CIRCLE;
                 sceKernelDelayThread(100 * 1000);
                 fndk_injected_phys = 0;
                 sceKernelDelayThread(100 * 1000);
@@ -472,11 +472,11 @@ int main() {
         extern volatile int fndk_rear_touch;
         fndk_rear_touch = port_flag("reartouch");
         sceClibPrintf("[reartouch] %s\n", fndk_rear_touch ? "on" : "off");
-        /* Circle confirms in menus (fndk_controls.cpp): only with ux0:data/warband/oxswap. */
+        /* Circle confirms in menus and on the world map (fndk_controls.cpp): only with ux0:data/warband/oxswap. */
         extern volatile int fndk_ox_swap;
         fndk_ox_swap = port_flag("oxswap");
         if (fndk_ox_swap)
-            sceClibPrintf("[oxswap] on: Circle confirms in menus\n");
+            sceClibPrintf("[oxswap] on: Circle confirms in menus and on the map\n");
         /* SELECT cheats follow rgl_config.cheat_mode (+0xC4, Options "Cheats"; cheat.c). */
         int cheat_init(uintptr_t cfg);
         cheat_init(cfg);

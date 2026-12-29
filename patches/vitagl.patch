@@ -2330,7 +2330,7 @@ index fed8e34..e71253d 100644
 +	*fb_depth = d;
 +}
 diff --git a/source/gxm.c b/source/gxm.c
-index b6d2671..f845adf 100644
+index b6d2671..8137e94 100644
 --- a/source/gxm.c
 +++ b/source/gxm.c
 @@ -358,6 +358,18 @@ GLboolean start_shader_compiler(void) {
@@ -2377,11 +2377,29 @@ index b6d2671..f845adf 100644
  #ifdef HAVE_SHARED_RENDERTARGETS
  			render_target *fbo_rt = (render_target *)active_write_fb->target;
  #ifdef RECYCLE_RENDERTARGETS
+@@ -870,6 +881,9 @@ void vglSwapBuffers(GLboolean has_commondialog) {
+ 		vgl_log("%s:%d Circular pool overrun on frame %u (Total of %u bytes). This can cause performance issues. Consider increasing its size with vglSetCircularPoolSize.\n", __FILE__, __LINE__, vgl_framecount - 1, circular_data_pool_ptr[vgl_circular_idx] - circular_data_pool_limit[vgl_circular_idx]);
+ 	}
+ #endif
++	if (vgl_scratch_frame > vgl_scratch_peak)
++		vgl_scratch_peak = vgl_scratch_frame;
++	vgl_scratch_frame = 0;
+ 	vgl_circular_idx = vgl_framecount % gxm_display_buffer_count;
+ 	circular_data_pool_ptr[vgl_circular_idx] = circular_data_pool[vgl_circular_idx];
+ #endif
 diff --git a/source/shared.h b/source/shared.h
-index 0f6a3d2..6855b58 100644
+index 0f6a3d2..192b4ce 100644
 --- a/source/shared.h
 +++ b/source/shared.h
-@@ -310,6 +310,7 @@ extern int NEW_DISPLAY_HEIGHT; // Requested new display height in pixels
+@@ -105,6 +105,7 @@ extern uint8_t *circular_data_pool[DISPLAY_MAX_BUFFER_COUNT];
+ extern uint8_t *circular_data_pool_ptr[DISPLAY_MAX_BUFFER_COUNT];
+ extern uint8_t *circular_data_pool_limit[DISPLAY_MAX_BUFFER_COUNT];
+ extern int vgl_circular_idx;
++extern volatile uint32_t vgl_scratch_frame, vgl_scratch_peak, vgl_scratch_over_n, vgl_scratch_over_kb;
+ #ifdef HAVE_DEBUG_INTERFACE
+ extern uint32_t vgl_circular_pool_frame_peak;
+ extern uint32_t vgl_circular_pool_global_peak;
+@@ -310,6 +311,7 @@ extern int NEW_DISPLAY_HEIGHT; // Requested new display height in pixels
  #ifdef HAVE_SHADER_CACHE
  #define SHADER_CACHE_MAGIC 5
  extern char vgl_shader_cache_path[256];
@@ -2389,7 +2407,7 @@ index 0f6a3d2..6855b58 100644
  #endif
  
  extern GLboolean prim_is_non_native; // Flag for when a primitive not supported natively by sceGxm is used
-@@ -685,6 +686,8 @@ typedef struct {
+@@ -685,6 +687,8 @@ typedef struct {
  	GLboolean scratch;
  #endif
  	GLboolean mapped;
@@ -2398,7 +2416,7 @@ index 0f6a3d2..6855b58 100644
  } vbo;
  
  // VAO struct
-@@ -1240,6 +1243,7 @@ void init_display_depth_stencil_surfaces(void); // Creates depth and stencil sur
+@@ -1240,6 +1244,7 @@ void init_display_depth_stencil_surfaces(void); // Creates depth and stencil sur
  void start_shader_patcher(void); // Creates a shader patcher instance
  void scene_reset(void); // Resets drawing scene if required
  GLboolean start_shader_compiler(void); // Starts a shader compiler instance
@@ -2406,7 +2424,7 @@ index 0f6a3d2..6855b58 100644
  
  /* framebuffers.c */
  uint32_t get_alpha_channel_size(SceGxmColorFormat type); // Get alpha channel size in bits
-@@ -1271,6 +1275,13 @@ float *reserve_attrib_pool(uint8_t count);
+@@ -1271,6 +1276,13 @@ float *reserve_attrib_pool(uint8_t count);
  void _vglDrawObjects_CustomShadersIMPL(); // vglDrawObjects implementation for rendering with custom shaders
  GLboolean _glDrawElements_CustomShadersIMPL(uint16_t *idx_buf, GLsizei count, uint32_t top_idx, uint32_t base_idx, GLboolean is_short); // glDrawElements implementation for rendering with custom shaders
  GLboolean _glDrawArrays_CustomShadersIMPL(GLint first, GLsizei count, GLboolean instanced); // glDrawArrays implementation for rendering with custom shaders
@@ -2420,7 +2438,7 @@ index 0f6a3d2..6855b58 100644
  void _glMultiDrawArrays_CustomShadersIMPL(SceGxmPrimitiveType gxm_p, uint16_t *idx_buf, const GLint *first, const GLsizei *count, GLint lowest, GLsizei highest, GLsizei drawcount); // glMultiDrawArrays implementation for rendering with custom shaders
  
  /* ffp.c */
-@@ -1336,6 +1347,9 @@ static inline __attribute__((always_inline)) uint32_t get_color_from_texture(Sce
+@@ -1336,6 +1348,9 @@ static inline __attribute__((always_inline)) uint32_t get_color_from_texture(Sce
  	switch (type) {
  	case SCE_GXM_TEXTURE_FORMAT_U8_R:
  		return SCE_GXM_COLOR_FORMAT_U8_R;
@@ -2542,7 +2560,7 @@ index 37e36b1..2244caf 100644
 +	}
 +}
 diff --git a/source/utils/gpu_utils.c b/source/utils/gpu_utils.c
-index 1e83d34..01027d2 100644
+index 1e83d34..6e2aff2 100644
 --- a/source/utils/gpu_utils.c
 +++ b/source/utils/gpu_utils.c
 @@ -52,6 +52,48 @@ uint8_t use_vram_for_usse = GL_FALSE;
@@ -2634,7 +2652,19 @@ index 1e83d34..01027d2 100644
  	}
  	return res;
  }
-@@ -170,6 +227,9 @@ void *gpu_alloc_mapped_aligned_for_cpu(size_t alignment, size_t size) {
+@@ -158,6 +215,11 @@ static inline __attribute__((always_inline)) uint32_t vgl_cache_old_textures(siz
+ }
+ #endif
+ 
++// Warband port: no forced garbage collection, for memory asked in the middle of a draw
++void *gpu_alloc_mapped_no_drain(size_t size) {
++	return gpu_alloc_mapped_aligned_for_cpu_inner(MEM_ALIGNMENT, size);
++}
++
+ void *gpu_alloc_mapped_aligned_for_cpu(size_t alignment, size_t size) {
+ 	void *res = gpu_alloc_mapped_aligned_for_cpu_inner(alignment, size);
+ 	if (res) {
+@@ -170,18 +232,23 @@ void *gpu_alloc_mapped_aligned_for_cpu(size_t alignment, size_t size) {
  	}
  #endif
  
@@ -2644,7 +2674,13 @@ index 1e83d34..01027d2 100644
  	// Attempt to force garbage collector in order to try to free some mem in an unsafe way
  #ifdef LOG_ERRORS
  	vgl_log("%s:%d gpu_alloc_mapped_aligned_for_cpu failed with a requested size of %u bytes, attempting to forcefully free required memory.\n", __FILE__, __LINE__, size);
-@@ -182,6 +242,7 @@ void *gpu_alloc_mapped_aligned_for_cpu(size_t alignment, size_t size) {
+ #endif
+ 
+ 	// Draining garbage collector and attempting to allocate the memory again
++	sceGxmTransferFinish(); // Warband port: glFinish waits for scenes only, a texture copy may still read its source
+ 	glFinish();
+ #ifndef HAVE_GC_ON_FINISH
+ 	// glFinish already calls drain_garbage_collector internally with HAVE_GC_ON_FINISH
  	drain_garbage_collector();
  #endif
  	res = gpu_alloc_mapped_aligned_for_cpu_inner(alignment, size);
@@ -2652,7 +2688,7 @@ index 1e83d34..01027d2 100644
  
  #ifdef LOG_ERRORS
  	if (!res) {
-@@ -206,23 +267,27 @@ void *gpu_alloc_mapped_aligned_for_gpu(size_t alignment, size_t size) {
+@@ -206,23 +273,28 @@ void *gpu_alloc_mapped_aligned_for_gpu(size_t alignment, size_t size) {
  	}
  #endif
  
@@ -2667,6 +2703,7 @@ index 1e83d34..01027d2 100644
 +
  	// Draining garbage collector and attempting to allocate the memory again
  	if (is_gxm_state_safe) {
++		sceGxmTransferFinish(); // Warband port: glFinish waits for scenes only, a texture copy may still read its source
  		glFinish();
  #ifndef HAVE_GC_ON_FINISH
  		// glFinish already calls drain_garbage_collector internally with HAVE_GC_ON_FINISH
@@ -2683,7 +2720,7 @@ index 1e83d34..01027d2 100644
  
  #ifdef LOG_ERRORS
  	if (!res) {
-@@ -246,6 +311,8 @@ void *gpu_vertex_usse_alloc_mapped(size_t size, unsigned int *usse_offset) {
+@@ -246,6 +318,8 @@ void *gpu_vertex_usse_alloc_mapped(size_t size, unsigned int *usse_offset) {
  
  	// Mapping memblock into sceGxm as vertex USSE memory
  	sceGxmMapVertexUsseMemory(addr, size, usse_offset);
@@ -2692,7 +2729,7 @@ index 1e83d34..01027d2 100644
  
  	// Returning memblock starting address
  	return addr;
-@@ -254,6 +321,8 @@ void *gpu_vertex_usse_alloc_mapped(size_t size, unsigned int *usse_offset) {
+@@ -254,6 +328,8 @@ void *gpu_vertex_usse_alloc_mapped(size_t size, unsigned int *usse_offset) {
  void gpu_vertex_usse_free_mapped(void *addr) {
  	// Unmapping memblock from sceGxm as vertex USSE memory
  	sceGxmUnmapVertexUsseMemory(addr);
@@ -2701,7 +2738,7 @@ index 1e83d34..01027d2 100644
  
  	// Deallocating memblock
  	vgl_free(addr);
-@@ -270,6 +339,8 @@ void *gpu_fragment_usse_alloc_mapped(size_t size, unsigned int *usse_offset) {
+@@ -270,6 +346,8 @@ void *gpu_fragment_usse_alloc_mapped(size_t size, unsigned int *usse_offset) {
  
  	// Mapping memblock into sceGxm as fragment USSE memory
  	sceGxmMapFragmentUsseMemory(addr, size, usse_offset);
@@ -2710,7 +2747,7 @@ index 1e83d34..01027d2 100644
  
  	// Returning memblock starting address
  	return addr;
-@@ -278,6 +349,8 @@ void *gpu_fragment_usse_alloc_mapped(size_t size, unsigned int *usse_offset) {
+@@ -278,6 +356,8 @@ void *gpu_fragment_usse_alloc_mapped(size_t size, unsigned int *usse_offset) {
  void gpu_fragment_usse_free_mapped(void *addr) {
  	// Unmapping memblock from sceGxm as fragment USSE memory
  	sceGxmUnmapFragmentUsseMemory(addr);
@@ -2719,7 +2756,28 @@ index 1e83d34..01027d2 100644
  
  	// Deallocating memblock
  	vgl_free(addr);
-@@ -599,7 +672,7 @@ void gpu_alloc_compressed_cube_texture(uint32_t w, uint32_t h, SceGxmTextureForm
+@@ -420,6 +500,20 @@ void gpu_alloc_texture(uint32_t w, uint32_t h, SceGxmTextureFormat format, const
+ #ifdef HAVE_TEX_CACHE
+ 		mark_as_cacheable(tex)
+ #endif
++	} else {
++		// Warband port: no storage. gxm_tex of a reused slot still points at freed memory and a render target
++		// would draw there: the zeroed stand-in instead, as in gpu_alloc_compressed_texture.
++		vgl_oom_events++;
++		vgl_error = GL_OUT_OF_MEMORY;
++		tex->data = NULL;
++		tex->palette_data = NULL;
++		tex->mip_count = 1;
++		if (vgl_oom_dummy) {
++			vglInitLinearTexture(&tex->gxm_tex, (uint8_t *)vgl_oom_dummy + VGL_OOM_DUMMY_SIZE - 16 * 1024, format, 8, 8, 1);
++			tex->status = TEX_VALID;
++		} else {
++			tex->status = TEX_UNINITIALIZED;
++		}
+ 	}
+ }
+ 
+@@ -599,7 +693,7 @@ void gpu_alloc_compressed_cube_texture(uint32_t w, uint32_t h, SceGxmTextureForm
  				case SCE_GXM_TEXTURE_FORMAT_UBC2_ABGR:
  				case SCE_GXM_TEXTURE_FORMAT_UBC3_ABGR:
  				case SCE_GXM_TEXTURE_FORMAT_UBC5_GR:
@@ -2728,7 +2786,7 @@ index 1e83d34..01027d2 100644
  #ifdef TEXTURE_UPLOADS_SPEEDHACK
  						void *mapped_src = data;
  #else
-@@ -617,7 +690,7 @@ void gpu_alloc_compressed_cube_texture(uint32_t w, uint32_t h, SceGxmTextureForm
+@@ -617,7 +711,7 @@ void gpu_alloc_compressed_cube_texture(uint32_t w, uint32_t h, SceGxmTextureForm
  					SwizzleTexDataETC1((uint8_t *)mip_data, (uint8_t *)data, 0, 0, ALIGNBLOCK(w, 4), ALIGNBLOCK(h, 4), ALIGNBLOCK(w, 4), ALIGNBLOCK(MIN(aligned_width, aligned_height), 4));
  					break;
  				case SCE_GXM_TEXTURE_FORMAT_PVRTII2BPP_ABGR:
@@ -2737,7 +2795,7 @@ index 1e83d34..01027d2 100644
  #ifdef TEXTURE_UPLOADS_SPEEDHACK
  						void *mapped_src = data;
  #else
-@@ -632,7 +705,7 @@ void gpu_alloc_compressed_cube_texture(uint32_t w, uint32_t h, SceGxmTextureForm
+@@ -632,7 +726,7 @@ void gpu_alloc_compressed_cube_texture(uint32_t w, uint32_t h, SceGxmTextureForm
  					}
  					break;
  				default:
@@ -2746,7 +2804,7 @@ index 1e83d34..01027d2 100644
  #ifdef TEXTURE_UPLOADS_SPEEDHACK
  						void *mapped_src = data;
  #else
-@@ -670,9 +743,16 @@ void gpu_alloc_compressed_cube_texture(uint32_t w, uint32_t h, SceGxmTextureForm
+@@ -670,9 +764,16 @@ void gpu_alloc_compressed_cube_texture(uint32_t w, uint32_t h, SceGxmTextureForm
  void gpu_alloc_compressed_texture(int32_t mip_level, uint32_t w, uint32_t h, SceGxmTextureFormat format, uint32_t image_size, const void *data, texture *tex, uint8_t src_bpp, GLboolean uncompressed) {
  	// If there's already a texture in passed texture object we first dealloc it
  	if (tex->status == TEX_VALID && !mip_level) {
@@ -2763,7 +2821,7 @@ index 1e83d34..01027d2 100644
  	// Calculating swizzled compressed texture size on memory
  	if (!image_size) {
  		image_size = gpu_get_compressed_mip_size(mip_level, w, h, format);
-@@ -707,10 +787,21 @@ void gpu_alloc_compressed_texture(int32_t mip_level, uint32_t w, uint32_t h, Sce
+@@ -707,10 +808,21 @@ void gpu_alloc_compressed_texture(int32_t mip_level, uint32_t w, uint32_t h, Sce
  		if (mip_count >= mip_level) {
  			texture_data = tex->data;
  		} else {
@@ -2785,7 +2843,7 @@ index 1e83d34..01027d2 100644
  				const int old_data_size = gpu_get_compressed_mipchain_size(mip_count, aligned_max_width, aligned_max_height, format);
  				vgl_memcpy(texture_data, tex->data, old_data_size);
  				gpu_free_texture_data(tex);
-@@ -746,7 +837,7 @@ void gpu_alloc_compressed_texture(int32_t mip_level, uint32_t w, uint32_t h, Sce
+@@ -746,7 +858,7 @@ void gpu_alloc_compressed_texture(int32_t mip_level, uint32_t w, uint32_t h, Sce
  				case SCE_GXM_TEXTURE_FORMAT_UBC2_ABGR:
  				case SCE_GXM_TEXTURE_FORMAT_UBC3_ABGR:
  				case SCE_GXM_TEXTURE_FORMAT_UBC5_GR:
@@ -2794,7 +2852,7 @@ index 1e83d34..01027d2 100644
  #ifdef TEXTURE_UPLOADS_SPEEDHACK
  						void *mapped_src = data;
  #else
-@@ -764,7 +855,7 @@ void gpu_alloc_compressed_texture(int32_t mip_level, uint32_t w, uint32_t h, Sce
+@@ -764,7 +876,7 @@ void gpu_alloc_compressed_texture(int32_t mip_level, uint32_t w, uint32_t h, Sce
  					SwizzleTexDataETC1((uint8_t *)mip_data, (uint8_t *)data, 0, 0, ALIGNBLOCK(w, 4), ALIGNBLOCK(h, 4), ALIGNBLOCK(w, 4), ALIGNBLOCK(MIN(aligned_width, aligned_height), 4));
  					break;
  				case SCE_GXM_TEXTURE_FORMAT_PVRTII2BPP_ABGR:
@@ -2803,7 +2861,7 @@ index 1e83d34..01027d2 100644
  #ifdef TEXTURE_UPLOADS_SPEEDHACK
  						void *mapped_src = data;
  #else
-@@ -779,7 +870,7 @@ void gpu_alloc_compressed_texture(int32_t mip_level, uint32_t w, uint32_t h, Sce
+@@ -779,7 +891,7 @@ void gpu_alloc_compressed_texture(int32_t mip_level, uint32_t w, uint32_t h, Sce
  					}
  					break;
  				default:
@@ -2812,7 +2870,7 @@ index 1e83d34..01027d2 100644
  #ifdef TEXTURE_UPLOADS_SPEEDHACK
  						void *mapped_src = data;
  #else
-@@ -811,10 +902,33 @@ void gpu_alloc_compressed_texture(int32_t mip_level, uint32_t w, uint32_t h, Sce
+@@ -811,10 +923,33 @@ void gpu_alloc_compressed_texture(int32_t mip_level, uint32_t w, uint32_t h, Sce
  #ifdef HAVE_TEX_CACHE
  		mark_as_cacheable(tex)
  #endif
@@ -2846,7 +2904,7 @@ index 1e83d34..01027d2 100644
  	// Getting current mipmap count in passed texture
  	int count = tex->mip_count - 1;
  
-@@ -861,10 +975,18 @@ void gpu_alloc_mipmaps(int level, texture *tex) {
+@@ -861,10 +996,18 @@ void gpu_alloc_mipmaps(int level, texture *tex) {
  		SceGxmTransferFormat fmt = tex_format_to_transfer(format);
  
  		// Reallocating texture with full mipchain size
@@ -2866,7 +2924,7 @@ index 1e83d34..01027d2 100644
  			gpu_free_texture_data(tex);
  		}
 diff --git a/source/utils/gpu_utils.h b/source/utils/gpu_utils.h
-index 8abf57b..eb90518 100644
+index 8abf57b..bbfca4c 100644
 --- a/source/utils/gpu_utils.h
 +++ b/source/utils/gpu_utils.h
 @@ -26,6 +26,7 @@
@@ -2877,7 +2935,15 @@ index 8abf57b..eb90518 100644
  
  uint8_t *vgl_reserve_data_pool(uint32_t size);
  extern uint32_t vgl_framecount; // Current frame number since application started
-@@ -180,23 +181,33 @@ static inline __attribute__((always_inline)) void gpu_free_texture_data(texture
+@@ -37,6 +38,7 @@ extern uint32_t vgl_framecount; // Current frame number since application starte
+ // Alloc a generic memblock into sceGxm mapped memory with alignment
+ void *gpu_alloc_mapped_aligned_for_cpu(size_t alignment, size_t size);
+ void *gpu_alloc_mapped_aligned_for_gpu(size_t alignment, size_t size);
++void *gpu_alloc_mapped_no_drain(size_t size);
+ 
+ // Alloc a generic memblock into sceGxm mapped memory
+ static inline __attribute__((always_inline)) void *gpu_alloc_mapped_for_gpu(size_t size) {
+@@ -180,23 +182,33 @@ static inline __attribute__((always_inline)) void gpu_free_texture_data(texture
  		}
  #endif
  #ifndef TEXTURES_SPEEDHACK
@@ -2916,21 +2982,166 @@ index 8abf57b..eb90518 100644
  		tex->palette_data = NULL;
  	}
 diff --git a/source/utils/gxm_utils.c b/source/utils/gxm_utils.c
-index b667a6f..185c2c9 100644
+index b667a6f..fe60811 100644
 --- a/source/utils/gxm_utils.c
 +++ b/source/utils/gxm_utils.c
-@@ -250,8 +250,11 @@ void vglSetupUniformCircularPool() {
+@@ -29,12 +29,11 @@
+ #define XXH_memset sceClibMemset
+ #include "xxhash_utils.h"
+ 
+-#define UNIFORM_CIRCULAR_POOL_SIZE (2 * 1024 * 1024)
+ 
+ void *vgl_def_frag_buf = NULL;
+ void *vgl_def_vert_buf = NULL;
+-static uint8_t *unif_pool = NULL;
+-static uint32_t unif_idx = 0;
++void *vgl_unif_zero = NULL;
++void *vgl_unif_dump = NULL;
+ 
+ #define VERTEX_PROGRAM_CACHE_WAYS 4
+ #define VERTEX_PROGRAM_CACHE_SETS 64
+@@ -244,28 +243,91 @@ void vglVertexProgramCacheInvalidate(SceGxmShaderPatcherId id) {
+ 	sceGxmShaderPatcherForceUnregisterProgram(gxm_shader_patcher, id);
+ }
+ 
++// Warband port: memory for the default uniform buffers, one set of chunks per frame in flight. It was a 2 MB ring that started
++// over without looking at the GPU: a battle with 106 soldiers writes 0.7 MB a frame and 1.7 MB in its first one, so bone matrices
++// were written over while the vertex cores read them, and the GPU hung. A set is written again when its frame has left the
++// display queue (as the circular pool in vgl.c). More chunks are taken when a frame needs them and go back after a while unused;
++// they stay out of the garbage collector, a forced drain in the middle of a frame would free what its draws still read.
++#define UNIF_CHUNK_SIZE (256 * 1024)
++#define UNIF_BASE_CHUNKS 4 // Per frame, allocated at start
++#define UNIF_MAX_CHUNKS 48
++#define UNIF_KEEP_TURNS 200 // Turns of its set a chunk may stay unused
++
++static uint8_t *unif_chunk[DISPLAY_MAX_BUFFER_COUNT][UNIF_MAX_CHUNKS];
++static uint8_t unif_idle[DISPLAY_MAX_BUFFER_COUNT][UNIF_MAX_CHUNKS];
++static uint8_t *unif_ptr = NULL, *unif_end = NULL;
++static uint32_t unif_frame = 0;
++static int unif_set = 0, unif_used = 0;
++static GLboolean unif_full = GL_FALSE; // No memory for one more chunk in this frame
++
++uint32_t vgl_stat_unif_bytes = 0; // Bytes reserved for uniforms so far (warband: [glt] line)
++uint32_t vgl_stat_unif_lost = 0; // Buffers left without memory: their draws read zeros
++uint32_t vgl_stat_unif_chunks = 0; // Chunks held above the ones from the start
++
+ void vglSetupUniformCircularPool() {
+-	if (!unif_pool) {
+-		unif_pool = gpu_alloc_mapped_for_cpu(UNIFORM_CIRCULAR_POOL_SIZE);
++	if (!vgl_unif_zero) {
++		uint8_t *spare = gpu_alloc_mapped_for_cpu(2 * UNIFORM_SPARE_SIZE);
++		sceClibMemset(spare, 0, 2 * UNIFORM_SPARE_SIZE);
++		vgl_unif_zero = spare;
++		vgl_unif_dump = spare + UNIFORM_SPARE_SIZE;
++		for (int i = 0; i < gxm_display_buffer_count; i++) {
++			for (int j = 0; j < UNIF_BASE_CHUNKS; j++) {
++				unif_chunk[i][j] = gpu_alloc_mapped_for_cpu(UNIF_CHUNK_SIZE);
++			}
++		}
  	}
  }
  
-+uint32_t vgl_stat_unif_bytes = 0; // Bytes reserved from the uniform pool so far (warband: [glt] line)
++static void unif_next_frame(void) {
++	for (int i = UNIF_BASE_CHUNKS; i < UNIF_MAX_CHUNKS && unif_chunk[unif_set][i]; i++) {
++		if (i < unif_used) {
++			unif_idle[unif_set][i] = 0;
++		} else if (++unif_idle[unif_set][i] >= UNIF_KEEP_TURNS) {
++			// The ones after it have been unused for as long or longer
++			for (int j = i; j < UNIF_MAX_CHUNKS && unif_chunk[unif_set][j]; j++) {
++				vgl_free(unif_chunk[unif_set][j]);
++				unif_chunk[unif_set][j] = NULL;
++				unif_idle[unif_set][j] = 0;
++				vgl_stat_unif_chunks--;
++			}
++			break;
++		}
++	}
++	unif_frame = vgl_framecount;
++	unif_set = vgl_framecount % gxm_display_buffer_count;
++	unif_used = 0;
++	unif_ptr = unif_end = NULL;
++	unif_full = GL_FALSE;
++}
 +
  void *vglReserveUniformCircularPoolBuffer(uint32_t size) {
- 	void *r;
+-	void *r;
+-	if (unif_idx + size >= UNIFORM_CIRCULAR_POOL_SIZE) {
+-#ifndef SKIP_ERROR_HANDLING
+-		static uint32_t last_frame_swap = 0;
+-		if (last_frame_swap == vgl_framecount) {
+-			vgl_log("%s:%d Circular Uniform Pool outage detected! Consider increasing UNIFORM_CIRCULAR_POOL_SIZE...\n", __FILE__, __LINE__);
 +	vgl_stat_unif_bytes += size;
- 	if (unif_idx + size >= UNIFORM_CIRCULAR_POOL_SIZE) {
- #ifndef SKIP_ERROR_HANDLING
- 		static uint32_t last_frame_swap = 0;
++	size = (size + 15) & ~15;
++	if (unif_frame != vgl_framecount) {
++		unif_next_frame();
++	}
++	if (size > (uint32_t)(unif_end - unif_ptr)) {
++		uint8_t *chunk = NULL;
++		if (size <= UNIF_CHUNK_SIZE && unif_used < UNIF_MAX_CHUNKS && !unif_full) {
++			chunk = unif_chunk[unif_set][unif_used];
++			if (!chunk) {
++				chunk = unif_chunk[unif_set][unif_used] = gpu_alloc_mapped_no_drain(UNIF_CHUNK_SIZE);
++				if (chunk) {
++					vgl_stat_unif_chunks++;
++				}
++			}
+ 		}
+-		last_frame_swap = vgl_framecount;
+-#endif
+-		r = unif_pool;
+-		unif_idx = size;
+-	} else {
+-		r = (unif_pool + unif_idx);
+-		unif_idx += size;
++		if (!chunk) {
++			unif_full = GL_TRUE;
++			vgl_stat_unif_lost++;
++			return NULL;
++		}
++		unif_used++;
++		unif_ptr = chunk;
++		unif_end = chunk + UNIF_CHUNK_SIZE;
+ 	}
++	void *r = unif_ptr;
++	unif_ptr += size;
+ 	return r;
+ }
+ 
+diff --git a/source/utils/gxm_utils.h b/source/utils/gxm_utils.h
+index 2447bb8..20732ba 100644
+--- a/source/utils/gxm_utils.h
++++ b/source/utils/gxm_utils.h
+@@ -30,6 +30,9 @@ extern SceGxmContext *gxm_context;
+ 
+ void vglSetupUniformCircularPool(void);
+ void *vglReserveUniformCircularPoolBuffer(uint32_t size);
++// Without memory left the GPU reads a buffer of zeros nobody writes, the caller fills one nobody reads (16K words: the most a program can have).
++#define UNIFORM_SPARE_SIZE (64 * 1024)
++extern void *vgl_unif_zero, *vgl_unif_dump;
+ 
+ #ifdef HAVE_PROFILING
+ typedef struct {
+@@ -68,14 +71,16 @@ static inline __attribute__((always_inline)) void vglRestoreVertexUniformBuffer(
+ 	}
+ }
+ static inline __attribute__((always_inline)) void *vglReserveFragmentUniformBuffer(uint32_t size) {
+-	vgl_def_frag_buf = vglReserveUniformCircularPoolBuffer(size);
++	void *buf = vglReserveUniformCircularPoolBuffer(size);
++	vgl_def_frag_buf = buf ? buf : vgl_unif_zero;
+ 	sceGxmSetFragmentDefaultUniformBuffer(gxm_context, vgl_def_frag_buf);
+-	return vgl_def_frag_buf;
++	return buf ? buf : vgl_unif_dump;
+ }
+ static inline __attribute__((always_inline)) void *vglReserveVertexUniformBuffer(uint32_t size) {
+-	vgl_def_vert_buf = vglReserveUniformCircularPoolBuffer(size);
++	void *buf = vglReserveUniformCircularPoolBuffer(size);
++	vgl_def_vert_buf = buf ? buf : vgl_unif_zero;
+ 	sceGxmSetVertexDefaultUniformBuffer(gxm_context, vgl_def_vert_buf);
+-	return vgl_def_vert_buf;
++	return buf ? buf : vgl_unif_dump;
+ }
+ 
+ typedef struct {
 diff --git a/source/utils/mem_utils.c b/source/utils/mem_utils.c
 index 89ef20a..9a62b89 100644
 --- a/source/utils/mem_utils.c
@@ -3218,7 +3429,7 @@ index e120738..d8c0234 100644
  size_t vgl_mem_get_free_space(vglMemType type);
  size_t vgl_mem_get_total_space(vglMemType type);
 diff --git a/source/vgl.c b/source/vgl.c
-index a00f689..c8cee9b 100644
+index a00f689..41f8120 100644
 --- a/source/vgl.c
 +++ b/source/vgl.c
 @@ -28,6 +28,24 @@ static GLboolean vgl_inited = GL_FALSE;
@@ -3246,23 +3457,33 @@ index a00f689..c8cee9b 100644
  #endif
  
  #ifdef HAVE_PROFILING
-@@ -159,10 +177,13 @@ static uint8_t *circular_data_pool_limit;
+@@ -157,12 +175,22 @@ static uint8_t *circular_data_pool_ptr;
+ static uint8_t *circular_data_pool_limit;
+ #endif
  uint32_t circular_data_pool_size = CIRCULAR_POOL_SIZE_DEF;
++// Warband port: bytes asked of the pool this frame, the most in one frame, requests that did not fit.
++volatile uint32_t vgl_scratch_frame, vgl_scratch_peak, vgl_scratch_over_n, vgl_scratch_over_kb;
  uint8_t *vgl_reserve_data_pool(uint32_t size) {
  #ifndef CIRCULAR_POOL_SPEEDHACK
 -	uint8_t *res = circular_data_pool_ptr[vgl_circular_idx];
 -	circular_data_pool_ptr[vgl_circular_idx] += size;
+-	if (circular_data_pool_ptr[vgl_circular_idx] > circular_data_pool_limit[vgl_circular_idx]) {
 +	// Warband port: 16-byte aligned, RAW128 (DXT5) transfer sources must be on real hardware.
 +	uint8_t *res = (uint8_t *)(((uintptr_t)circular_data_pool_ptr[vgl_circular_idx] + 15) & ~(uintptr_t)15);
-+	circular_data_pool_ptr[vgl_circular_idx] = res + size;
- 	if (circular_data_pool_ptr[vgl_circular_idx] > circular_data_pool_limit[vgl_circular_idx]) {
++	vgl_scratch_frame += size;
++	// A request that does not fit leaves the pointer, so the small ones after it still find their place.
++	if (size <= (uint32_t)(circular_data_pool_limit[vgl_circular_idx] - res) && res <= circular_data_pool_limit[vgl_circular_idx]) {
++		circular_data_pool_ptr[vgl_circular_idx] = res + size;
++	} else {
++		vgl_scratch_over_n++;
++		vgl_scratch_over_kb += size >> 10;
 +		vgl_extern_exempt++; // Warband port: per-draw data keeps the newlib fallback (callers expect memory)
  		res = (uint8_t *)gpu_alloc_mapped_for_cpu(size);
 +		vgl_extern_exempt--;
  #ifdef LOG_ERRORS
  		if (!res) {
  			vgl_log("%s:%d gpu_alloc_mapped_for_cpu failed with a requested size of %u bytes.\n", __FILE__, __LINE__, size);
-@@ -227,17 +248,7 @@ GLboolean vglInitWithCustomSizes(int pool_size, int width, int height, int ram_p
+@@ -227,17 +255,7 @@ GLboolean vglInitWithCustomSizes(int pool_size, int width, int height, int ram_p
  	sprintf(fname, "ux0:data/shader_cache/v%d/f", FFP_SHADER_CACHE_MAGIC);
  	sceIoMkdir(fname, 0777);
  #ifdef HAVE_SHADER_CACHE

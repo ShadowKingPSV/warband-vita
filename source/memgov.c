@@ -972,6 +972,7 @@ static unsigned terr_kb(int verts) {
     return (a * 1690u + (v - a) * 900u) / 1024u;
 }
 static int memgov_squeeze(unsigned want, const char *what);
+static size_t g_head_key; /* what was free when the prediction was made */
 static void set_key_body(uint32_t *key, const void *str) {
     set_key_orig(key, str);
     extern volatile int port_in_setup;
@@ -1015,6 +1016,7 @@ static void set_key_body(uint32_t *key, const void *str) {
     if (whole)
         need_kb = whole_kb;
     g_need_pred = (size_t)need_kb << 10;
+    g_head_key = head;
     long end_kb = (long)KB(head) - (long)need_kb;
     g_big = g_verts > 15000 || end_kb < 12 * 1024;
     warband_mpb_hot = g_big && !port_module_is_native();
@@ -1133,12 +1135,52 @@ static uint32_t edges_exact(uint8_t *mf, uint32_t corners) {
     free_warband(start);
     return made;
 }
+static unsigned flora_faces(void);
+/* A mod's field with trees: the engine draws their kinds and places anew for every battle, so on the same ground Gekokujo's
+ * battles took 24 to 66 MB, and the prediction above knows the ground only. An hour into the game, with 86 MB free before
+ * one of them, 3 MB were left for the buffers of what is drawn: soldiers and menu texts were missing. How many trees there
+ * are tells little about the need, so the most measured counts. When that does not leave ROOM_KB, the map's models go before
+ * the trees' bodies and merged models are made (they come back with the map); when even that is not enough the surface is
+ * thinned: 5 to 15 MB, no character shadows in that battle. Off: nogov_flora. */
+#define TREES_MOST_KB (45 * 1024) /* 70 MB - what the prediction says for that ground */
+static void flora_room(void) {
+    static int off = -1;
+    if (off < 0)
+        off = port_flag("nogov_flora");
+    if (off || !gov_on || !g_terrain_seen || port_module_is_native() || scnsurf_props() ||
+        strcmp(classify(g_scene).name, "field"))
+        return;
+    unsigned faces = flora_faces();
+    if (faces < 4000)
+        return;
+    gov_head_t h;
+    head_now(&h);
+    size_t head = gov_head_bytes(&h), used = g_head_key > head ? g_head_key - head : 0;
+    size_t left = g_need_pred + (TREES_MOST_KB << 10) > used ? g_need_pred + (TREES_MOST_KB << 10) - used : 0;
+    long end_kb = (long)KB(head) - (long)KB(left);
+    int test = 0;
+#ifndef WARBAND_RELEASE
+    test = port_flag("noc87_floratest");
+#endif
+    if (end_kb >= ROOM_KB && !test)
+        return;
+    memgov_squeeze((unsigned)left, "the trees");
+    head_now(&h);
+    long after_kb = (long)KB(gov_head_bytes(&h)) - (long)KB(left);
+    int thin = !scnsurf_thin() && (after_kb < ROOM_KB / 2 || test);
+    if (thin)
+        scnsurf_choose(0);
+    sceClibPrintf("[mem] trees of %s: %u faces, at most %u KB still to come, %ld KB left then, %ld KB without the map's models%s\n",
+                  g_scene, faces, KB(left), end_kb, after_kb, thin ? ", surface thinned" : "");
+}
 static void recompute_hook(uint8_t *mf) {
     const uintptr_t site = (uintptr_t)__builtin_return_address(0) - so_mod.text_base;
     if (site == 0xd9b70 && scnsurf_again(mf)) { /* all props are in */
         memgov_room(0, "what follows the props");
         return;
     }
+    if (site == 0x11d884)
+        flora_room();
     uint32_t end_want = 0;
     int lp_t = 0, lp_b = LPB_RECOMP;
     if (lp_win) { /* [loadprof]: build_manifold's call (0x11d880) and setup_battle_scene's (0xd9b6c) apart */
@@ -1640,24 +1682,32 @@ static void relief(int level, int oom, const gov_head_t *h0) {
 #define IDLE_WANT   (3u << 20)
 #define IDLE_FRAMES 150
 static void idle_release(void) {
-    size_t warband_lend_left(size_t *live);
+    size_t warband_lend_left(size_t *live, int *again);
     int c87_glfree_mission(uint32_t keep_since, uint32_t want, char *out, unsigned cap);
     uint32_t lazymesh_shade_idle(uint32_t now, uint32_t frames, uint32_t want, unsigned *count);
     void c87_retry_soon(void);
     unsigned c87_waiting(void);
+    unsigned c87_no_room(void);
     static SceInt64 last;
-    static unsigned runs, all_kb, soon;
-    size_t live, left = warband_lend_left(&live);
+    static unsigned runs, all_kb, soon, poor;
+    int again;
+    size_t live, left = warband_lend_left(&live, &again);
     SceInt64 now = sceKernelGetProcessTimeWide();
     if (soon) { /* the storage is back two swaps after the release */
         soon = 0;
         c87_retry_soon();
     }
     unsigned missing = c87_waiting();
-    if (left >= IDLE_LOW || live < (4u << 20) || now - last < (missing ? 1ll : 3ll) * 1000 * 1000)
+    /* A battle: only while something is not drawn for want of a buffer. Else what the player looks away from stays, a
+     * turn of the camera would send it all again. */
+    int low = left < IDLE_LOW && live >= (4u << 20);
+    if (low || !missing)
+        poor = 0;
+    if ((!low && !(again && missing && live >= (2u << 20) && c87_no_room())) ||
+        now - last < (poor ? 4ll : missing ? 1ll : 3ll) * 1000 * 1000)
         return;
     last = now;
-    char b[640];
+    char b[640] = "";
     unsigned waited, n;
     pg3_m2m_barrier();
     if (!gl_gate_close(100, &waited))
@@ -1667,6 +1717,7 @@ static void idle_release(void) {
     int kb = c87_glfree_mission(vgl_framecount - frames, IDLE_WANT, b, sizeof(b));
     gl_gate_open();
     soon = missing != 0;
+    poor = !low && (unsigned)kb + KB(sh) < 256;
     all_kb += (unsigned)kb + KB(sh);
     if (++runs <= 8 || runs % 32 == 0)
         sceClibPrintf("[gov] idle buffers, %u KB left, %u missing: copies %u KB in %u, models %d KB released (%u runs, %u KB), gate %u ms | %s\n",

@@ -47,7 +47,15 @@ void gl_shader_setup(void) {
     vglSetShaderCachePath(DATA_PATH "shcache");
 }
 
+/* vitaGL sets 32 MB aside for data that lives one frame (a third per display buffer). The game draws from buffers of its
+ * own: measured 0 KB a frame on the map and in battles, up to 0.8 MB while loading, 12 MB once at the start (texture
+ * uploads; what does not fit comes from the pools as before). Battles run out of buffer memory instead: soldiers near the
+ * camera and menu texts were not drawn. Off: noc87_scratch. */
+#define SCRATCH_BYTES (6u << 20)
+int port_flag(const char *name);
 void gl_init() {
+    if (!port_flag("noc87_scratch"))
+        vglSetCircularPoolSize(SCRATCH_BYTES);
     vglInitExtended(0, 960, 544, 7680 * 1024, SCE_GXM_MULTISAMPLE_NONE); /* 1.5 MB more for the 2 MB + 1.5 MB thread stacks, taken from the heap */
 }
 

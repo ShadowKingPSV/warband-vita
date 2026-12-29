@@ -205,24 +205,38 @@ struct vt_job {
     int fb_used, fb_own, fb_dropped;    /* non-UTF-8 lines: en text / key in ui.csv / no en line */
 };
 
-/* A row's text. With the oxswap switch (Circle confirms in menus, fndk_controls.cpp) the menu
- * prompt that names the confirm button says Circle; the result is good until the next call. The map's
- * waiting prompt keeps Cross: the two buttons are not swapped there. */
+/* A row's text. With the oxswap switch (Circle confirms in menus and on the world map, fndk_controls.cpp)
+ * the prompts for those two places name the other button; the result is good until the next call. */
 static const char *row_text(const struct vtext_row *r) {
+    static const char *const keys[] = {
+        "ui_press_left_mouse_button_to_continue", "ui_click_left_button_to_cancel_wait", "hint_3", "str_tutorial_map1",
+    };
     static const char *const pr[][2] = {
         { "Cross", "Circle" }, { "Çarpı", "Daire" }, { "叉 键", "圆 圈 键" }, { "叉 鍵", "圓 圈 鍵" },
     };
-    static char b[256];
-    if (!r->text || strcmp(r->key, "ui_press_left_mouse_button_to_continue") || !port_flag("oxswap"))
+    static char b[1024];
+    unsigned k = 0;
+    while (k < sizeof(keys) / sizeof(keys[0]) && strcmp(r->key, keys[k])) k++;
+    if (!r->text || k == sizeof(keys) / sizeof(keys[0]) || strlen(r->text) > sizeof(b) - 128 || !port_flag("oxswap"))
         return r->text;
-    for (unsigned i = 0; i < sizeof(pr) / sizeof(pr[0]); i++) {
-        const char *p = strstr(r->text, pr[i][0]);
-        if (p) {
-            snprintf(b, sizeof(b), "%.*s%s%s", (int)(p - r->text), r->text, pr[i][1], p + strlen(pr[i][0]));
-            return b;
+    size_t n = 0;
+    for (const char *p = r->text; *p;) {
+        const char *to = NULL;
+        for (unsigned i = 0; !to && i < 2 * sizeof(pr) / sizeof(pr[0]); i++) {
+            const char *from = pr[i / 2][i & 1];
+            if (!strncmp(p, from, strlen(from))) {
+                to = pr[i / 2][!(i & 1)];
+                p += strlen(from);
+            }
         }
+        size_t m = to ? strlen(to) : 1;
+        if (n + m >= sizeof(b)) return r->text;
+        memcpy(b + n, to ? to : p, m);
+        n += m;
+        if (!to) p++;
     }
-    return r->text;
+    b[n] = 0;
+    return b;
 }
 
 static int find_row(const struct vt_job *jb, const char *key, size_t klen) {

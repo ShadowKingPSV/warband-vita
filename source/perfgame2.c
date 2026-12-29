@@ -977,13 +977,16 @@ int pg2_wk_split(int job, void (*fn)(void *ctx, int i), void *ctx, int n) {
  * (setup_frames_dynamic, tick_anim_channels, rglSkeleton::tick; 0/frame in battle) switch the
  * cache off for the rest of the frame. Off: ux0:data/warband/nopalcache. Check: palchk (runs the
  * engine as well and compares; [gth5] "palchk mismatch" must stay 0). */
-#define PAL_SLOTS 256
-#define PAL_HS 512
-#define PAL_MATS 3584  /* 224 KB pool: 140 skeletons x 22 bones = 3080 */
+#define PAL_SLOTS 512
+#define PAL_HS 1024
+#define PAL_MATS 3584      /* 224 KB pool: 140 skeletons x 22 bones = 3080 */
+#define PAL_MATS_BIG 11264 /* 704 KB, taken when a frame did not fit (73 vs 71: 192 skeletons with the horses) */
 #define PAL_ENTS 2048
 enum { PS_EMPTY, PS_WORKER, PS_GAME, PS_READY };
 static int pal_on, pal_chk;
 static uint8_t *pal_pool;
+static uint32_t pal_cap = PAL_MATS;
+static volatile int pal_short; /* the last frame had more skeletons than the pool holds */
 static struct pal_slot { uint8_t *s; uint32_t off; int n; volatile int st; } pal_slot[PAL_SLOTS];
 static struct { uint8_t *p; uint32_t ep; int k; } pal_hs[PAL_HS];
 static uint32_t pal_ep = 1;
@@ -1001,7 +1004,7 @@ static volatile uint32_t pal_fb[PF_N];
 static uint32_t pal_fb_last[PF_N];
 
 static uint32_t pal_hslot(const uint8_t *p) {
-    return ((uint32_t)(uintptr_t)p >> 3) * 2654435761u >> 23; /* 9 bits */
+    return ((uint32_t)(uintptr_t)p >> 3) * 2654435761u >> 22; /* 10 bits */
 }
 static int pal_find(const uint8_t *s) {
     for (uint32_t h = pal_hslot(s);; h = (h + 1) & (PAL_HS - 1)) {
@@ -1046,8 +1049,9 @@ static void pal_palettes(void) {
         if (nb < 1)
             continue;
         int n = nb > 28 ? 28 : nb;
-        if (ns >= PAL_SLOTS || off + n > PAL_MATS) {
+        if (ns >= PAL_SLOTS || off + n > pal_cap) {
             pal_full++;
+            pal_short = 1;
             break;
         }
         uint32_t h = pal_hslot(s);
@@ -1091,12 +1095,25 @@ static void pal_palettes(void) {
 }
 
 /* game thread, rglScene::render entry; returns 1 if the cache runs for this call */
+static int pal_nogrow;
 static int pal_m2m_want; /* m2m async is on (perfgame3.c accepted it at patch time) */
 static int pal_begin(uint8_t *scene) {
     if ((!pal_on && !pal_m2m_want) || pal_active || !scene || scene != pg2_mscene)
         return 0;
     if (!wk_take(JOB_PAL))
         return 0;
+    if (pal_short) { /* the worker is taken and idle, nobody reads the pool between two scenes */
+        pal_short = 0;
+        if (pal_cap < PAL_MATS_BIG && !pal_nogrow) {
+            uint8_t *big = memalign(64, PAL_MATS_BIG * 64);
+            pal_nogrow = 1; /* asked once */
+            if (big) {
+                free(pal_pool);
+                pal_pool = big;
+                pal_cap = PAL_MATS_BIG;
+            }
+        }
+    }
     pal_m2m = pg3_m2m_open();
     int n = 0;
     for (int l = 0; l < 2; l++) {
@@ -1549,7 +1566,8 @@ void pg2_ai_after(uint8_t *ag, uint32_t lo_before) {
 static int skc_on;
 static uint8_t *skc_buf; /* clone, then the untouched copy */
 static uint8_t *skc_s;
-static int skc_nb, skc_nc, skc_ord, skc_target, skc_ph, skc_logged;
+static int skc_nb, skc_nc, skc_ord, skc_target, skc_logged;
+static float skc_dt;
 static uint32_t skc_frame;
 static volatile uint32_t skc_n, skc_bad, skc_wrote, skc_skip, skc_rebased;
 static uint32_t skc_n_last, skc_bad_last, skc_wrote_last, skc_skip_last;
@@ -1559,70 +1577,70 @@ static int skc_pick(void) {
         return 0;
     return skc_ord++ == skc_target;
 }
-/* first differing byte of the evaluated state: header 0x0c..0x48 and 0x4c..0x78, bones, channels */
-static int skc_diff(const uint8_t *s, const uint8_t *c, int nb, int nc, int *kind) {
-    static const uint16_t hr[2][2] = { { 0x0c, 0x48 }, { 0x4c, 0x78 } };
-    for (int r = 0; r < 2; r++)
-        for (int o = hr[r][0]; o < hr[r][1]; o++)
-            if (s[o] != c[o]) {
-                *kind = 0;
-                return o;
-            }
-    const uint8_t *sb = *(uint8_t *const *)(s + 4), *cb = c + SKC_HDR;
-    const uint8_t *sc = *(uint8_t *const *)(s + 0x48), *cc = c + SKC_HDR + nb * 0x214;
-    for (int k = 1; k <= 2; k++) {
-        const uint32_t *a = (const uint32_t *)(k == 1 ? sb : sc), *b = (const uint32_t *)(k == 1 ? cb : cc);
-        int n = (k == 1 ? nb * 0x214 : nc * 0xc8) / 4;
-        for (int i = 0; i < n; i++) {
-            if (a[i] == b[i]) continue;
-            /* a pointer the clone rebased: equal if it maps to the same offset */
-            uintptr_t va = a[i], vb = b[i];
-            if (va >= (uintptr_t)sb && va < (uintptr_t)sb + nb * 0x214 && vb - (uintptr_t)cb == va - (uintptr_t)sb) continue;
-            if (nc && va >= (uintptr_t)sc && va < (uintptr_t)sc + nc * 0xc8 && vb - (uintptr_t)cc == va - (uintptr_t)sc) continue;
-            if (va >= (uintptr_t)s && va < (uintptr_t)s + SKC_HDR && vb - (uintptr_t)c == va - (uintptr_t)s) continue;
-            *kind = k;
-            return i * 4;
+/* Words of the evaluated state (header 0x0c..0x48 and 0x4c..0x78, bones, channels) that differ between the
+ * snapshot p of the original and the clone c, counted by their offset inside the bone / channel / header. A pointer
+ * the clone rebased is equal when it maps to the same place. */
+static uint16_t skc_hist[3][0x214 / 4];
+static int skc_diff(const uint8_t *s, const uint8_t *p, const uint8_t *c, int nb, int nc) {
+    uintptr_t ob = (uintptr_t) * (uint8_t *const *)(s + 4), oc = (uintptr_t) * (uint8_t *const *)(s + 0x48), os = (uintptr_t)s;
+    int bn = nb * 0x214, cn = nc * 0xc8, bad = 0;
+    for (int i = 0x0c; i < SKC_HDR + bn + cn; i += 4) {
+        if (i < SKC_HDR && (i >= 0x78 || (i >= 0x48 && i < 0x4c)))
+            continue;
+        uint32_t a = *(const uint32_t *)(p + i), b = *(const uint32_t *)(c + i);
+        if (a == b)
+            continue;
+        uintptr_t v = a, w = b - (uintptr_t)c;
+        if ((v >= ob && v < ob + bn && w == SKC_HDR + (v - ob)) || (cn && v >= oc && v < oc + cn && w == SKC_HDR + bn + (v - oc)) ||
+            (v >= os && v < os + SKC_HDR && w == v - os))
+            continue;
+        int k = i < SKC_HDR ? 0 : i < SKC_HDR + bn ? 1 : 2;
+        int o = k == 0 ? i : k == 1 ? (i - SKC_HDR) % 0x214 : (i - SKC_HDR - bn) % 0xc8;
+        if (skc_hist[k][o / 4] < 65535)
+            skc_hist[k][o / 4]++;
+        if (skc_logged < 12) {
+            skc_logged++;
+            sceClibPrintf("[skchk] %s +0x%x: %08X here, %08X alone\n", k == 0 ? "header" : k == 1 ? "bone" : "channel", o, a, b);
         }
+        bad++;
     }
-    return -1;
+    return bad;
 }
-/* clone s and evaluate the clone now (where the worker would have started s) */
+static void skc_copy(uint8_t *d, const uint8_t *s, int bn, int cn) {
+    memcpy(d, s, SKC_HDR);
+    memcpy(d + SKC_HDR, *(uint8_t *const *)(s + 4), bn);
+    if (cn)
+        memcpy(d + SKC_HDR + bn, *(uint8_t *const *)(s + 0x48), cn);
+}
+/* clone s before the queue gets it */
 static int skc_take(uint8_t *s, float dt, int ph) {
+    (void)ph;
     int nb = *(int *)s, nc = *(int *)(s + 0x4c);
     if (!skc_buf || nb < 1 || nb > SKC_MAXB || nc < 0 || nc > SKC_MAXC) {
         skc_skip++;
         return 0;
     }
-    uint8_t *c = skc_buf, *p = skc_buf + SKC_SZ;
+    uint8_t *c = skc_buf;
     int bn = nb * 0x214, cn = nc * 0xc8;
-    memcpy(c, s, SKC_HDR);
-    memcpy(c + SKC_HDR, *(uint8_t **)(s + 4), bn);
-    if (cn)
-        memcpy(c + SKC_HDR + bn, *(uint8_t **)(s + 0x48), cn);
+    skc_copy(c, s, bn, cn);
+    /* bones/channels may point into the original arrays or header (parent bone, owner): rebase them */
+    uintptr_t ob = (uintptr_t) * (uint8_t **)(s + 4), oc = (uintptr_t) * (uint8_t **)(s + 0x48), os = (uintptr_t)s;
+    uint32_t *w = (uint32_t *)(c + SKC_HDR);
+    for (int i = 0; i < (bn + cn) / 4; i++) {
+        uintptr_t v = w[i];
+        if (v >= ob && v < ob + bn) w[i] = (uint32_t)(uintptr_t)(c + SKC_HDR + (v - ob)), skc_rebased++;
+        else if (cn && v >= oc && v < oc + cn) w[i] = (uint32_t)(uintptr_t)(c + SKC_HDR + bn + (v - oc)), skc_rebased++;
+        else if (v >= os && v < os + SKC_HDR) w[i] = (uint32_t)(uintptr_t)(c + (v - os)), skc_rebased++;
+    }
     *(uint8_t **)(c + 4) = c + SKC_HDR;
     *(uint8_t **)(c + 0x48) = c + SKC_HDR + bn;
-    /* bones/channels may point into the original arrays or header (parent bone, owner): rebase them */
-    {
-        uintptr_t ob = (uintptr_t) * (uint8_t **)(s + 4), oc = (uintptr_t) * (uint8_t **)(s + 0x48), os = (uintptr_t)s;
-        uint32_t *w = (uint32_t *)(c + SKC_HDR);
-        for (int i = 0; i < (bn + cn) / 4; i++) {
-            uintptr_t v = w[i];
-            if (v >= ob && v < ob + bn) w[i] = (uint32_t)(uintptr_t)(c + SKC_HDR + (v - ob)), skc_rebased++;
-            else if (cn && v >= oc && v < oc + cn) w[i] = (uint32_t)(uintptr_t)(c + SKC_HDR + bn + (v - oc)), skc_rebased++;
-            else if (v >= os && v < os + SKC_HDR) w[i] = (uint32_t)(uintptr_t)(c + (v - os)), skc_rebased++;
-        }
-    }
-    memcpy(p, c, SKC_HDR + bn + cn);
-    sk_eval(c, dt);
-    int k;
-    if (skc_diff(s, p, nb, nc, &k) >= 0)
-        skc_wrote++; /* evaluating the clone changed the original: the clone is not independent */
+    skc_dt = dt;
     skc_s = s;
     skc_nb = nb;
     skc_nc = nc;
-    skc_ph = ph;
     return 1;
 }
+/* after the join, the workers idle: evaluate the clone alone and compare it with what the queue made of s */
 static void skc_compare(void) {
     uint8_t *s = skc_s;
     if (!s)
@@ -1632,30 +1650,37 @@ static void skc_compare(void) {
         skc_skip++;
         return;
     }
-    int k, o = skc_diff(s, skc_buf, skc_nb, skc_nc, &k);
+    int bn = skc_nb * 0x214, cn = skc_nc * 0xc8;
+    uint8_t *p = skc_buf + SKC_SZ;
+    skc_copy(p, s, bn, cn);
+    sk_eval(skc_buf, skc_dt);
+    if (memcmp(p + SKC_HDR, *(uint8_t **)(s + 4), bn))
+        skc_wrote++; /* the clone still points into the original; p was taken before, so it does not matter here */
     skc_n++;
-    if (o >= 0) {
+    if (skc_diff(s, p, skc_buf, skc_nb, skc_nc))
         skc_bad++;
-        if (skc_logged < 6) {
-            const uint8_t *ab = k == 1 ? *(uint8_t *const *)(s + 4) : k == 2 ? *(uint8_t *const *)(s + 0x48) : s;
-            const uint8_t *bb = k == 1 ? skc_buf + SKC_HDR : k == 2 ? skc_buf + SKC_HDR + skc_nb * 0x214 : skc_buf;
-            int oo = o & ~3;
-            float fa = *(const float *)(ab + oo), fb = *(const float *)(bb + oo);
-            sceClibPrintf("[skchk] diff %d: off 0x%x orig %08X (%d.%06d) clone %08X (%d.%06d)\n", skc_logged, oo,
-                          *(const uint32_t *)(ab + oo), (int)fa, (int)((fa - (int)fa) * 1e6f) , *(const uint32_t *)(bb + oo),
-                          (int)fb, (int)((fb - (int)fb) * 1e6f));
-        }
-        if (!skc_logged++) {
-            static const char *const kn[3] = { "header", "bones", "channels" };
-            sceClibPrintf("[skchk] first MISMATCH: %s +0x%x (bone/channel %d +0x%x), %d bones %d channels, picked %s, rebased %u\n",
-                          kn[k], o, k == 1 ? o / 0x214 : k == 2 ? o / 0xc8 : -1,
-                          k == 1 ? o % 0x214 : k == 2 ? o % 0xc8 : o, skc_nb, skc_nc,
-                          skc_ph == 1 ? "after tick2 (skelearly)" : "in the pre-pass", skc_rebased);
-        }
+    if (skc_n % 200 == 0) {
+        char b[400];
+        int l = 0;
+        for (int k = 0; k < 3; k++)
+            for (int o = 0; o < 0x214 / 4 && l < 340; o++)
+                if (skc_hist[k][o])
+                    l += sceClibSnprintf(b + l, sizeof(b) - l, " %c+0x%x:%u", "hbc"[k], o * 4, skc_hist[k][o]);
+        b[l] = 0;
+        sceClibPrintf("[skchk] %u checked, %u with a difference, words:%s\n", skc_n, skc_bad, l ? b : " none");
     }
 }
 
 /* ---- the queue ------------------------------------------------------------------------------- */
+/* A second worker takes items from the same queue (big battles: 190 skeletons are 24 ms of work a frame). It only
+ * knows this queue: the other jobs stay between their poster and the first worker. It may wake late, when
+ * the queue it was called for is done, and then leaves or helps with the next one; both are fine because an item
+ * is claimed with a CAS and the queue is emptied (skq_n = 0) before its counters start again. */
+#define SK2_MIN 48 /* items from which the second worker is called */
+static SceUID sk2_sema = -1;
+static volatile int sk2_busy;
+static volatile uint32_t sk2_items;
+static uint32_t sk2_items_last;
 static int skq_claim(void) {
     for (;;) {
         int i = skq_next;
@@ -1695,17 +1720,63 @@ static void skq_work(int item) {
         }
     }
 }
+static void *sk2_worker(void *arg) {
+    (void)arg;
+    wd_register("skelmt2");
+    for (;;) {
+        sceKernelWaitSema(sk2_sema, 1, NULL);
+        sk2_busy = 1;
+        __sync_synchronize();
+        __asm__ volatile("vmsr fpscr, %0" : : "r"(sk_fpscr));
+        for (;;) {
+            int i = skq_claim();
+            if (i >= 0) {
+                sk_eval_item(sk_list[i], sk_dt);
+                sk2_items++;
+                __sync_fetch_and_add(&skq_done, 1);
+            } else if (skq_closed)
+                break;
+            else
+                sceKernelDelayThread(50);
+        }
+        __sync_synchronize();
+        sk2_busy = 0;
+    }
+    return NULL;
+}
+static void sk2_start(void) {
+    sk2_sema = sceKernelCreateSema("pg_skel2", 0, 0, 1, NULL);
+    if (sk2_sema < 0)
+        return;
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setstacksize(&at, 64 * 1024);
+    void *(*start)(void *) = sk2_worker;
+    void *param = NULL;
+    perfthr_wrap(&start, &param);
+    pthread_t th;
+    if (pthread_create(&th, &at, start, param) != 0) {
+        sceKernelDeleteSema(sk2_sema);
+        sk2_sema = -1;
+    }
+    pthread_attr_destroy(&at);
+}
 /* game thread: sk_list[0..n) filled; 0 when the worker is busy (or off) */
 static int skq_open(int n, float dt, int closed) {
     if (!wk_take(JOB_SKEL))
         return 0;
+    skq_n = 0;
+    __sync_synchronize();
     sk_dt = dt;
     skq_next = 0;
     skq_done = 0;
     skq_closed = closed;
+    __sync_synchronize();
     skq_n = n;
     __sync_synchronize();
     wk_post(JOB_SKEL, skq_work, 1);
+    if (sk2_sema >= 0 && n >= SK2_MIN)
+        sceKernelSignalSema(sk2_sema, 1);
     sk_async = 1;
     return 1;
 }
@@ -1909,10 +1980,8 @@ static void sk_prepass(uint8_t *scene, float dt) {
             sk_nofit++;
             continue;
         }
-        if (skc_pick() && skc_take(s, dt, 2)) {
-            hs_tag[h] = T_CHK;
-            continue;
-        }
+        if (skc_pick())
+            skc_take(s, dt, 2); /* and the queue evaluates it like the others */
         sk_list[n++] = far_item(ent, s);
     }
     /* entities added this frame (scene +0x9c..+0xa0) are appended to the list and ticked after
@@ -2581,6 +2650,9 @@ void perfgame2_patch(void) {
 #endif
     if (skmt_on || pal_on || fillmt_on || pal_m2m_want)
         sk_start_worker();
+    if (skmt_on && sk_sema >= 0 && !dev_file(DATA_PATH "noskel2"))
+        sk2_start();
+    pal_nogrow = dev_file(DATA_PATH "nopalgrow");
     sceClibPrintf(
 #ifdef WARBAND_RELEASE
                   "[perfgame2] %d hooks failed; grid re-plot skip %s; skeleton worker %s; entity query scratch %s\n",
@@ -2718,6 +2790,7 @@ static void perfgame2_line7(void) {
     uint32_t ei = take(&ske_items, &ske_items_last), gi = take(&sk_gi, &sk_gi_last), wb = take(&skj_wbefore, &skj_wbefore_last);
     uint32_t ju = take(&skj_us, &skj_us_last), jn = take(&skj_n, &skj_n_last), id = take(&skq_idle, &skq_idle_last);
     uint32_t wi = take(&skq_wi, &skq_wi_last), vi = take(&sk_viol, &sk_viol_last), of = take(&ske_off_fr, &ske_off_fr_last);
+    uint32_t w2 = take(&sk2_items, &sk2_items_last);
     uint32_t bj = take(&skb_join, &skb_join_last), pd = take(&sk_pre_dup, &sk_pre_dup_last);
     uint32_t h[3][4];
     for (int p = 0; p < 3; p++)
@@ -2726,10 +2799,10 @@ static void perfgame2_line7(void) {
     (void)wi;
     int len = sceClibSnprintf(b, cap,
                               "[gth7] skel queue %s: early %u.%u/fr (B off %u fr), worker done before join %u.%u/fr,"
-                              " game at join %u.%u/fr, join %u.%02u ms/fr max %u us, worker idle polls %u |"
+                              " game at join %u.%u/fr, second worker %u.%u/fr, join %u.%02u ms/fr max %u us, worker idle polls %u |"
                               " barrier joins %u, hits tick2 win sfd/tick/dtor/rm %u/%u/%u/%u scene %u/%u/%u/%u, viol %u (first %u), pre dup %u",
                               !ska_on ? "off" : ske_on ? "async+early" : "async", ei * 10 / f / 10, ei * 10 / f % 10, of,
-                              wb * 10 / f / 10, wb * 10 / f % 10, gi * 10 / f / 10, gi * 10 / f % 10, ju / f / 1000,
+                              wb * 10 / f / 10, wb * 10 / f % 10, gi * 10 / f / 10, gi * 10 / f % 10, w2 * 10 / f / 10, w2 * 10 / f % 10, ju / f / 1000,
                               (ju / f / 10) % 100, (unsigned)skj_max, id, bj, h[1][0], h[1][1], h[1][2], h[1][3], h[2][0],
                               h[2][1], h[2][2], h[2][3], vi, (unsigned)sk_viol_first, pd);
     skj_max = 0;

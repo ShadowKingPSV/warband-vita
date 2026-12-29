@@ -3046,7 +3046,7 @@ void perf_tick(void) {
 #ifdef WARBAND_RELEASE
     (void)fps10; (void)rsv_kb; /* release: no [perf] line; the rest of the 10 s work stays */
 #else
-    char c87t[320];
+    char c87t[400];
     c87_acct_text(c87t, sizeof(c87t));
 #ifdef PERF_BUILD
     extern void sl_minute(void);
@@ -3253,6 +3253,13 @@ static volatile unsigned lend_free_ok, lend_free_mis;
 #define LEND_MIS_KEEP_WIDE (8u << 20)
 #define LEND_PRIO_EXTRA    (4u << 20)
 #define LEND_KEEP_STREAM   (1u << 20)
+/* A Gekokujo field battle after an hour of play (22 MB of buffers more than at its start): 8 + 4 MB were lent, 5766
+ * requests refused, and hats, bodies and faces near the camera were not drawn, while the tier had 16 MB free. So past
+ * these caps up to 8 MB more are lent, as long as 11 MB stay free: the engine's own room and a whole music track
+ * (Gekokujo's largest battle track is 7 MB). Off: noc87_lendbig. */
+#define LEND_BIG_EXTRA     (8u << 20)
+#define LEND_KEEP_BIG      (11u << 20)
+static int lend_big_on;
 int lazymesh_streaming(void); /* lazymesh.c */
 #define LEND_HEALTHY       (3584u << 10) /* battles sit on the 4 MB newlib floor (nfree 4095 KB): 4 MB missed it by 1 KB */
 extern int c87_lendprio_on, c87_lendwide_on, c87_lendwhy_on, c87_extgate_on, c87_acct_on;
@@ -3310,6 +3317,11 @@ static void lend_mis_limits(int prio, size_t *cap, size_t *keep, int *wide) {
     *keep = w ? LEND_MIS_KEEP_WIDE : LEND_MIS_KEEP;
     if (prio)
         *cap += LEND_PRIO_EXTRA;
+    if (w && lend_big_on) {
+        if (lend_mis_live + (64u << 10) > *cap)
+            *keep = LEND_KEEP_BIG;
+        *cap += LEND_BIG_EXTRA;
+    }
     if (lazymesh_streaming()) { /* a mod's very big scene: its models come in batches of 1.5 MB, the big reserve for them
                                  * is not needed. The last MB are for soldiers and what is made anew every frame. */
         *cap = lend_pool->size;
@@ -3473,16 +3485,18 @@ static void *vgl_lend_alloc(size_t size, int for_gpu) {
     return lend_alloc_impl(size, for_gpu, 0);
 }
 
-/* memgov.c: what the lend's tier has left, and what is lent to the scene's buffers */
-size_t warband_lend_left(size_t *live) {
+/* memgov.c: what the lend's tier has left, and what is lent to the scene's buffers. *again: storage given back now can
+ * be lent again (not in the narrow state, whose cap is far below what may be out) */
+size_t warband_lend_left(size_t *live, int *again) {
     *live = lend_mis_live;
+    *again = lend_big_on && lend_wide_state && !lazymesh_streaming();
     if (!lend_on || !lend_pool || !lend_mis_on || lend_mapped < 0)
         return (size_t)-1;
     return lend_pool->size > lend_pool->used ? lend_pool->size - lend_pool->used : 0;
 }
 
 /* c87.c retry round: would a request of this size be lent now? (no allocation) */
-int c87_lend_room(size_t size) {
+int c87_lend_room(size_t size, int prio) {
     if (!lend_on || !lend_pool || lend_mapped < 0)
         return 0;
     int mis = memgov_in_mission || port_in_setup, wide = 0;
@@ -3490,7 +3504,7 @@ int c87_lend_room(size_t size) {
     if (mis) {
         if (!lend_mis_on)
             return 0;
-        lend_mis_limits(0, &cap, &keep, &wide);
+        lend_mis_limits(prio, &cap, &keep, &wide);
         return lend_mis_live + need <= cap && lend_pool->size > lend_pool->used + need + keep;
     }
     return lend_live + need <= LEND_CAP && lend_pool->size > lend_pool->used + need + keep;
@@ -3505,6 +3519,7 @@ int c87_lend_room(size_t size) {
 extern volatile int32_t vgl_acct_vb[4], vgl_acct_usse;
 extern volatile uint32_t vgl_acct_vb_n[2], vgl_acct_ext_n, vgl_acct_ext_bytes, vgl_standin_binds[2];
 extern volatile uint32_t c87_tex_kb, c87_rt_kb, c87_texout_kb, c87_tex_n, c87_rtn, c87_fbdepth_kb;
+extern volatile uint32_t vgl_scratch_peak, vgl_scratch_over_n, vgl_scratch_over_kb;
 static void c87_acct_text(char *b, unsigned cap) {
     b[0] = 0;
     if (!c87_acct_on)
@@ -3519,10 +3534,11 @@ static void c87_acct_text(char *b, unsigned cap) {
     sceClibSnprintf(b, cap,
                     " | vgl KB: used %ld = tex %ld (rt %u in %u, of %u textures) + fb depth %u + vb static %ld + dyn %ld + "
                     "usse %ld + other %ld; outside the pools: tex %u, vb %ld/%ld (newlib fallback %u blocks %u KB); "
-                    "stand-in binds %u (static %u); vb made %u/%u",
+                    "stand-in binds %u (static %u); vb made %u/%u; frame scratch peak %u KB, %u over (%u KB)",
                     used, tin, c87_rt_kb, c87_rtn, c87_tex_n, c87_fbdepth_kb, vs, vd, us, other, c87_texout_kb, os, od,
                     vgl_acct_ext_n, vgl_acct_ext_bytes >> 10, vgl_standin_binds[0], vgl_standin_binds[1],
-                    vgl_acct_vb_n[0], vgl_acct_vb_n[1]);
+                    vgl_acct_vb_n[0], vgl_acct_vb_n[1], vgl_scratch_peak >> 10, vgl_scratch_over_n, vgl_scratch_over_kb);
+    vgl_scratch_peak = 0; /* the next line's own */
 }
 
 /* ---- vitaGL's newlib fallback inside missions -------------------------------------------------------
@@ -3744,6 +3760,7 @@ static void vgl_lend_init(void) {
             lend_pool = &spill_pools[i];
     lend_on = lend_pool && !port_flag("novgllend");
     lend_mis_on = lend_on && !port_flag("nolendmission");
+    lend_big_on = !port_flag("noc87_lendbig");
     vgl_ext_free_cb = vgl_lend_free; /* always: frees blocks lent before a switch, ignores the rest */
     vgl_ext_size_cb = vgl_lend_size;
     vgl_ext_alloc_cb = lend_on ? vgl_lend_alloc : NULL;
@@ -3865,7 +3882,7 @@ void warband_mem_scene(const char *where, const void *mission) {
                   (unsigned)vgl_oom_events, (unsigned)(lend_live >> 10), lend_live_n, (unsigned)(lend_max >> 10),
                   lend_refused, lend_mission, (unsigned)vgl_drain_runs, (unsigned)vgl_drain_skips);
     {
-        char c87t[320]; /* vitaGL memory by type (texture figures from the last 10 s census) */
+        char c87t[400]; /* vitaGL memory by type (texture figures from the last 10 s census) */
         c87_acct_text(c87t, sizeof(c87t));
         if (c87t[0])
             sceClibPrintf("[mem] %s%s%s: by type, %s; lend refused: cap %u, total cap %u, keep %u, mspace %u\n", where,
